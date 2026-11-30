@@ -1,0 +1,11 @@
+date=2026-11-30T22:40:28+08:00
+branch=feat/orderbook-core
+commit=0675e68b29aa8f2bbcb028d9904cfe0d1bf7a0d9
+go_version=go version go1.22.2 linux/amd64
+kernel=Linux 7.0.0-28-generic x86_64 GNU/Linux
+cpu=QEMU Virtual CPU version 2.5+
+logical_cpus=32
+perf_event_paranoid=4
+               total        used        free      shared  buff/cache   available
+Mem:            62Gi        10Gi       4.6Gi       283Mi        48Gi        52Gi
+Swap:          4.0Gi          0B       4.0Gi

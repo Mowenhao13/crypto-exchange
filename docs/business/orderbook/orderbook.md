@@ -1,0 +1,347 @@
+# 撮合订单簿第一阶段设计
+
+状态：已实现，待后续 sequencer/WAL 接入
+分支：`feat/orderbook-core`
+参考：`orderbook_design.md`、`Arena.md`、`docs/architecture/storage/memory/memory-design.md`
+
+## 1. 目标与边界
+
+本阶段只处理单交易对、进程内、单写者模型下的订单簿核心，不把网关、持久化、
+结算和网络协议混入撮合数据结构。
+
+本阶段目标：
+
+- 价格优先、时间优先（FIFO）。
+- 限价单穿价撮合，剩余数量进入订单簿。
+- 市价单按最优价格逐档撮合。
+- 撤单、部分成交、完全成交和重复订单校验。
+- 订单增删不再依赖排序，价格档位有稳定索引。
+- 买卖总量、活动订单索引均为 O(1) 更新。
+- 对 `Order` 提供可对照的线程受限预分配池和 `sync.Pool` 实现。
+- 给强制 GC 下的分配率、p99/p999、RSS、缺页和缓存计数器留出可重复测试入口。
+
+本阶段不包含：
+
+- WAL、快照、崩溃恢复。
+- 多交易对路由和 sequencer。
+- 资产冻结、清算、手续费。
+- WebSocket/L2 增量快照协议。
+- 固定点金额和正式撮合形式化证明。
+
+## 2. 核心模型
+
+一个交易对对应一个 `Orderbook`。最终部署时，每个 `Orderbook` 只能由该交易对的
+single-writer goroutine 修改。当前 HTTP demo 仍可能并发调用，因此代码暂时保留
+一把 `sync.RWMutex` 作为迁移边界；接入 sequencer 后应删除该锁。
+
+```text
+incoming order
+     |
+     v
+validate + duplicate check
+     |
+     v
+best opposite price level
+     |
+     +-- crossing? -- no --> rest on own side
+     |
+    yes
+     |
+     v
+FIFO head order -> partial/full fill -> remove empty level
+     |
+     +-------------------------------> repeat
+```
+
+关键不变量：
+
+1. `askVolume` 等于所有卖档 `TotalVolume` 之和。
+2. `bidVolume` 等于所有买档 `TotalVolume` 之和。
+3. 价格档位中订单仅通过双向链表增删，链表顺序严格等于接收顺序。
+4. `orders` 只索引仍可撤的剩余订单，完全成交和撤单后立即移除。
+5. 一个价格档位变空时，必须同时删除 map 索引和 treap 节点。
+6. `Match` 中的订单指针在成交回报被下游消费前不能被对象池复用。
+7. 当前浮点价格只适用于教学 demo，不构成金融级金额模型。
+
+## 3. 数据结构
+
+### 3.1 价格档位
+
+每个 `Limit` 表示一个价格档位：
+
+```text
+Limit(price)
+  head -> orderA <-> orderB <-> orderC <- tail
+  TotalVolume = sum(remaining size)
+  left/right/priority = treap index links
+```
+
+选择 treap 而不是每次 `sort.Sort` 的原因：
+
+- 最优价稳定为 O(log N) 查找。
+- 插入和删除期望 O(log N)。
+- 档位节点直接复用 `Limit` 本身，不额外分配树节点。
+- 优先队列语义明确：卖侧价格升序，买侧价格降序。
+
+确定性 hash 根据价格位模式生成 treap 优先级，避免引入全局随机数竞争。
+
+### 3.2 订单 FIFO 链表
+
+`Order` 内嵌 `prev`/`next`，`Limit` 保存 `head`/`tail`：
+
+- 入队 O(1)。
+- 撤单和完全成交移除 O(1)。
+- 不需要删除后重新排序。
+- 与单独分配 `container/list.Element` 不同，链表节点不产生额外堆对象。
+
+### 3.3 索引
+
+`Orderbook` 维护：
+
+- `askLimits map[float64]*Limit`：卖价到档位的 O(1) 查找。
+- `bidLimits map[float64]*Limit`：买价到档位的 O(1) 查找。
+- `orders map[int64]*Order`：活动订单到订单对象的 O(1) 查找。
+- `askVolume` / `bidVolume`：聚合量，避免每次撮合前扫描所有档位。
+
+读取 API 返回 `BookLevel`/`OrderSnapshot` 的值快照，不把内部链表头暴露给网关。
+
+## 4. 撮合规则
+
+### 4.1 限价单
+
+买单从卖侧最优价开始，只有 `makerPrice <= limitPrice` 才能成交。
+卖单从买侧最优价开始，只有 `makerPrice >= limitPrice` 才能成交。
+
+成交价始终使用 maker 价格：
+
+```text
+tradePrice = restingOrder.Limit.Price
+tradeSize  = min(incoming.Size, resting.Size)
+```
+
+穿价部分成交后，剩余数量进入 incoming 自己的价格档位。这样一笔大额限价单可以
+先吃掉对手盘，再成为 maker。
+
+### 4.2 市价单
+
+市价单在撮合前检查对侧总可成交量，数量不足时不修改订单簿。执行时使用无穷边界
+持续消费最优档，不进入订单簿。
+
+### 4.3 撤单
+
+撤单先减少档位和全局剩余量，再解除 FIFO 链表节点，最后删除订单索引。档位为空时
+同步删除价格 map 和 treap 节点。
+
+## 5. 对象池设计
+
+### 5.1 自定义 `OrderPool`
+
+`OrderPool` 按 shard 预分配连续 `[]Order`：
+
+- 初始化后，热点路径不调用 `new`/`make`。
+- 每个 shard 由单一 goroutine 使用，不使用 CAS 或互斥锁。
+- `top` 是 shard 本地 LIFO 空闲栈。
+- shard 头尾加入 cache-line padding，避免不同 worker 写相邻 `top` 造成 false sharing。
+- `Release` 会清理 `Limit` 和链表引用，防止复用对象持有旧订单簿引用。
+- shard 耗尽时返回 `nil`，由上层决定拒绝流量或进入受控扩容；不在热点路径偷偷分配。
+
+该池的无锁性来自“线程受限”，不是通用 MPMC 无锁池。若未来需要跨 goroutine 归还，
+必须重新设计为有界 MPMC 队列，不能直接共享当前 shard。
+
+### 5.2 `SyncOrderPool`
+
+`SyncOrderPool` 是对标准库 `sync.Pool` 的薄封装，作为基线：
+
+- 通常提供更低的稳态访问成本。
+- GC 可以丢弃池中对象，尤其是 victim cache 经过后续 GC 后。
+- 高并发未命中时会重新分配对象。
+- 对象来自不同 span，地址局部性弱于预分配 shard。
+
+### 5.3 生命周期
+
+撮合结果 `Match` 保存 maker/incoming 指针。池化订单不能在撮合函数返回后立刻归还，
+否则下游尚未读取 `ID`、`UserID` 和成交数量时对象已被覆盖。当前阶段先分别验证池，
+后续由事件消费完成点或明确的 `OrderLease` 结束点统一归还。
+
+### 5.4 相关库评估
+
+`Order` 是固定大小值类型：字段只有整数、浮点数和指针，没有内嵌 map、slice 或
+可变长数组。因此可以用“固定 slot + 空闲索引”池化，不需要按请求长度分桶。
+
+本仓库暂不直接采用以下库：
+
+- `libp2p/go-buffer-pool`：它池化 `[]byte`，按 2 的幂容量分 32 个桶，每个桶内部仍是
+  `sync.Pool`。它适合网络帧、WAL 编码缓冲和序列化临时区，不适合直接保存带指针的
+  `Order`；如果强制 unsafe 转换，会绕开类型安全和 GC 指针可见性。
+- `langhuihui/gomem`：它提供 `[]byte` 级的 tree/buddy allocator、可回收内存和
+  `mmap + MADV_HUGEPAGE`。当前仓库 `go.mod` 是 Go 1.18，运行环境 Go 1.22，而 gomem
+  要求 Go 1.23；同时它明确要求 Malloc/Free 在同一 goroutine。后续升级工具链后，可把
+  它作为 WAL/事件批量缓冲或大页内存实验，不应先于 sequencer 强耦合到订单类型。
+
+本阶段的固定 slot 池等价于一个分片的定长 ring/free-list：没有变长分桶、没有 unsafe
+类型转换，且 `Order` 的 GC 指针布局保持可见。
+
+## 6. 压测方法
+
+### 6.1 稳态 benchmark
+
+命令：
+
+```sh
+GOMAXPROCS=64 go test ./internal/engine \
+  -run '^$' \
+  -bench 'Benchmark(OrderPool|SyncOrderPool)Parallel' \
+  -benchmem \
+  -benchtime=2s \
+  -count=3 \
+  -cpu=8,32,64
+```
+
+重点读取：
+
+- `ns/op`
+- `B/op`
+- `allocs/op`
+
+`go test -benchmem` 用于确认稳态分配，不覆盖 GC 后池清空造成的突发分配。
+
+### 6.2 强制 GC 长尾压测
+
+```sh
+GODEBUG=gctrace=1 ./bin/poolbench \
+  -mode custom \
+  -workers 64 \
+  -iterations 1000 \
+  -in-flight 1024 \
+  -gc-every 20ms \
+  -sample-every 64
+```
+
+每个 worker 每轮先持有 1024 个订单，再统一归还，避免“一次只借还一个对象”这种
+无法暴露 `sync.Pool` GC miss 的过轻负载。两个池使用相同 worker 数、在途对象数、
+GC 周期和采样比例。程序输出：
+
+- throughput
+- runtime malloc/op 与 `TotalAlloc` rate
+- p50/p99/p999/max
+- GC 次数、pause 总和、GC CPU fraction
+- HeapAlloc/HeapSys/NextGC
+- `/proc/self/status` 的 VmRSS/VmHWM
+- `getrusage(2)` 的 minor/major page faults、user/sys CPU、MaxRSS
+
+### 6.3 CPU 缓存行为
+
+优先使用 `tezc/goperf` 采集：
+
+```sh
+./bin/poolbench -cache-counters \
+  -cache-events cache-misses,L1D-read-miss,LL-read-miss
+```
+
+同时保留 `perf stat` 的软件事件和硬件缓存事件日志。`perfgo` 当前版本要求 Go 1.24，
+与本项目 Go 1.22 不兼容，因此本阶段采用 `goperf`；两者最终都依赖 Linux PMU。
+
+当前 KVM 的虚拟 CPU 没有暴露可用 PMU。硬件缓存事件不可用时会记录原始
+`perfEventOpen`/`perf stat` 错误，不能把“无数据”解释为“零 cache miss”。此时使用：
+
+- 连续预分配布局与 cache-line padding。
+- 强制 GC 后分配次数。
+- RSS、页故障和 p99/p999。
+
+作为可观测的局部性旁证，而不是 PMU 的替代品。
+
+## 7. 测试记录
+
+本轮结果与原始日志位于：
+
+```text
+docs/testing/2026-11-30-orderbook-pools/
+```
+
+日志包括 race test、go vet、benchmem、64-worker 强制 GC 压测、
+perf 软件事件、perf 缓存事件尝试和 goperf 尝试。
+
+### 7.1 稳态 allocs/op
+
+`go test -benchmem` 在 64 个并行执行单元下：
+
+| Pool | ns/op 范围（3 次） | B/op | allocs/op |
+|---|---:|---:|---:|
+| custom `OrderPool` | 13.48 - 13.91 | 0 | 0 |
+| `sync.Pool` | 1.78 - 1.88 | 0 | 0 |
+
+稳态且没有 GC 清空池时，标准库 `sync.Pool` 的私有本地快路径更快；自定义池增加了
+shard 选择、边界检查、对象指针归属校验和显式 reset，约 6-10 ns/op 的代价换来了
+GC 下可预测性。
+
+### 7.2 64 worker + 64K 在途订单 + 强制 GC
+
+参数：`workers=64`、`in-flight=1024`、`waves=1000`、`gc-every=20ms`，
+总操作量 65,536,000。
+
+| 指标 | custom `OrderPool` | `sync.Pool` | 结果 |
+|---|---:|---:|---|
+| Throughput | 37.10M op/s | 18.61M op/s | custom 1.99x |
+| runtime mallocs/op | 0.000003 | 0.002460 | sync 约 819x |
+| TotalAlloc | 0.168 MiB | 210.739 MiB | sync 约 1254x |
+| Allocation rate | 0.095 MB/s | 59.827 MB/s | sync 产生真实额外压力 |
+| p50 | 0.136 us | 0.492 us | sync 3.62x |
+| p99 | 1.669 us | 7.360 us | sync 4.41x |
+| p999 | 4.863 us | 26.241 us | sync 5.40x |
+| max | 37.553 ms | 54.017 ms | 两者均受强制 STW 影响 |
+| forced GC / pause total | 58 / 52.294 ms | 95 / 178.891 ms | sync 的 GC 工作量更高 |
+| VmRSS / VmHWM | 22,272 / 22,272 KiB | 23,824 / 32,348 KiB | sync 峰值更高 |
+| minor page faults | 3,832 | 13,352 | sync 约 3.48x |
+| heap fragmentation proxy | 5.49% | 34.28% | sync 的 in-use 未解释占比更高 |
+
+原始 `runtime_mallocs_per_op` 不是类型级 `allocs/op`，还包含运行时和采样基础设施的
+极少量分配；纯池热点由 `go test -benchmem` 更准确地确认 custom 为 0 allocs/op。
+
+### 7.3 分配率基线
+
+为验证机器能够生成题目要求的堆分配压力，同一程序提供不做复用的 `raw` 模式。
+64 worker、1024 在途、20 ms 强制 GC 时：
+
+- Throughput：20.67M op/s。
+- Allocation rate：约 1,893 MB/s。
+- 约 0.61 秒基准窗口内累计分配 1,200 MiB。
+- VmRSS 结束时约 134 MiB，VmHWM 约 166 MiB。
+
+该基线覆盖了 >100 MB/s 到 1 GB/s 的分配率区间；custom 池的接近零 alloc 是复用结果，
+不是测试机分配能力不足。
+
+### 7.4 系统调用与缓存事件
+
+- `/usr/bin/time -v` 和 `getrusage(2)` 已记录 CPU、page fault、context switch 和 MaxRSS。
+- `strace -f -c` 显示 custom 运行 49 次 `mmap`、2 次 `madvise`；sync 运行 51 次
+  `mmap`、110 次 `madvise`。后者来自持续池 miss 后的运行时内存管理。
+- `perf stat` 成功记录 task-clock、context-switch、CPU migration 和 page-fault。
+- 单写者价格索引从 100 档增至 65,536 档时，撤单并在同价重建的耗时由约
+  1.09 us/op 增至 1.84 us/op，呈对数增长而非线性扫描。
+- 当前 KVM 返回 `No supported events found`，无法采集 cache-references/cache-misses。
+- `goperf` 返回 `perfEventOpen : no such file or directory`。
+
+因此不能给出本机真实 LLC/L1 cache miss rate。二进制没有伪造该指标；局部性结论只基于
+固定 slot 连续布局、cache-line padding、GC 分配差异和长尾结果。
+
+## 8. 结果解释
+
+`sync.Pool` 在“固定一个热对象反复借还”的稳态 microbenchmark 中非常强，因此只测
+`ns/op` 会得出错误结论。订单簿真实压力中同时存在大量活动订单，GC 会逐步丢弃池对象；
+`sync.Pool` 随后重新走分配器，带来额外 malloc、page fault 和延迟长尾。自定义池的
+代价是稳态多几纳秒、必须预分配、必须遵守单 shard 所有者和显式归还规则。
+
+强制 GC 本身的 STW 仍会给自定义池带来毫秒级 max spike，说明“对象池”不能消除
+Go runtime GC；它只能降低池对象造成的分配和扫描压力。生产级低延迟仍需控制活堆、
+批量事件、固定容量和后续 runtime/部署调优。
+
+## 9. 已知风险与下一阶段
+
+- 当前 `Orderbook` 仍有过渡性互斥锁，下一步接入 per-symbol sequencer 后移除。
+- `Trades` 仍为无界内存切片，生产环境需要环形事件缓冲区或异步 outbox。
+- `[]Match` 仍按成交数量分配，后续应使用可复用撮合事件批次。
+- `float64` 价格/数量存在精度风险，后续切换定点整数。
+- 自定义池目前要求显式 shard ownership 和显式归还。
+- 价格档位使用期望 O(log N) 的 treap，后续应增加随机化顺序、长时间 soak test 和
+  Porcupine 历史检查。
+- 当前设计是单机步骤，不代表已满足跨节点线性一致性。

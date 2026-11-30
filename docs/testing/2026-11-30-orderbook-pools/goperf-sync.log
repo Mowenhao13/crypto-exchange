@@ -1,0 +1,33 @@
+gc 1 @0.003s 0%: 0.036+0.29+0.021 ms clock, 1.1+0/0.46/0.10+0.68 ms cpu, 0->0->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 2 @0.010s 3%: 0.38+2.6+0.27 ms clock, 12+0.23/6.9/0+8.7 ms cpu, 3->4->4 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 64 P
+gc 3 @0.023s 2%: 0.83+34+0.69 ms clock, 26+0/19/0+22 ms cpu, 11->15->8 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 64 P
+gc 4 @0.068s 3%: 1.5+20+1.3 ms clock, 50+0/20/0+43 ms cpu, 8->14->8 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 5 @0.110s 5%: 8.3+27+0.79 ms clock, 268+0/21/0+25 ms cpu, 9->15->8 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 6 @0.185s 4%: 0.96+28+0.97 ms clock, 30+0/19/0+31 ms cpu, 11->17->9 MB, 18 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 7 @0.257s 3%: 1.4+15+0.76 ms clock, 44+0/23/0+24 ms cpu, 11->18->9 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 8 @0.311s 3%: 1.1+19+1.8 ms clock, 38+0/25/0+59 ms cpu, 11->18->9 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 9 @0.379s 3%: 1.9+13+1.4 ms clock, 62+0/21/0+47 ms cpu, 12->16->9 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 10 @0.449s 3%: 1.0+9.0+0.92 ms clock, 32+0/21/0+29 ms cpu, 15->20->9 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 11 @0.489s 3%: 0.71+4.7+0.41 ms clock, 22+0/18/0+13 ms cpu, 13->16->8 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 12 @0.496s 3%: 0.42+21+0.77 ms clock, 13+0/24/0+24 ms cpu, 8->15->7 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 13 @0.524s 3%: 0.81+8.1+0.65 ms clock, 25+0/20/0+20 ms cpu, 7->11->6 MB, 15 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 14 @0.535s 3%: 2.0+5.5+1.5 ms clock, 67+0/16/0+50 ms cpu, 6->10->5 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 15 @0.548s 4%: 0.94+5.8+0.80 ms clock, 30+0/18/0.032+25 ms cpu, 6->10->6 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 16 @0.568s 4%: 0.76+3.7+0.67 ms clock, 24+0/17/0.44+21 ms cpu, 6->9->5 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 17 @0.588s 4%: 0.73+2.7+0.52 ms clock, 23+0/11/0.10+16 ms cpu, 6->8->4 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 18 @0.608s 4%: 0.52+2.7+1.1 ms clock, 16+0/12/0.078+36 ms cpu, 6->8->4 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 19 @0.628s 4%: 0.49+3.1+0.75 ms clock, 15+0/9.7/0.35+24 ms cpu, 6->7->4 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 20 @0.648s 4%: 0.29+3.2+0.44 ms clock, 9.3+0/9.9/1.3+14 ms cpu, 5->6->3 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 21 @0.668s 3%: 0.15+2.1+0.11 ms clock, 4.9+0/5.9/0.28+3.6 ms cpu, 4->5->3 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+mode=sync
+workers=64 in_flight_per_worker=1024 waves=200 operations=13107200 sample_size=204800
+elapsed_seconds=0.664550 throughput_ops_s=19723436.67
+runtime_mallocs_per_op=0.004069 malloc_delta=53339 free_delta=46486
+allocation_rate_mb_s=50.214 total_alloc_delta_mb=33.370
+p50_us=0.385 p99_us=6.885 p999_us=20.833 max_us=449710.508
+forced_gc=18 gc_pause_delta_ms=42.698 gc_cpu_fraction_delta=0.032081
+heap_alloc_before_mb=2.955 heap_alloc_after_mb=3.524 heap_sys_after_mb=28.594 next_gc_mb=7.409
+rss_kb=15876 rss_hwm_kb=20912 maxrss_kb=20912
+minor_page_faults_delta=5439 major_page_faults_delta=0
+user_cpu_ms=16065.148 sys_cpu_ms=372.968
+cache_counters=unavailable error="perfEventOpen : no such file or directory"

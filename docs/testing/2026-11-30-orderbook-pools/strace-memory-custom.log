@@ -1,0 +1,50 @@
+strace: Process 3924816 attached
+strace: Process 3924817 attached
+strace: Process 3924818 attached
+strace: Process 3924819 attached
+strace: Process 3924820 attached
+strace: Process 3924821 attached
+strace: Process 3924822 attached
+strace: Process 3924823 attached
+strace: Process 3924824 attached
+strace: Process 3924825 attached
+strace: Process 3924826 attached
+strace: Process 3924827 attached
+strace: Process 3924828 attached
+strace: Process 3924829 attached
+strace: Process 3924830 attached
+strace: Process 3924831 attached
+strace: Process 3924832 attached
+strace: Process 3924833 attached
+strace: Process 3924834 attached
+strace: Process 3924835 attached
+strace: Process 3924836 attached
+strace: Process 3924837 attached
+strace: Process 3924838 attached
+strace: Process 3924839 attached
+strace: Process 3924840 attached
+strace: Process 3924841 attached
+strace: Process 3924842 attached
+strace: Process 3924843 attached
+strace: Process 3924844 attached
+strace: Process 3924845 attached
+strace: Process 3924846 attached
+strace: Process 3924847 attached
+strace: Process 3924848 attached
+mode=custom
+workers=64 in_flight_per_worker=1024 waves=200 operations=13107200 sample_size=204800
+elapsed_seconds=0.287767 throughput_ops_s=45547960.83
+runtime_mallocs_per_op=0.000006 malloc_delta=83 free_delta=193
+allocation_rate_mb_s=0.292 total_alloc_delta_mb=0.084
+p50_us=0.108 p99_us=0.877 p999_us=4.318 max_us=65789.661
+forced_gc=5 gc_pause_delta_ms=36.405 gc_cpu_fraction_delta=0.088944
+heap_alloc_before_mb=8.947 heap_alloc_after_mb=8.458 heap_sys_after_mb=22.156 next_gc_mb=17.343
+rss_kb=13464 rss_hwm_kb=13464 maxrss_kb=10108
+minor_page_faults_delta=1951 major_page_faults_delta=0
+user_cpu_ms=6146.400 sys_cpu_ms=131.147
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ----------------
+ 99.16    0.002966          60        49           mmap
+  0.84    0.000025          12         2           madvise
+------ ----------- ----------- --------- --------- ----------------
+100.00    0.002991          58        51           total

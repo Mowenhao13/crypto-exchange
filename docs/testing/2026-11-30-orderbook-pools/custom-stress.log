@@ -1,0 +1,97 @@
+gc 1 @0.003s 1%: 0.055+1.0+0.024 ms clock, 1.7+0.50/2.2/0.19+0.79 ms cpu, 3->4->4 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 64 P
+gc 2 @0.006s 1%: 0.033+1.9+0.020 ms clock, 1.0+0/2.2/0.037+0.66 ms cpu, 6->6->6 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 3 @0.012s 1%: 0.061+0.70+0.076 ms clock, 1.9+0.34/2.1/0.31+2.4 ms cpu, 13->14->14 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 64 P
+gc 4 @0.053s 1%: 0.58+8.6+0.65 ms clock, 18+0/5.3/0+20 ms cpu, 16->16->15 MB, 28 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 5 @0.063s 1%: 0.29+20+0.56 ms clock, 9.5+0/6.2/0+18 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 6 @0.085s 1%: 0.56+36+0.61 ms clock, 18+0/5.4/0+19 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 7 @0.124s 1%: 0.22+10+0.71 ms clock, 7.3+0/5.6/0+22 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 8 @0.136s 1%: 0.29+36+0.68 ms clock, 9.3+0/5.4/0+22 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 9 @0.174s 1%: 0.11+47+0.58 ms clock, 3.7+0/4.7/0+18 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 10 @0.223s 1%: 0.41+35+0.73 ms clock, 13+0/4.2/0+23 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 11 @0.260s 1%: 0.20+45+0.62 ms clock, 6.5+0/3.6/0+20 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 12 @0.307s 1%: 0.26+14+0.51 ms clock, 8.5+0/11/0+16 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 13 @0.323s 1%: 0.23+31+0.64 ms clock, 7.6+0/5.2/0+20 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 14 @0.356s 1%: 0.32+27+0.65 ms clock, 10+0/5.2/0+20 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 15 @0.385s 1%: 0.16+37+0.88 ms clock, 5.2+0/4.9/0+28 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 16 @0.423s 1%: 0.27+41+0.53 ms clock, 8.7+0/5.6/0+17 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 17 @0.467s 1%: 0.12+10+0.50 ms clock, 4.0+0/5.2/0+16 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 18 @0.479s 1%: 0.30+28+0.51 ms clock, 9.7+0/5.7/0+16 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 19 @0.509s 1%: 0.28+15+0.45 ms clock, 8.9+0/5.2/0+14 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 20 @0.556s 1%: 0.58+6.9+0.83 ms clock, 18+0/8.2/0+26 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 21 @0.564s 1%: 0.28+7.2+1.0 ms clock, 9.2+0/4.9/0+33 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 22 @0.589s 1%: 0.70+38+0.61 ms clock, 22+0/4.8/0+19 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 23 @0.629s 1%: 0.30+41+0.65 ms clock, 9.8+0/5.2/0+21 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 24 @0.689s 1%: 0.46+44+0.54 ms clock, 14+0/4.9/0+17 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 25 @0.735s 1%: 0.14+6.1+0.73 ms clock, 4.7+0/3.7/0+23 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 26 @0.766s 1%: 0.45+44+0.46 ms clock, 14+0/4.6/0+15 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 27 @0.812s 1%: 0.15+41+0.57 ms clock, 4.9+0/3.3/0+18 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 28 @0.854s 1%: 0.28+30+0.67 ms clock, 8.9+0/4.4/0+21 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 29 @0.886s 1%: 0.60+40+0.80 ms clock, 19+0/5.1/0+25 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 30 @0.959s 1%: 0.58+6.6+0.47 ms clock, 18+0/4.5/0+15 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 31 @0.982s 1%: 0.64+32+0.63 ms clock, 20+0/5.5/0+20 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 32 @1.016s 1%: 0.18+60+0.60 ms clock, 6.0+0/4.8/0+19 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 33 @1.078s 1%: 0.25+12+0.62 ms clock, 8.0+0/8.2/0+19 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 34 @1.103s 1%: 0.42+38+0.66 ms clock, 13+0/7.8/0+21 ms cpu, 15->15->15 MB, 32 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 35 @1.143s 1%: 0.17+4.1+0.18 ms clock, 5.5+0/3.5/0+6.0 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 36 @1.168s 1%: 0.70+13+0.46 ms clock, 22+0/5.1/0+14 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 37 @1.183s 1%: 0.27+12+0.47 ms clock, 8.9+0/4.6/0+15 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 38 @1.197s 1%: 0.50+37+0.54 ms clock, 16+0/5.2/0+17 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 39 @1.236s 1%: 0.25+12+1.0 ms clock, 8.2+0/4.7/0+34 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 40 @1.265s 1%: 0.40+47+0.43 ms clock, 13+0/5.4/0+14 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 41 @1.314s 1%: 0.13+6.3+0.41 ms clock, 4.3+0/3.8/0+13 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 42 @1.321s 1%: 0.27+9.2+0.69 ms clock, 8.6+0/5.0/0+22 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 43 @1.346s 1%: 0.52+45+0.58 ms clock, 16+0/5.4/0+18 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 44 @1.393s 1%: 0.23+31+0.74 ms clock, 7.4+0/8.0/0+23 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 45 @1.437s 1%: 0.66+27+0.54 ms clock, 21+0/4.6/0+17 ms cpu, 15->15->15 MB, 32 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 46 @1.484s 1%: 0.54+23+0.41 ms clock, 17+0/3.9/0+13 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 47 @1.509s 1%: 0.28+13+0.98 ms clock, 9.2+0/4.5/0+31 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 48 @1.524s 1%: 0.29+9.4+1.1 ms clock, 9.2+0/3.9/0+36 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 49 @1.536s 1%: 0.30+1.9+0.77 ms clock, 9.6+0/3.1/0+24 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 50 @1.555s 1%: 0.54+1.3+0.49 ms clock, 17+0/3.1/0.041+15 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 51 @1.575s 1%: 0.46+1.1+0.45 ms clock, 14+0/3.2/0+14 ms cpu, 15->15->15 MB, 31 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 52 @1.594s 1%: 0.37+1.1+0.33 ms clock, 12+0/2.8/0.056+10 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 53 @1.614s 1%: 0.26+0.88+0.20 ms clock, 8.4+0/1.8/0.18+6.4 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 54 @1.635s 1%: 0.26+0.71+0.22 ms clock, 8.4+0/1.9/0+7.2 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 55 @1.655s 1%: 0.28+0.84+0.25 ms clock, 9.0+0/2.2/0.18+8.0 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 56 @1.674s 1%: 0.25+0.85+0.19 ms clock, 8.0+0/2.2/0.14+6.1 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 57 @1.695s 1%: 0.18+0.89+0.24 ms clock, 5.9+0/2.6/0+7.7 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 58 @1.715s 1%: 0.28+0.85+0.22 ms clock, 9.1+0/2.1/0.064+7.0 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 59 @1.735s 1%: 0.26+0.86+0.24 ms clock, 8.5+0/2.3/0+7.7 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 60 @1.754s 1%: 0.20+0.76+0.14 ms clock, 6.4+0/2.0/0.058+4.5 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+gc 61 @1.775s 1%: 0.13+0.57+0.080 ms clock, 4.2+0/1.6/0.083+2.5 ms cpu, 15->15->15 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 64 P (forced)
+mode=custom
+workers=64 in_flight_per_worker=1024 waves=1000 operations=65536000 sample_size=1024000
+elapsed_seconds=1.766320 throughput_ops_s=37103138.51
+runtime_mallocs_per_op=0.000003 malloc_delta=201 free_delta=192
+allocation_rate_mb_s=0.095 total_alloc_delta_mb=0.168
+p50_us=0.136 p99_us=1.669 p999_us=4.863 max_us=37553.350
+forced_gc=58 gc_pause_delta_ms=52.294 gc_cpu_fraction_delta=-0.000119
+heap_alloc_before_mb=15.592 heap_alloc_after_mb=15.188 heap_sys_after_mb=36.531 next_gc_mb=30.814
+heap_inuse_after_mb=16.070 heap_idle_after_mb=20.461 heap_released_after_mb=19.141 heap_objects_after=877
+heap_fragmentation_proxy_pct=5.490
+rss_kb=22272 rss_hwm_kb=22272 maxrss_kb=18620
+minor_page_faults_delta=3832 major_page_faults_delta=0
+user_cpu_ms=42310.038 sys_cpu_ms=676.917
+	Command being timed: "env GOMAXPROCS=64 GODEBUG=gctrace=1 ./bin/poolbench -mode custom -workers 64 -iterations 1000 -in-flight 1024 -gc-every 20ms -sample-every 64"
+	User time (seconds): 42.43
+	System time (seconds): 0.70
+	Percent of CPU this job got: 2281%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:01.89
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 26044
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 8582
+	Voluntary context switches: 12532
+	Involuntary context switches: 12590
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 24
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

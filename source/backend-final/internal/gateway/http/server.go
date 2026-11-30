@@ -1,4 +1,4 @@
-package server
+package httpapi
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/anthdm/crypto-exchange/orderbook"
+	"github.com/anthdm/crypto-exchange/internal/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -157,14 +157,14 @@ type Exchange struct {
 	mu     sync.RWMutex
 	Users  map[int64]*User
 	// Orders maps a user to his orders.
-	Orders     map[int64][]*orderbook.Order
+	Orders     map[int64][]*engine.Order
 	PrivateKey *ecdsa.PrivateKey
-	orderbooks map[Market]*orderbook.Orderbook
+	orderbooks map[Market]*engine.Orderbook
 }
 
 func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error) {
-	orderbooks := make(map[Market]*orderbook.Orderbook)
-	orderbooks[MarketETH] = orderbook.NewOrderbook()
+	orderbooks := make(map[Market]*engine.Orderbook)
+	orderbooks[MarketETH] = engine.NewOrderbook()
 
 	pk, err := crypto.HexToECDSA(privateKey)
 	if err != nil {
@@ -174,7 +174,7 @@ func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error)
 	return &Exchange{
 		Client:     client,
 		Users:      make(map[int64]*User),
-		Orders:     make(map[int64][]*orderbook.Order),
+		Orders:     make(map[int64][]*engine.Order),
 		PrivateKey: pk,
 		orderbooks: orderbooks,
 	}, nil
@@ -201,7 +201,7 @@ func (ex *Exchange) handleGetTrades(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "orderbook not found"})
 	}
 
-	return c.JSON(http.StatusOK, ob.Trades)
+	return c.JSON(http.StatusOK, ob.TradesSnapshot())
 }
 
 func (ex *Exchange) handleGetOrders(c echo.Context) error {
@@ -339,15 +339,16 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	id, _ := strconv.Atoi(idStr)
 
 	ob := ex.orderbooks[MarketETH]
-	order := ob.Orders[int64(id)]
-	ob.CancelOrder(order)
+	if err := ob.CancelOrderByID(int64(id)); err != nil {
+		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
+	}
 
 	log.Println("order canceled id => ", id)
 
 	return c.JSON(200, map[string]any{"msg": "order deleted"})
 }
 
-func (ex *Exchange) handlePlaceMarketOrder(market Market, order *orderbook.Order) ([]orderbook.Match, []*MatchedOrder, error) {
+func (ex *Exchange) handlePlaceMarketOrder(market Market, order *engine.Order) ([]engine.Match, []*MatchedOrder, error) {
 	ob, ok := ex.orderbooks[market]
 	if !ok {
 		return nil, nil, fmt.Errorf("orderbook not found")
@@ -394,7 +395,7 @@ func (ex *Exchange) handlePlaceMarketOrder(market Market, order *orderbook.Order
 		"avgPrice": avgPrice,
 	}).Info("filled market order")
 
-	newOrderMap := make(map[int64][]*orderbook.Order)
+	newOrderMap := make(map[int64][]*engine.Order)
 
 	ex.mu.Lock()
 	for userID, orderbookOrders := range ex.Orders {
@@ -412,26 +413,29 @@ func (ex *Exchange) handlePlaceMarketOrder(market Market, order *orderbook.Order
 	return matches, matchedOrders, nil
 }
 
-func (ex *Exchange) handlePlaceLimitOrder(market Market, price float64, order *orderbook.Order) error {
+func (ex *Exchange) handlePlaceLimitOrder(market Market, price float64, order *engine.Order) ([]engine.Match, error) {
 	ob, ok := ex.orderbooks[market]
 	if !ok {
-		return fmt.Errorf("orderbook not found")
+		return nil, fmt.Errorf("orderbook not found")
 	}
 	if order.Size <= 0 {
-		return fmt.Errorf("limit order size must be positive")
+		return nil, fmt.Errorf("limit order size must be positive")
 	}
 	if price <= 0 {
-		return fmt.Errorf("limit order price must be positive")
+		return nil, fmt.Errorf("limit order price must be positive")
 	}
 
-	ob.PlaceLimitOrder(price, order)
+	matches, err := ob.PlaceLimitOrder(price, order)
+	if err != nil {
+		return nil, err
+	}
 
 	// keep track of the user orders
 	ex.mu.Lock()
 	ex.Orders[order.UserID] = append(ex.Orders[order.UserID], order)
 	ex.mu.Unlock()
 
-	return nil
+	return matches, nil
 }
 
 type PlaceOrderResponse struct {
@@ -445,12 +449,16 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	}
 
 	market := Market(placeOrderData.Market)
-	order := orderbook.NewOrder(placeOrderData.Bid, placeOrderData.Size, placeOrderData.UserID)
+	order := engine.NewOrder(placeOrderData.Bid, placeOrderData.Size, placeOrderData.UserID)
 
 	// Limit orders
 	if placeOrderData.Type == LimitOrder {
-		if err := ex.handlePlaceLimitOrder(market, placeOrderData.Price, order); err != nil {
+		matches, err := ex.handlePlaceLimitOrder(market, placeOrderData.Price, order)
+		if err != nil {
 			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+		}
+		if err := ex.handleMatches(matches); err != nil {
+			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
 		}
 	}
 
@@ -472,7 +480,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	return c.JSON(200, resp)
 }
 
-func (ex *Exchange) handleMatches(matches []orderbook.Match) error {
+func (ex *Exchange) handleMatches(matches []engine.Match) error {
 	for _, match := range matches {
 		fromUser, ok := ex.Users[match.Ask.UserID]
 		if !ok {

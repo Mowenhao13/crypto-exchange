@@ -1,0 +1,44 @@
+package engine
+
+import (
+	"fmt"
+	"testing"
+)
+
+func BenchmarkOrderbookPriceLevelIndex(b *testing.B) {
+	for _, levels := range []int{100, 1_000, 10_000, 65_536} {
+		levels := levels
+		b.Run(fmt.Sprintf("levels-%d", levels), func(b *testing.B) {
+			ob := NewOrderbook()
+			orders := make([]*Order, levels)
+			var nextID int64
+
+			for i := 0; i < levels; i++ {
+				nextID++
+				price := float64(10_000 + i)
+				order := NewOrderWithID(nextID, 1, 1, false, nextID)
+				if _, err := ob.PlaceLimitOrder(price, order); err != nil {
+					b.Fatal(err)
+				}
+				orders[i] = order
+			}
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				index := i % levels
+				price := orders[index].Limit.Price
+				if err := ob.CancelOrder(orders[index]); err != nil {
+					b.Fatal(err)
+				}
+
+				nextID++
+				order := NewOrderWithID(nextID, 1, 1, false, nextID)
+				if _, err := ob.PlaceLimitOrder(price, order); err != nil {
+					b.Fatal(err)
+				}
+				orders[index] = order
+			}
+		})
+	}
+}

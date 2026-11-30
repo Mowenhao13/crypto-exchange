@@ -1,0 +1,369 @@
+package engine
+
+import (
+	"math/rand"
+	"reflect"
+	"testing"
+)
+
+func assert(t *testing.T, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v != %+v", got, want)
+	}
+}
+
+func placeLimit(t *testing.T, ob *Orderbook, price float64, o *Order) []Match {
+	t.Helper()
+	matches, err := ob.PlaceLimitOrder(price, o)
+	if err != nil {
+		t.Fatalf("place limit order: %v", err)
+	}
+	return matches
+}
+
+func TestLastMarketTrade(t *testing.T) {
+	ob := NewOrderbook()
+	sellOrder := NewOrderWithID(1, 10, 10, false, 1)
+	placeLimit(t, ob, 10_000, sellOrder)
+
+	marketOrder := NewOrderWithID(2, 20, 10, true, 2)
+	matches, err := ob.PlaceMarketOrder(marketOrder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, len(matches), 1)
+
+	trades := ob.TradesSnapshot()
+	assert(t, len(trades), 1)
+	assert(t, trades[0].Price, 10_000.0)
+	assert(t, trades[0].Bid, true)
+	assert(t, trades[0].Size, matches[0].SizeFilled)
+	assert(t, marketOrder.Status, OrderStatusFilled)
+	assert(t, sellOrder.Status, OrderStatusFilled)
+}
+
+func TestMarketAskTradeRecordsAggressorSide(t *testing.T) {
+	ob := NewOrderbook()
+	buyOrder := NewOrderWithID(1, 10, 10, true, 1)
+	placeLimit(t, ob, 10_000, buyOrder)
+
+	marketOrder := NewOrderWithID(2, 20, 10, false, 2)
+	if _, err := ob.PlaceMarketOrder(marketOrder); err != nil {
+		t.Fatal(err)
+	}
+
+	trades := ob.TradesSnapshot()
+	assert(t, len(trades), 1)
+	assert(t, trades[0].Bid, false)
+}
+
+func TestLimitAddsOrdersInFIFOOrder(t *testing.T) {
+	l := NewLimit(10_000)
+	orderA := NewOrderWithID(1, 1, 5, true, 1)
+	orderB := NewOrderWithID(2, 1, 8, true, 2)
+	orderC := NewOrderWithID(3, 1, 10, true, 3)
+
+	l.add(orderA)
+	l.add(orderB)
+	l.add(orderC)
+	l.unlink(orderB)
+
+	assert(t, l.Len(), 2)
+	assert(t, l.Peek().ID, int64(1))
+	assert(t, l.Orders()[1].ID, int64(3))
+}
+
+func TestPlaceLimitOrderIndexesWithoutSorting(t *testing.T) {
+	ob := NewOrderbook()
+
+	sellOrderA := NewOrderWithID(1, 1, 10, false, 1)
+	sellOrderB := NewOrderWithID(2, 1, 5, false, 2)
+	buyOrder := NewOrderWithID(3, 1, 4, true, 3)
+	placeLimit(t, ob, 10_000, sellOrderA)
+	placeLimit(t, ob, 9_000, sellOrderB)
+	placeLimit(t, ob, 8_000, buyOrder)
+
+	assert(t, ob.ActiveOrderCount(), 3)
+	assert(t, ob.AskLevelCount(), 2)
+	assert(t, ob.BidLevelCount(), 1)
+
+	asks := ob.Asks()
+	assert(t, len(asks), 2)
+	assert(t, asks[0].Price, 9_000.0)
+	assert(t, asks[1].Price, 10_000.0)
+}
+
+func TestPlaceMarketOrderMultiFillUsesPriceThenTimePriority(t *testing.T) {
+	ob := NewOrderbook()
+
+	buyOrderA := NewOrderWithID(1, 1, 5, true, 1)
+	buyOrderB := NewOrderWithID(2, 1, 8, true, 2)
+	buyOrderC := NewOrderWithID(3, 1, 1, true, 3)
+	buyOrderD := NewOrderWithID(4, 1, 1, true, 4)
+
+	placeLimit(t, ob, 5_000, buyOrderC)
+	placeLimit(t, ob, 5_000, buyOrderD)
+	placeLimit(t, ob, 9_000, buyOrderB)
+	placeLimit(t, ob, 10_000, buyOrderA)
+
+	assert(t, ob.BidTotalVolume(), 15.0)
+
+	sellOrder := NewOrderWithID(5, 2, 10, false, 5)
+	matches, err := ob.PlaceMarketOrder(sellOrder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assert(t, ob.BidTotalVolume(), 5.0)
+	assert(t, ob.BidLevelCount(), 2)
+	assert(t, len(matches), 2)
+	assert(t, matches[0].Price, 10_000.0)
+	assert(t, matches[1].Price, 9_000.0)
+	assert(t, matches[0].Bid, buyOrderA)
+	assert(t, matches[0].SizeFilled, 5.0)
+	assert(t, matches[1].SizeFilled, 5.0)
+}
+
+func TestCrossingLimitOrderRestsResidual(t *testing.T) {
+	ob := NewOrderbook()
+
+	askA := NewOrderWithID(1, 1, 4, false, 1)
+	askB := NewOrderWithID(2, 1, 6, false, 2)
+	placeLimit(t, ob, 10_000, askA)
+	placeLimit(t, ob, 11_000, askB)
+
+	bid := NewOrderWithID(3, 2, 8, true, 3)
+	matches := placeLimit(t, ob, 10_500, bid)
+
+	assert(t, len(matches), 1)
+	assert(t, matches[0].Price, 10_000.0)
+	assert(t, matches[0].SizeFilled, 4.0)
+	assert(t, bid.Size, 4.0)
+	assert(t, bid.Status, OrderStatusPartiallyFilled)
+	assert(t, ob.BidTotalVolume(), 4.0)
+	assert(t, ob.AskTotalVolume(), 6.0)
+
+	bids := ob.Bids()
+	assert(t, len(bids), 1)
+	assert(t, bids[0].Price, 10_500.0)
+}
+
+func TestFIFOWithinPriceLevel(t *testing.T) {
+	ob := NewOrderbook()
+	askA := NewOrderWithID(1, 1, 2, false, 1)
+	askB := NewOrderWithID(2, 2, 2, false, 2)
+	placeLimit(t, ob, 10_000, askA)
+	placeLimit(t, ob, 10_000, askB)
+
+	bid := NewOrderWithID(3, 3, 3, true, 3)
+	matches, err := ob.PlaceMarketOrder(bid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assert(t, len(matches), 2)
+	assert(t, matches[0].Ask, askA)
+	assert(t, matches[1].Ask, askB)
+	assert(t, askA.Status, OrderStatusFilled)
+	assert(t, askB.Status, OrderStatusPartiallyFilled)
+	assert(t, askB.Size, 1.0)
+}
+
+func TestPlaceMarketOrderInsufficientVolumeDoesNotMutate(t *testing.T) {
+	ob := NewOrderbook()
+	sellOrder := NewOrderWithID(1, 1, 1, false, 1)
+	placeLimit(t, ob, 10_000, sellOrder)
+
+	buyOrder := NewOrderWithID(2, 1, 2, true, 2)
+	matches, err := ob.PlaceMarketOrder(buyOrder)
+	if err == nil {
+		t.Fatal("expected insufficient volume error")
+	}
+	assert(t, matches, []Match(nil))
+	assert(t, ob.AskTotalVolume(), 1.0)
+	assert(t, buyOrder.Size, 2.0)
+}
+
+func TestCancelOrderAsk(t *testing.T) {
+	ob := NewOrderbook()
+	sellOrder := NewOrderWithID(1, 1, 4, false, 1)
+	placeLimit(t, ob, 10_000, sellOrder)
+
+	if err := ob.CancelOrder(sellOrder); err != nil {
+		t.Fatal(err)
+	}
+
+	assert(t, ob.AskTotalVolume(), 0.0)
+	assert(t, ob.ActiveOrderCount(), 0)
+	assert(t, ob.AskLevelCount(), 0)
+	assert(t, sellOrder.Status, OrderStatusCanceled)
+}
+
+func TestCancelOrderBidByID(t *testing.T) {
+	ob := NewOrderbook()
+	buyOrder := NewOrderWithID(1, 1, 4, true, 1)
+	placeLimit(t, ob, 10_000, buyOrder)
+
+	if err := ob.CancelOrderByID(1); err != nil {
+		t.Fatal(err)
+	}
+
+	assert(t, ob.BidTotalVolume(), 0.0)
+	assert(t, ob.ActiveOrderCount(), 0)
+	assert(t, ob.BidLevelCount(), 0)
+}
+
+func TestDuplicateOrderIDRejected(t *testing.T) {
+	ob := NewOrderbook()
+	orderA := NewOrderWithID(1, 1, 1, true, 1)
+	orderB := NewOrderWithID(1, 2, 1, false, 2)
+	placeLimit(t, ob, 10_000, orderA)
+
+	if _, err := ob.PlaceLimitOrder(9_000, orderB); err == nil {
+		t.Fatal("expected duplicate order id error")
+	}
+	assert(t, ob.ActiveOrderCount(), 1)
+}
+
+func TestOrderbookRandomizedInvariants(t *testing.T) {
+	ob := NewOrderbook()
+	rng := rand.New(rand.NewSource(42))
+	var nextID int64
+
+	for step := 0; step < 10_000; step++ {
+		switch rng.Intn(10) {
+		case 0, 1, 2, 3, 4, 5:
+			nextID++
+			price := float64(9_000 + rng.Intn(2_001))
+			size := float64(1 + rng.Intn(20))
+			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step))
+			if _, err := ob.PlaceLimitOrder(price, order); err != nil {
+				t.Fatal(err)
+			}
+		case 6, 7:
+			for _, order := range ob.orders {
+				if err := ob.CancelOrder(order); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+		case 8:
+			nextID++
+			bid := rng.Intn(2) == 0
+			size := float64(1 + rng.Intn(10))
+			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, bid, int64(step))
+			_, _ = ob.PlaceMarketOrder(order)
+		case 9:
+			nextID++
+			price := float64(9_000 + rng.Intn(2_001))
+			size := float64(1 + rng.Intn(20))
+			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step))
+			if _, err := ob.PlaceLimitOrder(price, order); err != nil {
+				t.Fatal(err)
+			}
+		}
+		verifyOrderbookInvariants(t, ob)
+	}
+}
+
+func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
+	t.Helper()
+
+	var askVolume, bidVolume float64
+	var askCount, bidCount int
+	var previous float64
+	var walkAsks func(*Limit)
+	walkAsks = func(limit *Limit) {
+		if limit == nil {
+			return
+		}
+		walkAsks(limit.left)
+		if askCount > 0 && limit.Price <= previous {
+			t.Fatalf("ask treap is not ascending: previous=%v current=%v", previous, limit.Price)
+		}
+		previous = limit.Price
+		askCount++
+		askVolume += verifyLimit(t, limit)
+		walkAsks(limit.right)
+	}
+	walkAsks(ob.asks.root)
+
+	previous = 0
+	var walkBids func(*Limit)
+	walkBids = func(limit *Limit) {
+		if limit == nil {
+			return
+		}
+		walkBids(limit.left)
+		if bidCount > 0 && limit.Price >= previous {
+			t.Fatalf("bid treap is not descending: previous=%v current=%v", previous, limit.Price)
+		}
+		previous = limit.Price
+		bidCount++
+		bidVolume += verifyLimit(t, limit)
+		walkBids(limit.right)
+	}
+	walkBids(ob.bids.root)
+
+	if askVolume != ob.askVolume {
+		t.Fatalf("ask volume invariant: tree=%v cached=%v", askVolume, ob.askVolume)
+	}
+	if bidVolume != ob.bidVolume {
+		t.Fatalf("bid volume invariant: tree=%v cached=%v", bidVolume, ob.bidVolume)
+	}
+	if len(ob.askLimits) != askCount || len(ob.bidLimits) != bidCount {
+		t.Fatalf("level index count mismatch: ask map=%d tree=%d bid map=%d tree=%d",
+			len(ob.askLimits), askCount, len(ob.bidLimits), bidCount)
+	}
+
+	activeOrders := 0
+	for id, order := range ob.orders {
+		activeOrders++
+		if order == nil || order.Limit == nil || order.Size <= 0 {
+			t.Fatalf("invalid active order %d: %+v", id, order)
+		}
+	}
+	if activeOrders != askCountOrders(ob.asks.root)+askCountOrders(ob.bids.root) {
+		t.Fatalf("active order count mismatch")
+	}
+
+	bestAsk := ob.asks.best()
+	bestBid := ob.bids.best()
+	if bestAsk != nil && bestBid != nil && bestBid.Price >= bestAsk.Price {
+		t.Fatalf("crossed book: bid=%v ask=%v", bestBid.Price, bestAsk.Price)
+	}
+}
+
+func verifyLimit(t *testing.T, limit *Limit) float64 {
+	t.Helper()
+	var volume float64
+	count := 0
+	for order := limit.head; order != nil; order = order.next {
+		if order.Limit != limit {
+			t.Fatalf("order %d points to wrong limit", order.ID)
+		}
+		if order.Size <= 0 {
+			t.Fatalf("resting order %d has size %v", order.ID, order.Size)
+		}
+		volume += order.Size
+		count++
+	}
+	if count != limit.size || limit.size == 0 {
+		t.Fatalf("limit count invariant: linked=%d size=%d", count, limit.size)
+	}
+	if volume != limit.TotalVolume {
+		t.Fatalf("limit volume invariant: orders=%v cached=%v", volume, limit.TotalVolume)
+	}
+	if limit.head.prev != nil || limit.tail.next != nil {
+		t.Fatal("FIFO list boundary is invalid")
+	}
+	return volume
+}
+
+func askCountOrders(limit *Limit) int {
+	if limit == nil {
+		return 0
+	}
+	return limit.size + askCountOrders(limit.left) + askCountOrders(limit.right)
+}

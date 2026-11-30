@@ -1,0 +1,61 @@
+?   	github.com/anthdm/crypto-exchange/cmd/exchange	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/poolbench	[no test files]
+?   	github.com/anthdm/crypto-exchange/internal/gateway/http	[no test files]
+?   	github.com/anthdm/crypto-exchange/internal/simulator	[no test files]
+=== RUN   TestLastMarketTrade
+--- PASS: TestLastMarketTrade (0.00s)
+=== RUN   TestMarketAskTradeRecordsAggressorSide
+--- PASS: TestMarketAskTradeRecordsAggressorSide (0.00s)
+=== RUN   TestLimitAddsOrdersInFIFOOrder
+--- PASS: TestLimitAddsOrdersInFIFOOrder (0.00s)
+=== RUN   TestPlaceLimitOrderIndexesWithoutSorting
+--- PASS: TestPlaceLimitOrderIndexesWithoutSorting (0.00s)
+=== RUN   TestPlaceMarketOrderMultiFillUsesPriceThenTimePriority
+--- PASS: TestPlaceMarketOrderMultiFillUsesPriceThenTimePriority (0.00s)
+=== RUN   TestCrossingLimitOrderRestsResidual
+--- PASS: TestCrossingLimitOrderRestsResidual (0.00s)
+=== RUN   TestFIFOWithinPriceLevel
+--- PASS: TestFIFOWithinPriceLevel (0.00s)
+=== RUN   TestPlaceMarketOrderInsufficientVolumeDoesNotMutate
+--- PASS: TestPlaceMarketOrderInsufficientVolumeDoesNotMutate (0.00s)
+=== RUN   TestCancelOrderAsk
+--- PASS: TestCancelOrderAsk (0.00s)
+=== RUN   TestCancelOrderBidByID
+--- PASS: TestCancelOrderBidByID (0.00s)
+=== RUN   TestDuplicateOrderIDRejected
+--- PASS: TestDuplicateOrderIDRejected (0.00s)
+=== RUN   TestOrderbookRandomizedInvariants
+--- PASS: TestOrderbookRandomizedInvariants (0.36s)
+=== RUN   TestOrderPoolAcquireRelease
+--- PASS: TestOrderPoolAcquireRelease (0.00s)
+=== RUN   TestOrderPoolExhaustionAndForeignRelease
+--- PASS: TestOrderPoolExhaustionAndForeignRelease (0.00s)
+=== RUN   TestOrderPoolZeroAllocations
+--- PASS: TestOrderPoolZeroAllocations (0.00s)
+=== RUN   TestOrderPoolParallelShards
+--- PASS: TestOrderPoolParallelShards (0.17s)
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/engine	1.562s
+	Command being timed: "go test -v -race ./..."
+	User time (seconds): 7.21
+	System time (seconds): 0.83
+	Percent of CPU this job got: 324%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:02.47
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 73628
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 9
+	Minor (reclaiming a frame) page faults: 104533
+	Voluntary context switches: 9992
+	Involuntary context switches: 1188
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 16432
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

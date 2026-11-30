@@ -6,6 +6,7 @@ require (
 	github.com/ethereum/go-ethereum v1.10.25
 	github.com/labstack/echo/v4 v4.9.0
 	github.com/sirupsen/logrus v1.9.0
+	github.com/tezc/goperf v0.0.0-20210304141241-c6ef0577497e
 )
 
 require (

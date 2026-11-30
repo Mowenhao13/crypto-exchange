@@ -5,18 +5,17 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/anthdm/crypto-exchange/client"
-	"github.com/anthdm/crypto-exchange/mm"
-	"github.com/anthdm/crypto-exchange/server"
+	httpapi "github.com/anthdm/crypto-exchange/internal/gateway/http"
+	"github.com/anthdm/crypto-exchange/internal/simulator"
 )
 
 func main() {
-	go server.StartServer()
+	go httpapi.StartServer()
 	time.Sleep(1 * time.Second)
 
-	c := client.NewClient()
+	c := simulator.NewClient()
 
-	cfg := mm.Config{
+	cfg := simulator.Config{
 		UserID:         8,
 		OrderSize:      10,
 		MinSpread:      20,
@@ -25,7 +24,7 @@ func main() {
 		ExchangeClient: c,
 		PriceOffset:    10,
 	}
-	maker := mm.NewMakerMaker(cfg)
+	maker := simulator.NewMarketMaker(cfg)
 
 	maker.Start()
 
@@ -35,7 +34,7 @@ func main() {
 	select {}
 }
 
-func marketOrderPlacer(c *client.Client) {
+func marketOrderPlacer(c *simulator.Client) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 
 	for {
@@ -45,7 +44,7 @@ func marketOrderPlacer(c *client.Client) {
 			bid = false
 		}
 
-		order := client.PlaceOrderParams{
+		order := simulator.PlaceOrderParams{
 			UserID: 7,
 			Bid:    bid,
 			Size:   1,

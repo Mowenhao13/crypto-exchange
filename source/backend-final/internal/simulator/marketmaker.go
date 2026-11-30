@@ -1,9 +1,8 @@
-package mm
+package simulator
 
 import (
 	"time"
 
-	"github.com/anthdm/crypto-exchange/client"
 	"github.com/sirupsen/logrus"
 )
 
@@ -12,7 +11,7 @@ type Config struct {
 	OrderSize      float64
 	MinSpread      float64
 	SeedOffset     float64
-	ExchangeClient *client.Client
+	ExchangeClient *Client
 	MakeInterval   time.Duration
 	PriceOffset    float64
 }
@@ -23,11 +22,11 @@ type MarketMaker struct {
 	minSpread      float64
 	seedOffset     float64
 	priceOffset    float64
-	exchangeClient *client.Client
+	exchangeClient *Client
 	makeInterval   time.Duration
 }
 
-func NewMakerMaker(cfg Config) *MarketMaker {
+func NewMarketMaker(cfg Config) *MarketMaker {
 	return &MarketMaker{
 		userID:         cfg.UserID,
 		orderSize:      cfg.OrderSize,
@@ -103,7 +102,7 @@ func (mm *MarketMaker) makerLoop() {
 }
 
 func (mm *MarketMaker) placeOrder(bid bool, price float64) error {
-	bidOrder := &client.PlaceOrderParams{
+	bidOrder := &PlaceOrderParams{
 		UserID: mm.userID,
 		Size:   mm.orderSize,
 		Bid:    bid,
@@ -121,7 +120,7 @@ func (mm *MarketMaker) seedMarket() error {
 		"seedOffset":      mm.seedOffset,
 	}).Info("orderbooks empty => seeding market!")
 
-	bidOrder := &client.PlaceOrderParams{
+	bidOrder := &PlaceOrderParams{
 		UserID: mm.userID,
 		Size:   mm.orderSize,
 		Bid:    true,
@@ -132,7 +131,7 @@ func (mm *MarketMaker) seedMarket() error {
 		return err
 	}
 
-	askOrder := &client.PlaceOrderParams{
+	askOrder := &PlaceOrderParams{
 		UserID: mm.userID,
 		Size:   mm.orderSize,
 		Bid:    false,

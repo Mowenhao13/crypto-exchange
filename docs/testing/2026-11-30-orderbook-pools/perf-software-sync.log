@@ -1,0 +1,23 @@
+mode=sync
+workers=64 in_flight_per_worker=1024 waves=200 operations=13107200 sample_size=204800
+elapsed_seconds=0.562792 throughput_ops_s=23289590.39
+runtime_mallocs_per_op=0.003726 malloc_delta=48843 free_delta=41129
+allocation_rate_mb_s=34.835 total_alloc_delta_mb=19.605
+p50_us=0.371 p99_us=6.137 p999_us=18.910 max_us=372160.994
+forced_gc=14 gc_pause_delta_ms=18.255 gc_cpu_fraction_delta=0.026041
+heap_alloc_before_mb=2.638 heap_alloc_after_mb=3.211 heap_sys_after_mb=22.125 next_gc_mb=6.777
+rss_kb=14012 rss_hwm_kb=14012 maxrss_kb=13244
+minor_page_faults_delta=3498 major_page_faults_delta=0
+user_cpu_ms=14494.776 sys_cpu_ms=249.938
+
+ Performance counter stats for './bin/poolbench -mode sync -workers 64 -iterations 200 -in-flight 1024 -sample-every 64':
+
+          14780.98 msec task-clock
+              6438      context-switches
+               168      cpu-migrations
+              4676      page-faults
+
+       0.600826448 seconds time elapsed
+
+      14.533238000 seconds user
+       0.259316000 seconds sys

@@ -1,4 +1,4 @@
-package client
+package simulator
 
 import (
 	"bytes"
@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/anthdm/crypto-exchange/orderbook"
-	"github.com/anthdm/crypto-exchange/server"
+	"github.com/anthdm/crypto-exchange/internal/engine"
+	httpapi "github.com/anthdm/crypto-exchange/internal/gateway/http"
 )
 
 var Endpoint = exchangeEndpoint()
@@ -38,7 +38,7 @@ func NewClient() *Client {
 	}
 }
 
-func (c *Client) GetTrades(market string) ([]*orderbook.Trade, error) {
+func (c *Client) GetTrades(market string) ([]*engine.Trade, error) {
 	e := fmt.Sprintf("%s/trades/%s", Endpoint, market)
 	req, err := http.NewRequest(http.MethodGet, e, nil)
 	if err != nil {
@@ -50,7 +50,7 @@ func (c *Client) GetTrades(market string) ([]*orderbook.Trade, error) {
 		return nil, err
 	}
 
-	trades := []*orderbook.Trade{}
+	trades := []*engine.Trade{}
 	if err := json.NewDecoder(resp.Body).Decode(&trades); err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (c *Client) GetTrades(market string) ([]*orderbook.Trade, error) {
 	return trades, nil
 }
 
-func (c *Client) GetOrders(userID int64) (*server.GetOrdersResponse, error) {
+func (c *Client) GetOrders(userID int64) (*httpapi.GetOrdersResponse, error) {
 	e := fmt.Sprintf("%s/order/%d", Endpoint, userID)
 	req, err := http.NewRequest(http.MethodGet, e, nil)
 	if err != nil {
@@ -70,7 +70,7 @@ func (c *Client) GetOrders(userID int64) (*server.GetOrdersResponse, error) {
 		return nil, err
 	}
 
-	orders := server.GetOrdersResponse{}
+	orders := httpapi.GetOrdersResponse{}
 	if err := json.NewDecoder(resp.Body).Decode(&orders); err != nil {
 		return nil, err
 	}
@@ -78,13 +78,13 @@ func (c *Client) GetOrders(userID int64) (*server.GetOrdersResponse, error) {
 	return &orders, nil
 }
 
-func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*server.PlaceOrderResponse, error) {
-	params := &server.PlaceOrderRequest{
+func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderResponse, error) {
+	params := &httpapi.PlaceOrderRequest{
 		UserID: p.UserID,
-		Type:   server.MarketOrder,
+		Type:   httpapi.MarketOrder,
 		Bid:    p.Bid,
 		Size:   p.Size,
-		Market: server.MarketETH,
+		Market: httpapi.MarketETH,
 	}
 
 	body, err := json.Marshal(params)
@@ -103,7 +103,7 @@ func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*server.PlaceOrderRespon
 		return nil, err
 	}
 
-	placeOrderResponse := &server.PlaceOrderResponse{}
+	placeOrderResponse := &httpapi.PlaceOrderResponse{}
 	if err := json.NewDecoder(resp.Body).Decode(placeOrderResponse); err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*server.PlaceOrderRespon
 	return placeOrderResponse, nil
 }
 
-func (c *Client) GetBestAsk() (*server.Order, error) {
+func (c *Client) GetBestAsk() (*httpapi.Order, error) {
 	e := fmt.Sprintf("%s/book/ETH/ask", Endpoint)
 	req, err := http.NewRequest(http.MethodGet, e, nil)
 	if err != nil {
@@ -123,7 +123,7 @@ func (c *Client) GetBestAsk() (*server.Order, error) {
 		return nil, err
 	}
 
-	order := &server.Order{}
+	order := &httpapi.Order{}
 	if err := json.NewDecoder(resp.Body).Decode(order); err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (c *Client) GetBestAsk() (*server.Order, error) {
 	return order, err
 }
 
-func (c *Client) GetBestBid() (*server.Order, error) {
+func (c *Client) GetBestBid() (*httpapi.Order, error) {
 	e := fmt.Sprintf("%s/book/ETH/bid", Endpoint)
 	req, err := http.NewRequest(http.MethodGet, e, nil)
 	if err != nil {
@@ -143,7 +143,7 @@ func (c *Client) GetBestBid() (*server.Order, error) {
 		return nil, err
 	}
 
-	order := &server.Order{}
+	order := &httpapi.Order{}
 	if err := json.NewDecoder(resp.Body).Decode(order); err != nil {
 		return nil, err
 	}
@@ -166,18 +166,18 @@ func (c *Client) CancelOrder(orderID int64) error {
 	return nil
 }
 
-func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*server.PlaceOrderResponse, error) {
+func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderResponse, error) {
 	if p.Size == 0.0 {
 		return nil, fmt.Errorf("size cannot be 0 when placing a limit order")
 	}
 
-	params := &server.PlaceOrderRequest{
+	params := &httpapi.PlaceOrderRequest{
 		UserID: p.UserID,
-		Type:   server.LimitOrder,
+		Type:   httpapi.LimitOrder,
 		Bid:    p.Bid,
 		Size:   p.Size,
 		Price:  p.Price,
-		Market: server.MarketETH,
+		Market: httpapi.MarketETH,
 	}
 
 	body, err := json.Marshal(params)
@@ -196,7 +196,7 @@ func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*server.PlaceOrderRespons
 		return nil, err
 	}
 
-	placeOrderResponse := &server.PlaceOrderResponse{}
+	placeOrderResponse := &httpapi.PlaceOrderResponse{}
 	if err := json.NewDecoder(resp.Body).Decode(placeOrderResponse); err != nil {
 		return nil, err
 	}
