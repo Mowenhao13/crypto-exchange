@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/anthdm/crypto-exchange/internal/engine"
 	"github.com/ethereum/go-ethereum/common"
@@ -46,7 +47,7 @@ type (
 
 	Order struct {
 		UserID    int64
-		ID        int64
+		ID        engine.OrderID
 		Price     float64
 		Size      float64
 		Bid       bool
@@ -64,7 +65,7 @@ type (
 		UserID int64
 		Price  float64
 		Size   float64
-		ID     int64
+		ID     engine.OrderID
 	}
 
 	APIError struct {
@@ -160,11 +161,21 @@ type Exchange struct {
 	Orders     map[int64][]*engine.Order
 	PrivateKey *ecdsa.PrivateKey
 	orderbooks map[Market]*engine.Orderbook
+	orderIDs   *engine.OrderIDSequencer
 }
 
 func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error) {
 	orderbooks := make(map[Market]*engine.Orderbook)
 	orderbooks[MarketETH] = engine.NewOrderbook()
+
+	nodeID, err := sequencerNodeID()
+	if err != nil {
+		return nil, err
+	}
+	orderIDs, err := engine.NewOrderIDSequencer(nodeID)
+	if err != nil {
+		return nil, err
+	}
 
 	pk, err := crypto.HexToECDSA(privateKey)
 	if err != nil {
@@ -177,7 +188,23 @@ func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error)
 		Orders:     make(map[int64][]*engine.Order),
 		PrivateKey: pk,
 		orderbooks: orderbooks,
+		orderIDs:   orderIDs,
 	}, nil
+}
+
+func sequencerNodeID() (uint16, error) {
+	value := os.Getenv("SEQUENCER_NODE_ID")
+	if value == "" {
+		return 0, nil
+	}
+	nodeID, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		return 0, fmt.Errorf("parse SEQUENCER_NODE_ID: %w", err)
+	}
+	if nodeID > engine.MaxOrderIDNodeID {
+		return 0, fmt.Errorf("SEQUENCER_NODE_ID must be between 0 and %d", engine.MaxOrderIDNodeID)
+	}
+	return uint16(nodeID), nil
 }
 
 type GetOrdersResponse struct {
@@ -336,10 +363,13 @@ func (ex *Exchange) handleGetBestAsk(c echo.Context) error {
 
 func (ex *Exchange) cancelOrder(c echo.Context) error {
 	idStr := c.Param("id")
-	id, _ := strconv.Atoi(idStr)
+	id, err := engine.ParseOrderID(idStr)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+	}
 
 	ob := ex.orderbooks[MarketETH]
-	if err := ob.CancelOrderByID(int64(id)); err != nil {
+	if err := ob.CancelOrderByID(id); err != nil {
 		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
 	}
 
@@ -439,7 +469,7 @@ func (ex *Exchange) handlePlaceLimitOrder(market Market, price float64, order *e
 }
 
 type PlaceOrderResponse struct {
-	OrderID int64
+	OrderID engine.OrderID
 }
 
 func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
@@ -449,7 +479,17 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	}
 
 	market := Market(placeOrderData.Market)
-	order := engine.NewOrder(placeOrderData.Bid, placeOrderData.Size, placeOrderData.UserID)
+	orderID, err := ex.orderIDs.NextOrderID()
+	if err != nil {
+		return c.JSON(http.StatusServiceUnavailable, APIError{Error: err.Error()})
+	}
+	order := engine.NewOrderWithID(
+		orderID,
+		placeOrderData.UserID,
+		placeOrderData.Size,
+		placeOrderData.Bid,
+		time.Now().UnixNano(),
+	)
 
 	// Limit orders
 	if placeOrderData.Type == LimitOrder {

@@ -1,6 +1,6 @@
 # 撮合订单簿第一阶段设计
 
-状态：已实现，待后续 sequencer/WAL 接入
+状态：已实现，待后续核心 sequencer loop 与 WAL 接入
 分支：`feat/orderbook-core`
 参考：`orderbook_design.md`、`Arena.md`、`docs/architecture/storage/memory/memory-design.md`
 
@@ -23,7 +23,7 @@
 本阶段不包含：
 
 - WAL、快照、崩溃恢复。
-- 多交易对路由和 sequencer。
+- 多交易对路由和单写者撮合 sequencer loop。
 - 资产冻结、清算、手续费。
 - WebSocket/L2 增量快照协议。
 - 固定点金额和正式撮合形式化证明。
@@ -32,7 +32,7 @@
 
 一个交易对对应一个 `Orderbook`。最终部署时，每个 `Orderbook` 只能由该交易对的
 single-writer goroutine 修改。当前 HTTP demo 仍可能并发调用，因此代码暂时保留
-一把 `sync.RWMutex` 作为迁移边界；接入 sequencer 后应删除该锁。
+一把 `sync.RWMutex` 作为迁移边界；接入单写者撮合 sequencer loop 后应删除该锁。
 
 ```text
 incoming order
@@ -61,7 +61,8 @@ FIFO head order -> partial/full fill -> remove empty level
 4. `orders` 只索引仍可撤的剩余订单，完全成交和撤单后立即移除。
 5. 一个价格档位变空时，必须同时删除 map 索引和 treap 节点。
 6. `Match` 中的订单指针在成交回报被下游消费前不能被对象池复用。
-7. 当前浮点价格只适用于教学 demo，不构成金融级金额模型。
+7. 活动订单 ID 必须由 `OrderIDSequencer` 分配，且在当前订单簿内唯一。
+8. 当前浮点价格只适用于教学 demo，不构成金融级金额模型。
 
 ## 3. 数据结构
 
@@ -100,10 +101,45 @@ Limit(price)
 
 - `askLimits map[float64]*Limit`：卖价到档位的 O(1) 查找。
 - `bidLimits map[float64]*Limit`：买价到档位的 O(1) 查找。
-- `orders map[int64]*Order`：活动订单到订单对象的 O(1) 查找。
+- `orders map[OrderID]*Order`：活动订单到订单对象的 O(1) 查找。
 - `askVolume` / `bidVolume`：聚合量，避免每次撮合前扫描所有档位。
 
 读取 API 返回 `BookLevel`/`OrderSnapshot` 的值快照，不把内部链表头暴露给网关。
+
+### 3.4 订单 ID
+
+订单 ID 由 `OrderIDSequencer` 统一分配，布局为正数 63-bit：
+
+```text
+bit 63     sign，始终为 0
+bits 22-62 41-bit Unix 毫秒（相对 2024-01-01 UTC）
+bits 12-21 10-bit node ID
+bits 0-11  12-bit 同毫秒序列
+```
+
+容量：
+
+- 单 node 每毫秒 4096 个 ID，即约 409.6 万 ID/s。
+- 最多 1024 个 node。
+- 41-bit 毫秒范围约 69.7 年。
+
+分配规则：
+
+1. Gateway 必须在接收订单时调用 `OrderIDSequencer.NextOrderID()`。
+2. `Orderbook` 只接收 `NewOrderWithID`，不自行生成 ID。
+3. 同一毫秒内序列耗尽时，sequencer 等到下一毫秒。
+4. 系统时钟回拨时返回明确错误，当前 HTTP 入口返回 503，不生成可能重复的 ID。
+5. 每个进程必须配置全局唯一的 `SEQUENCER_NODE_ID`，范围 0 到 1023。
+6. WAL 必须记录 sequencer 分配的 ID；重放使用 `NewOrderWithID` 复用原 ID，不重新分配。
+
+64-bit Snowflake 值超过 JavaScript 安全整数范围，因此 HTTP JSON 将 ID 序列化为字符串：
+
+```json
+{"OrderID":"8127840915275777"}
+```
+
+数据库落盘时应使用 `BIGINT UNSIGNED` 或等价的无符号 64-bit 类型。node ID 重复时
+Snowflake 无法保证唯一性；节点重启最严格的同毫秒去重仍应由持久化高水位或 WAL 保证。
 
 ## 4. 撮合规则
 

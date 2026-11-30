@@ -11,12 +11,12 @@ func BenchmarkOrderbookPriceLevelIndex(b *testing.B) {
 		b.Run(fmt.Sprintf("levels-%d", levels), func(b *testing.B) {
 			ob := NewOrderbook()
 			orders := make([]*Order, levels)
-			var nextID int64
+			var nextID OrderID
 
 			for i := 0; i < levels; i++ {
 				nextID++
 				price := float64(10_000 + i)
-				order := NewOrderWithID(nextID, 1, 1, false, nextID)
+				order := NewOrderWithID(nextID, 1, 1, false, int64(nextID))
 				if _, err := ob.PlaceLimitOrder(price, order); err != nil {
 					b.Fatal(err)
 				}
@@ -33,7 +33,7 @@ func BenchmarkOrderbookPriceLevelIndex(b *testing.B) {
 				}
 
 				nextID++
-				order := NewOrderWithID(nextID, 1, 1, false, nextID)
+				order := NewOrderWithID(nextID, 1, 1, false, int64(nextID))
 				if _, err := ob.PlaceLimitOrder(price, order); err != nil {
 					b.Fatal(err)
 				}

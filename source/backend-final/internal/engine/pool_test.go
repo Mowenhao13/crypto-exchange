@@ -12,7 +12,7 @@ func TestOrderPoolAcquireRelease(t *testing.T) {
 	if order == nil {
 		t.Fatal("expected order")
 	}
-	assert(t, order.ID, int64(1))
+	assert(t, order.ID, OrderID(1))
 	assert(t, order.UserID, int64(2))
 	assert(t, order.Size, 3.0)
 	assert(t, order.Bid, true)
@@ -29,7 +29,7 @@ func TestOrderPoolAcquireRelease(t *testing.T) {
 	if reused != order {
 		t.Fatal("expected the released object to be reused")
 	}
-	assert(t, reused.ID, int64(5))
+	assert(t, reused.ID, OrderID(5))
 	assert(t, reused.Status, OrderStatusNew)
 }
 
@@ -66,7 +66,7 @@ func TestOrderPoolParallelShards(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 10_000; i++ {
-				order := pool.Acquire(shard, int64(i+1), int64(shard), 1, true, int64(i))
+				order := pool.Acquire(shard, OrderID(i+1), int64(shard), 1, true, int64(i))
 				if order == nil || !pool.Release(order) {
 					t.Errorf("shard %d failed at iteration %d", shard, i)
 					return
@@ -85,10 +85,10 @@ func BenchmarkOrderPoolParallel(b *testing.B) {
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
 		shard := int(atomic.AddUint64(&nextShard, 1)-1) % shardCount
-		var id int64
+		var id OrderID
 		for pb.Next() {
 			id++
-			order := pool.Acquire(shard, id, 1, 1, true, id)
+			order := pool.Acquire(shard, id, 1, 1, true, int64(id))
 			if order == nil {
 				b.Fatal("pool exhausted")
 			}
@@ -102,10 +102,10 @@ func BenchmarkSyncOrderPoolParallel(b *testing.B) {
 
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
-		var id int64
+		var id OrderID
 		for pb.Next() {
 			id++
-			order := pool.Acquire(0, id, 1, 1, true, id)
+			order := pool.Acquire(0, id, 1, 1, true, int64(id))
 			pool.Release(order)
 		}
 	})

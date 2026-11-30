@@ -151,8 +151,8 @@ func (c *Client) GetBestBid() (*httpapi.Order, error) {
 	return order, err
 }
 
-func (c *Client) CancelOrder(orderID int64) error {
-	e := fmt.Sprintf("%s/order/%d", Endpoint, orderID)
+func (c *Client) CancelOrder(orderID engine.OrderID) error {
+	e := fmt.Sprintf("%s/order/%s", Endpoint, orderID.String())
 	req, err := http.NewRequest(http.MethodDelete, e, nil)
 	if err != nil {
 		return err

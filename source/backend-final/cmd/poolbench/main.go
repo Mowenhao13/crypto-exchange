@@ -19,13 +19,13 @@ import (
 )
 
 type orderPool interface {
-	Acquire(shard int, id, userID int64, size float64, bid bool, timestamp int64) *engine.Order
+	Acquire(shard int, id engine.OrderID, userID int64, size float64, bid bool, timestamp int64) *engine.Order
 	Release(*engine.Order) bool
 }
 
 type heapOrderPool struct{}
 
-func (heapOrderPool) Acquire(_ int, id, userID int64, size float64, bid bool, timestamp int64) *engine.Order {
+func (heapOrderPool) Acquire(_ int, id engine.OrderID, userID int64, size float64, bid bool, timestamp int64) *engine.Order {
 	return engine.NewOrderWithID(id, userID, size, bid, timestamp)
 }
 
@@ -69,7 +69,7 @@ func main() {
 
 	for shard := 0; shard < *workers; shard++ {
 		for i := 0; i < *inFlight; i++ {
-			order := pool.Acquire(shard, int64(i+1), int64(shard), 1, true, int64(i))
+			order := pool.Acquire(shard, engine.OrderID(i+1), int64(shard), 1, true, int64(i))
 			if order == nil {
 				fmt.Fprintln(os.Stderr, "pool exhausted during warmup")
 				os.Exit(1)
@@ -102,7 +102,7 @@ func main() {
 			ready.Done()
 			<-start
 
-			var id int64
+			var id engine.OrderID
 			var localMax int64
 			for wave := 0; wave < *iterations; wave++ {
 				active = active[:0]

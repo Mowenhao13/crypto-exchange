@@ -70,8 +70,8 @@ func TestLimitAddsOrdersInFIFOOrder(t *testing.T) {
 	l.unlink(orderB)
 
 	assert(t, l.Len(), 2)
-	assert(t, l.Peek().ID, int64(1))
-	assert(t, l.Orders()[1].ID, int64(3))
+	assert(t, l.Peek().ID, OrderID(1))
+	assert(t, l.Orders()[1].ID, OrderID(3))
 }
 
 func TestPlaceLimitOrderIndexesWithoutSorting(t *testing.T) {
@@ -229,7 +229,7 @@ func TestDuplicateOrderIDRejected(t *testing.T) {
 func TestOrderbookRandomizedInvariants(t *testing.T) {
 	ob := NewOrderbook()
 	rng := rand.New(rand.NewSource(42))
-	var nextID int64
+	var nextID OrderID
 
 	for step := 0; step < 10_000; step++ {
 		switch rng.Intn(10) {

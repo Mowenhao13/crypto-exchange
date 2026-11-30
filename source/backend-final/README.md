@@ -28,6 +28,16 @@ The matching core now uses intrusive FIFO order lists, a price treap, cached
 side volumes, crossing limit-order matching, and fixed-slot order pools. See
 `docs/business/orderbook/orderbook.md` for the design and measured tradeoffs.
 
+Order IDs use a 63-bit Snowflake layout allocated by `OrderIDSequencer`.
+Every exchange process must use a unique node ID:
+
+```sh
+SEQUENCER_NODE_ID=0 make run
+```
+
+The allowed range is `0..1023`. Order IDs are serialized as JSON strings to
+avoid loss of precision in JavaScript clients.
+
 ## Commands
 
 ```sh

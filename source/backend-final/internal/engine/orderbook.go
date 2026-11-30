@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -50,7 +49,7 @@ type Match struct {
 }
 
 type Order struct {
-	ID        int64
+	ID        OrderID
 	UserID    int64
 	Size      float64
 	Bid       bool
@@ -66,20 +65,15 @@ type Order struct {
 	pooled    bool
 }
 
-var nextOrderID uint64
-
-func NewOrder(bid bool, size float64, userID int64) *Order {
-	id := int64(atomic.AddUint64(&nextOrderID, 1))
-	return NewOrderWithID(id, userID, size, bid, time.Now().UnixNano())
-}
-
-func NewOrderWithID(id, userID int64, size float64, bid bool, timestamp int64) *Order {
+// NewOrderWithID is the deterministic constructor used by replay and tests.
+// External ingress must obtain the ID from OrderIDSequencer.
+func NewOrderWithID(id OrderID, userID int64, size float64, bid bool, timestamp int64) *Order {
 	o := &Order{}
 	o.prepare(id, userID, size, bid, timestamp)
 	return o
 }
 
-func (o *Order) prepare(id, userID int64, size float64, bid bool, timestamp int64) {
+func (o *Order) prepare(id OrderID, userID int64, size float64, bid bool, timestamp int64) {
 	o.ID = id
 	o.UserID = userID
 	o.Size = size
@@ -176,7 +170,7 @@ func (l *Limit) unlink(o *Order) {
 }
 
 type OrderSnapshot struct {
-	ID        int64
+	ID        OrderID
 	UserID    int64
 	Price     float64
 	Size      float64
@@ -347,7 +341,7 @@ type Orderbook struct {
 
 	askLimits map[float64]*Limit
 	bidLimits map[float64]*Limit
-	orders    map[int64]*Order
+	orders    map[OrderID]*Order
 	trades    []Trade
 
 	askVolume float64
@@ -360,7 +354,7 @@ func NewOrderbook() *Orderbook {
 		bids:      priceTree{bid: true},
 		askLimits: make(map[float64]*Limit),
 		bidLimits: make(map[float64]*Limit),
-		orders:    make(map[int64]*Order),
+		orders:    make(map[OrderID]*Order),
 	}
 }
 
@@ -521,7 +515,7 @@ func (ob *Orderbook) CancelOrder(o *Order) error {
 	return ob.cancelLocked(o)
 }
 
-func (ob *Orderbook) CancelOrderByID(id int64) error {
+func (ob *Orderbook) CancelOrderByID(id OrderID) error {
 	ob.mu.Lock()
 	defer ob.mu.Unlock()
 
@@ -591,7 +585,7 @@ func validateOrder(o *Order) error {
 	if o == nil {
 		return fmt.Errorf("order is nil")
 	}
-	if o.ID <= 0 {
+	if o.ID == 0 {
 		return fmt.Errorf("order id must be positive")
 	}
 	if o.Size <= 0 || math.IsNaN(o.Size) || math.IsInf(o.Size, 0) {
@@ -633,7 +627,7 @@ func (ob *Orderbook) TradesSnapshot() []Trade {
 	return trades
 }
 
-func (ob *Orderbook) OpenOrder(id int64) (OrderSnapshot, bool) {
+func (ob *Orderbook) OpenOrder(id OrderID) (OrderSnapshot, bool) {
 	ob.mu.RLock()
 	defer ob.mu.RUnlock()
 
