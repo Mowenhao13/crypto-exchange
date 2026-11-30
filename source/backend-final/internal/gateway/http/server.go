@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/anthdm/crypto-exchange/internal/account"
 	"github.com/anthdm/crypto-exchange/internal/engine"
+	userservice "github.com/anthdm/crypto-exchange/internal/user"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -101,6 +103,10 @@ func StartServer() {
 	ex.registerUser("e485d098507f54e7733a205420dfddbe58db035fa577fc294ebd14db90767a52", 666)
 
 	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/users", ex.handleCreateUser)
+	e.GET("/users/:userID", ex.handleGetUser)
+	e.GET("/users/:userID/accounts", ex.handleGetUserAccounts)
+	e.POST("/users/:userID/accounts/:currency/deposit", ex.handleDeposit)
 
 	e.GET("/trades/:market", ex.handleGetTrades)
 	e.GET("/order/:userID", ex.handleGetOrders)
@@ -160,6 +166,8 @@ type Exchange struct {
 	Orders     map[int64][]*engine.Order
 	PrivateKey *ecdsa.PrivateKey
 	orderbooks map[Market]*engine.Orderbook
+	users      *userservice.Service
+	accounts   *account.Service
 }
 
 func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error) {
@@ -177,6 +185,8 @@ func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error)
 		Orders:     make(map[int64][]*engine.Order),
 		PrivateKey: pk,
 		orderbooks: orderbooks,
+		users:      userservice.NewService(userservice.NewMemoryStore()),
+		accounts:   account.NewService(),
 	}, nil
 }
 

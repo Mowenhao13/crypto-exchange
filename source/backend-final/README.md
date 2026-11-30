@@ -14,15 +14,36 @@ The main goal is to trade ERC20 tokens from our Ganache sandboxed environment.
 
 ```text
 cmd/exchange           # current integrated demo entry point
+internal/account       # exact balances, reservations, settlement, and ledger
 internal/engine        # in-memory order book and matching core
 internal/gateway/http  # REST API and exchange orchestration
 internal/simulator     # HTTP client, market maker, and load-driving demo tools
+internal/user          # registration, password hashing, and user status
 ```
 
-The current pass only establishes package and directory boundaries. Splitting
-HTTP handlers, settlement, persistence, and simulation processes into separate
-services will be done incrementally when those responsibilities gain their own
-implementation and test surface.
+User and account domains are implemented in-process first so their state
+invariants can be tested before service boundaries are introduced. Account
+balances use integer minor units; reservation and settlement references make
+balance mutations retry-safe.
+
+## User and account API
+
+```sh
+curl -X POST http://localhost:3002/users \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"trader","email":"trader@example.com","password":"correct-horse"}'
+
+curl -X POST http://localhost:3002/users/1/accounts/usdt/deposit \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":"1000000"}'
+
+curl http://localhost:3002/users/1/accounts
+```
+
+`amount` is a string expressed in the asset's smallest unit. HTTP amounts are
+encoded as strings so clients do not lose precision. The deposit endpoint is a
+demo funding path and has no authentication yet; it must not be exposed to an
+untrusted network.
 
 The matching core now uses intrusive FIFO order lists, a price treap, cached
 side volumes, crossing limit-order matching, and fixed-slot order pools. See
