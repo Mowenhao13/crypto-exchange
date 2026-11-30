@@ -181,10 +181,46 @@ tradeSize  = min(incoming.Size, resting.Size)
 - `Release` 会清理 `Limit` 和链表引用，防止复用对象持有旧订单簿引用。
 - shard 耗尽时返回 `nil`，由上层决定拒绝流量或进入受控扩容；不在热点路径偷偷分配。
 
-该池的无锁性来自“线程受限”，不是通用 MPMC 无锁池。若未来需要跨 goroutine 归还，
-必须重新设计为有界 MPMC 队列，不能直接共享当前 shard。
+该池的无锁性来自“线程受限”，适合 single-writer sequencer 热路径。不能把同一个
+shard 直接暴露给多个撮合消费者，也不应为了跨 goroutine 归还而把核心池改成 MPMC。
 
-### 5.2 `SyncOrderPool`
+### 5.2 跨 goroutine 归还：bounded MPSC
+
+未来成交回报、风控、清算或网络层可能由不同 goroutine 完成 `OrderLease`。这些
+goroutine 只允许把“可归还对象”发送给 sequencer，不允许直接修改 shard：
+
+```text
+completion goroutine A --\
+completion goroutine B ----> bounded MPSC return queue ---> sequencer only
+completion goroutine C --/                                      |
+                                                               v
+                                               owner-local LIFO OrderPool
+```
+
+队列语义必须是 MPSC（Multi-Producer, Single-Consumer）：
+
+- Producer：任意完成订单生命周期的 goroutine，可以并发提交归还请求。
+- Consumer：每个交易对唯一的单写者 sequencer。
+- Sequencer 批量 drain 后，将 slot 放回自己的本地 LIFO free-index stack。
+- 对象获取和对象复用始终由 sequencer 决定，撮合顺序不会由并发消费者决定。
+
+MPSC ring 的实现约束：
+
+1. 固定容量，禁止热点路径动态扩容。
+2. Producer 只竞争 enqueue tail；consumer 独占 dequeue head，不需要 MPMC 的双端 CAS。
+3. 每个 slot 保存 `order pointer/index + generation`，防止 ABA 和延迟归还释放新租约。
+4. 队列满时必须定义背压或拒绝策略，不能静默覆盖未消费 slot。
+5. `Order` 只有在成交事件和下游接收者都完成读取后才能进入归还队列。
+6. Sequencer 每个循环按预算批量 drain，避免归还流量挤压撮合主路径。
+
+价格时间优先依赖 sequencer 对所有“新订单、撤单和成交状态变更”的串行处理。
+MPMC 池允许任意多个消费者同时取得对象，若把它放在撮合或回收路径中，会引入
+非确定性的对象交接顺序和额外 CAS cache-line 竞争，破坏 single-writer 的设计边界。
+
+`github.com/Workiva/go-datastructures/queue.RingBuffer` 是 MPMC 有界队列，因此不采用。
+它可用于通用多消费者工作队列，但不适合作为本撮合核心的对象池或 sequencer 回收队列。
+
+### 5.3 `SyncOrderPool`
 
 `SyncOrderPool` 是对标准库 `sync.Pool` 的薄封装，作为基线：
 
@@ -193,13 +229,13 @@ tradeSize  = min(incoming.Size, resting.Size)
 - 高并发未命中时会重新分配对象。
 - 对象来自不同 span，地址局部性弱于预分配 shard。
 
-### 5.3 生命周期
+### 5.4 生命周期
 
 撮合结果 `Match` 保存 maker/incoming 指针。池化订单不能在撮合函数返回后立刻归还，
 否则下游尚未读取 `ID`、`UserID` 和成交数量时对象已被覆盖。当前阶段先分别验证池，
 后续由事件消费完成点或明确的 `OrderLease` 结束点统一归还。
 
-### 5.4 相关库评估
+### 5.5 相关库评估
 
 `Order` 是固定大小值类型：字段只有整数、浮点数和指针，没有内嵌 map、slice 或
 可变长数组。因此可以用“固定 slot + 空闲索引”池化，不需要按请求长度分桶。
@@ -209,13 +245,15 @@ tradeSize  = min(incoming.Size, resting.Size)
 - `libp2p/go-buffer-pool`：它池化 `[]byte`，按 2 的幂容量分 32 个桶，每个桶内部仍是
   `sync.Pool`。它适合网络帧、WAL 编码缓冲和序列化临时区，不适合直接保存带指针的
   `Order`；如果强制 unsafe 转换，会绕开类型安全和 GC 指针可见性。
+- `Workiva/go-datastructures queue.RingBuffer`：它是 MPMC 有界队列，不能直接替代
+  single-writer 本地池；未来 MPSC 回收集成应单独实现或选择严格的 SPSC/MPSC 结构。
 - `langhuihui/gomem`：它提供 `[]byte` 级的 tree/buddy allocator、可回收内存和
-  `mmap + MADV_HUGEPAGE`。当前仓库 `go.mod` 是 Go 1.18，运行环境 Go 1.22，而 gomem
-  要求 Go 1.23；同时它明确要求 Malloc/Free 在同一 goroutine。后续升级工具链后，可把
-  它作为 WAL/事件批量缓冲或大页内存实验，不应先于 sequencer 强耦合到订单类型。
+  `mmap + MADV_HUGEPAGE`。当前仓库最低声明为 Go 1.18，本地工具链为 Go 1.26.11，
+  版本上已可使用；但它明确要求 Malloc/Free 在同一 goroutine，适合后续作为 WAL/事件
+  批量缓冲或大页内存实验，不应先于 sequencer 强耦合到订单类型。
 
-本阶段的固定 slot 池等价于一个分片的定长 ring/free-list：没有变长分桶、没有 unsafe
-类型转换，且 `Order` 的 GC 指针布局保持可见。
+本阶段保留固定 slot + 本地 LIFO free-list：没有变长分桶、没有 unsafe 类型转换，
+且 `Order` 的 GC 指针布局保持可见。
 
 ## 6. 压测方法
 
@@ -265,6 +303,13 @@ GC 周期和采样比例。程序输出：
 - `/proc/self/status` 的 VmRSS/VmHWM
 - `getrusage(2)` 的 minor/major page faults、user/sys CPU、MaxRSS
 
+MPSC 归还队列实现后，应增加独立的 producer/consumer benchmark：
+
+- 32、64、128 producers，单 consumer。
+- 有界队列满载率、拒绝/背压次数和 drain batch 大小。
+- enqueue p99/p999、consumer drain 延迟和 sequencer 主路径延迟影响。
+- 同一对象 generation，验证延迟归还不会触发 ABA 或双重租约。
+
 ### 6.3 CPU 缓存行为
 
 优先使用 `tezc/goperf` 采集：
@@ -292,6 +337,7 @@ GC 周期和采样比例。程序输出：
 
 ```text
 docs/testing/2026-11-30-orderbook-pools/
+docs/testing/2026-12-01-orderpool-mpsc-design/
 ```
 
 日志包括 race test、go vet、benchmem、64-worker 强制 GC 压测、
@@ -360,12 +406,29 @@ GC 下可预测性。
 因此不能给出本机真实 LLC/L1 cache miss rate。二进制没有伪造该指标；局部性结论只基于
 固定 slot 连续布局、cache-line padding、GC 分配差异和长尾结果。
 
+### 7.5 MPSC 设计修正后的当前池复测
+
+在 Go 1.26.11 下重新验证当前 LIFO `OrderPool`：
+
+- `go test -v -race ./...`：25 tests pass，无 race，无崩溃。
+- 64 路稳态：`10.25 - 11.01 ns/op`，`0 allocs/op`。
+- 64K 在途 + 20 ms 强制 GC：46.50M op/s，p99 0.470 us，p999 6.253 us。
+- 同一轮 `sync.Pool`：19.94M op/s，p999 16.630 us，总分配 105.277 MiB。
+- 当前 LIFO 池堆碎片代理 7.18%，`sync.Pool` 为 35.43%。
+
+本轮没有重新实现 RingBuffer 或 MPSC。RingBuffer 实验未采用，MPSC 归还路径仍为
+下一阶段设计项，因此没有宣称 MPSC 性能数据。
+
 ## 8. 结果解释
 
 `sync.Pool` 在“固定一个热对象反复借还”的稳态 microbenchmark 中非常强，因此只测
 `ns/op` 会得出错误结论。订单簿真实压力中同时存在大量活动订单，GC 会逐步丢弃池对象；
 `sync.Pool` 随后重新走分配器，带来额外 malloc、page fault 和延迟长尾。自定义池的
 代价是稳态多几纳秒、必须预分配、必须遵守单 shard 所有者和显式归还规则。
+
+跨 goroutine 归还的 MPSC 队列目前是设计项，尚未进入 benchmark。不能用 MPMC
+RingBuffer 的吞吐替代这项验证；实现后必须单独测量 producer 数量、队列满载和
+sequencer drain 预算。
 
 强制 GC 本身的 STW 仍会给自定义池带来毫秒级 max spike，说明“对象池”不能消除
 Go runtime GC；它只能降低池对象造成的分配和扫描压力。生产级低延迟仍需控制活堆、
@@ -378,6 +441,8 @@ Go runtime GC；它只能降低池对象造成的分配和扫描压力。生产�
 - `[]Match` 仍按成交数量分配，后续应使用可复用撮合事件批次。
 - `float64` 价格/数量存在精度风险，后续切换定点整数。
 - 自定义池目前要求显式 shard ownership 和显式归还。
+- 跨 goroutine 归还尚未实现；下一阶段使用 bounded MPSC 回收到 sequencer，禁止
+  MPMC 多消费者直接复用订单。
 - 价格档位使用期望 O(log N) 的 treap，后续应增加随机化顺序、长时间 soak test 和
   Porcupine 历史检查。
 - 当前设计是单机步骤，不代表已满足跨节点线性一致性。
