@@ -67,6 +67,7 @@ type Log struct {
 	currentBase    uint64
 	currentSize    int64
 	currentRecords int
+	writeBuf       []byte
 
 	checkpoints []checkpoint
 
@@ -206,22 +207,26 @@ func (l *Log) AppendBatch(payloads [][]byte) ([]uint64, error) {
 	if uint64(len(payloads)) > ^uint64(0)-l.nextIndex {
 		return nil, ErrIndexExhausted
 	}
-
-	frames := make([][]byte, len(payloads))
-	indexes := make([]uint64, len(payloads))
-	newCheckpoints := make([]checkpoint, 0, len(payloads)/checkpointInterval+1)
-	for i, payload := range payloads {
-		index := l.nextIndex + uint64(i)
-		frame, err := marshalRecord(index, l.opt.Now().UnixNano(), payload)
-		if err != nil {
-			return nil, err
+	for _, payload := range payloads {
+		if len(payload) > maxPayloadSize {
+			return nil, ErrPayloadTooLarge
 		}
-		frames[i] = frame
-		indexes[i] = index
 	}
 
-	for i, frame := range frames {
-		if l.current == nil || (l.currentSize > 0 && l.currentSize+int64(len(frame)) > l.opt.MaxSegmentBytes) {
+	indexes := make([]uint64, len(payloads))
+	newCheckpoints := make([]checkpoint, 0, len(payloads)/checkpointInterval+1)
+
+	l.writeBuf = l.writeBuf[:0]
+	for i, payload := range payloads {
+		index := l.nextIndex + uint64(i)
+		indexes[i] = index
+		frameSize := int64(recordHeaderSize) + int64(len(payload))
+		bufferedSize := l.currentSize + int64(len(l.writeBuf))
+		if l.current == nil || (bufferedSize > 0 && bufferedSize+frameSize > l.opt.MaxSegmentBytes) {
+			if err := l.flushWriteBuffer(); err != nil {
+				l.writeErr = err
+				return nil, err
+			}
 			if err := l.rotate(indexes[i]); err != nil {
 				l.writeErr = err
 				return nil, err
@@ -231,17 +236,22 @@ func (l *Log) AppendBatch(payloads [][]byte) ([]uint64, error) {
 			newCheckpoints = append(newCheckpoints, checkpoint{
 				index:  indexes[i],
 				path:   l.currentPath,
-				offset: l.currentSize,
+				offset: l.currentSize + int64(len(l.writeBuf)),
 			})
 		}
-		if err := writeFull(l.current, frame); err != nil {
-			l.writeErr = fmt.Errorf("wal: append: %w", err)
-			return nil, l.writeErr
+		var err error
+		l.writeBuf, err = appendRecord(l.writeBuf, index, l.opt.Now().UnixNano(), payload)
+		if err != nil {
+			l.writeErr = err
+			return nil, err
 		}
-		l.currentSize += int64(len(frame))
 		l.currentRecords++
 	}
-	if err := l.current.Sync(); err != nil {
+	if err := l.flushWriteBuffer(); err != nil {
+		l.writeErr = err
+		return nil, err
+	}
+	if err := syncData(l.current); err != nil {
 		l.writeErr = fmt.Errorf("wal: sync: %w", err)
 		return nil, l.writeErr
 	}
@@ -251,9 +261,21 @@ func (l *Log) AppendBatch(payloads [][]byte) ([]uint64, error) {
 	return indexes, nil
 }
 
+func (l *Log) flushWriteBuffer() error {
+	if len(l.writeBuf) == 0 {
+		return nil
+	}
+	if err := writeFull(l.current, l.writeBuf); err != nil {
+		return fmt.Errorf("wal: append: %w", err)
+	}
+	l.currentSize += int64(len(l.writeBuf))
+	l.writeBuf = l.writeBuf[:0]
+	return nil
+}
+
 func (l *Log) rotate(firstIndex uint64) error {
 	if l.current != nil {
-		if err := l.current.Sync(); err != nil {
+		if err := syncData(l.current); err != nil {
 			return fmt.Errorf("wal: sync previous segment: %w", err)
 		}
 		if err := l.current.Close(); err != nil {
@@ -467,7 +489,7 @@ func (l *Log) Sync() error {
 	if l.current == nil {
 		return nil
 	}
-	if err := l.current.Sync(); err != nil {
+	if err := syncData(l.current); err != nil {
 		l.writeErr = fmt.Errorf("wal: sync: %w", err)
 		return l.writeErr
 	}
@@ -483,7 +505,7 @@ func (l *Log) Close() error {
 	l.closed = true
 	var result error
 	if l.current != nil && l.writeErr == nil {
-		if err := l.current.Sync(); err != nil {
+		if err := syncData(l.current); err != nil {
 			result = fmt.Errorf("wal: final sync: %w", err)
 		}
 	}

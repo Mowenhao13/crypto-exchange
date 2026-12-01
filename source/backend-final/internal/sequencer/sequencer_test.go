@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -95,6 +96,13 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 	btc, _ := sequencer.Market("BTC-USDT")
 	if eth.Gate() == btc.Gate() {
 		t.Fatal("markets must not share an execution gate")
+	}
+	stats := sequencer.Stats()
+	if stats.Accepted != perMarket*2 || stats.WALRecords != perMarket*2 || stats.RejectedOverload != 0 {
+		t.Fatalf("unexpected sequencer stats: %+v", stats)
+	}
+	if stats.MaxObservedBatch == 0 {
+		t.Fatal("expected the WAL pipeline to record a non-empty batch")
 	}
 	if err := sequencer.Close(); err != nil {
 		t.Fatal(err)
@@ -364,6 +372,129 @@ func TestSequencerClosed(t *testing.T) {
 	}
 }
 
+func TestSequencerRejectsWhenInFlightIsFull(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": engine.NewOrderbook()},
+		Options{
+			MaxBatch:     1,
+			CollectBatch: 1,
+			MaxDelay:     100 * time.Millisecond,
+			CommitDelay:  100 * time.Millisecond,
+			MaxInFlight:  1,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := sequencer.Submit(context.Background(), command.Command{
+			Kind:    command.KindPlaceLimit,
+			Market:  "ETH-USDT",
+			OrderID: 1,
+			UserID:  1,
+			Size:    1,
+			Price:   100,
+			Bid:     true,
+		})
+		firstDone <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for sequencer.Stats().InFlight != 1 && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	if sequencer.Stats().InFlight != 1 {
+		t.Fatal("first request was not admitted")
+	}
+
+	_, err = sequencer.Submit(context.Background(), command.Command{
+		Kind:    command.KindPlaceLimit,
+		Market:  "ETH-USDT",
+		OrderID: 2,
+		UserID:  1,
+		Size:    1,
+		Price:   101,
+		Bid:     true,
+	})
+	if !errors.Is(err, ErrOverloaded) {
+		t.Fatalf("second submit error = %v, want ErrOverloaded", err)
+	}
+	if err := <-firstDone; err != nil {
+		t.Fatal(err)
+	}
+	stats := sequencer.Stats()
+	if stats.Accepted != 1 || stats.RejectedOverload != 1 {
+		t.Fatalf("unexpected admission stats: %+v", stats)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSequencerAcceptedCommandIgnoresCallerCancellation(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{
+			MaxBatch:     1,
+			CollectBatch: 1,
+			MaxDelay:     50 * time.Millisecond,
+			CommitDelay:  10 * time.Millisecond,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	submitDone := make(chan error, 1)
+	go func() {
+		_, err := sequencer.Submit(ctx, command.Command{
+			Kind:    command.KindPlaceLimit,
+			Market:  "ETH-USDT",
+			OrderID: 1,
+			UserID:  1,
+			Size:    1,
+			Price:   100,
+			Bid:     true,
+		})
+		submitDone <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for sequencer.Stats().Sequenced != 1 && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	if sequencer.Stats().Sequenced != 1 {
+		t.Fatal("request was not sequenced")
+	}
+	cancel()
+	if err := <-submitDone; err != nil {
+		t.Fatalf("submit error = %v, want successful completion", err)
+	}
+
+	deadline = time.Now().Add(time.Second)
+	for book.ActiveOrderCount() != 1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if book.ActiveOrderCount() != 1 {
+		t.Fatal("accepted command was not applied after caller cancellation")
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func BenchmarkSequencerSubmit(b *testing.B) {
 	journal, err := command.Open(b.TempDir(), wal.Options{MaxSegmentBytes: 64 << 20})
 	if err != nil {
@@ -375,7 +506,13 @@ func BenchmarkSequencerSubmit(b *testing.B) {
 			"ETH-USDT": engine.NewOrderbook(),
 			"BTC-USDT": engine.NewOrderbook(),
 		},
-		Options{MaxBatch: 128, MaxDelay: time.Millisecond},
+		Options{
+			MaxBatch:     4_096,
+			CollectBatch: 4_096,
+			MaxDelay:     time.Millisecond,
+			CommitDelay:  time.Millisecond,
+			MaxInFlight:  10_000,
+		},
 	)
 	if err != nil {
 		b.Fatal(err)
