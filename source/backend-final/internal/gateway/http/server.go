@@ -75,7 +75,7 @@ type (
 	}
 )
 
-func StartServer() {
+func StartServer(users *userservice.Service, accounts *account.Service) {
 	e := echo.New()
 	e.HTTPErrorHandler = httpErrorHandler
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
@@ -94,7 +94,7 @@ func StartServer() {
 		log.Fatal(err)
 	}
 
-	ex, err := NewExchange(exchangePrivateKey, client)
+	ex, err := NewExchange(exchangePrivateKey, client, users, accounts)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -102,6 +102,7 @@ func StartServer() {
 	ex.registerUser("829e924fdf021ba3dbbc4225edfece9aca04b929d6e75613329ca6f1d31c0bb4", 8)
 	ex.registerUser("a453611d9419d0e56f499079478fd72c37b251a94bfde4d19872c44cf65386e3", 7)
 	ex.registerUser("e485d098507f54e7733a205420dfddbe58db035fa577fc294ebd14db90767a52", 666)
+	ex.seedDemoAccounts(context.Background())
 
 	e.POST("/order", ex.handlePlaceOrder)
 	e.POST("/users", ex.handleCreateUser)
@@ -174,7 +175,7 @@ type Exchange struct {
 	runtime      *exchangeRuntime
 }
 
-func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error) {
+func NewExchange(privateKey string, client *ethclient.Client, users *userservice.Service, accounts *account.Service) (*Exchange, error) {
 	nodeID, err := sequencerNodeID()
 	if err != nil {
 		return nil, err
@@ -202,8 +203,8 @@ func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error)
 		PrivateKey:   pk,
 		orderbooks:   orderbooks,
 		orderIDs:     orderIDs,
-		users:        userservice.NewService(userservice.NewMemoryStore()),
-		accounts:     account.NewService(),
+		users:        users,
+		accounts:     accounts,
 		runtime:      runtime,
 	}, nil
 }
@@ -398,12 +399,19 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 	}
+	userID, err := parsePositiveID(c.QueryParam("userID"))
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "userID is required"})
+	}
 	if ex.runtime == nil || ex.runtime.sequencer == nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "matching sequencer unavailable"})
 	}
 	market, ownerID, ok := ex.orderMarket(id)
 	if !ok {
 		return c.JSON(http.StatusNotFound, APIError{Error: "order not found"})
+	}
+	if ownerID != userID {
+		return c.JSON(http.StatusForbidden, APIError{Error: "order does not belong to user"})
 	}
 
 	_, err = ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
@@ -417,7 +425,12 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
 	}
 
-	log.Println("order canceled id => ", id)
+	released, err := ex.releaseOrderReservation(c.Request().Context(), orderReservationID(id))
+	if err != nil {
+		logrus.WithError(err).WithField("orderID", id).Error("order canceled but reservation release failed")
+		return c.JSON(http.StatusInternalServerError, APIError{Error: "order canceled but reservation release failed"})
+	}
+
 	ex.mu.Lock()
 	delete(ex.orderMarkets, id)
 	if ownerID != 0 {
@@ -432,7 +445,16 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	}
 	ex.mu.Unlock()
 
-	return c.JSON(200, map[string]any{"msg": "order deleted"})
+	logrus.WithFields(logrus.Fields{
+		"orderID":  id,
+		"userID":   userID,
+		"released": released,
+	}).Info("order canceled")
+
+	return c.JSON(http.StatusOK, map[string]any{
+		"OrderID":  id,
+		"Released": strconv.FormatInt(int64(released), 10),
+	})
 }
 
 func (ex *Exchange) orderMarket(id engine.OrderID) (Market, int64, bool) {
@@ -467,21 +489,49 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "matching sequencer unavailable"})
 	}
 
+	if placeOrderData.Type != LimitOrder && placeOrderData.Type != MarketOrder {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid order type"})
+	}
+	if placeOrderData.Size <= 0 {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "order size must be positive"})
+	}
+	if placeOrderData.Type == LimitOrder && placeOrderData.Price <= 0 {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "limit price must be positive"})
+	}
+
 	market := Market(placeOrderData.Market)
-	var kind command.Kind
-	switch placeOrderData.Type {
-	case LimitOrder:
-		kind = command.KindPlaceLimit
-	case MarketOrder:
-		kind = command.KindPlaceMarket
-	default:
-		return c.JSON(http.StatusBadRequest, APIError{Error: "unsupported order type"})
+	orderbook, ok := ex.orderbooks[market]
+	if !ok {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "market not found"})
 	}
 	orderID, err := ex.orderIDs.NextOrderID()
 	if err != nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: err.Error()})
 	}
-	timestamp := time.Now().UnixNano()
+	order := engine.NewOrderWithID(
+		orderID,
+		placeOrderData.UserID,
+		placeOrderData.Size,
+		placeOrderData.Bid,
+		time.Now().UnixNano(),
+	)
+
+	reservationID, err := ex.reserveOrderFunds(
+		c.Request().Context(),
+		market,
+		placeOrderData.Type,
+		placeOrderData.Price,
+		order,
+		orderbook,
+	)
+	if err != nil {
+		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
+	}
+
+	kind := command.KindPlaceMarket
+	if placeOrderData.Type == LimitOrder {
+		kind = command.KindPlaceLimit
+	}
 	result, err := ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
 		Kind:      kind,
 		Market:    string(market),
@@ -490,9 +540,10 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		Size:      placeOrderData.Size,
 		Price:     placeOrderData.Price,
 		Bid:       placeOrderData.Bid,
-		Timestamp: timestamp,
+		Timestamp: order.Timestamp,
 	})
 	if err != nil {
+		ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
 		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 	}
 	if kind == command.KindPlaceLimit {
@@ -504,7 +555,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		ex.orderMarkets[orderID] = market
 		ex.mu.Unlock()
 	}
-	if err := ex.handleMatches(result.Trades); err != nil {
+	if err := ex.handleMatches(c.Request().Context(), market, result.Trades); err != nil {
 		return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
 	}
 	if len(result.Trades) > 0 {
@@ -529,16 +580,55 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	return c.JSON(200, resp)
 }
 
-func (ex *Exchange) handleMatches(trades []engine.TradeEvent) error {
+func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []engine.TradeEvent) error {
 	for _, trade := range trades {
+		assets, err := assetsForMarket(market)
+		if err != nil {
+			return err
+		}
+		baseAmount, err := scaledValue(trade.Size, assets.BaseScale)
+		if err != nil {
+			return err
+		}
+		quoteAmount, err := scaledProduct(trade.Price, trade.Size, assets.QuoteScale)
+		if err != nil {
+			return err
+		}
+		if err := ex.accounts.SettleTrade(ctx, account.TradeSettlement{
+			Reference:               tradeSettlementReference(market, trade),
+			BuyerUserID:             trade.BidOrder.UserID,
+			SellerUserID:            trade.AskOrder.UserID,
+			BuyerQuoteReservationID: orderReservationID(trade.BidOrder.ID),
+			SellerBaseReservationID: orderReservationID(trade.AskOrder.ID),
+			BaseCurrency:            assets.Base,
+			QuoteCurrency:           assets.Quote,
+			BaseAmount:              baseAmount,
+			QuoteAmount:             quoteAmount,
+		}); err != nil {
+			return fmt.Errorf("settle trade: %w", err)
+		}
+
+		if trade.AskOrder.Status == engine.OrderStatusFilled {
+			if _, err := ex.releaseOrderReservation(ctx, orderReservationID(trade.AskOrder.ID)); err != nil {
+				return fmt.Errorf("release filled ask reservation: %w", err)
+			}
+		}
+		if trade.BidOrder.Status == engine.OrderStatusFilled {
+			if _, err := ex.releaseOrderReservation(ctx, orderReservationID(trade.BidOrder.ID)); err != nil {
+				return fmt.Errorf("release filled bid reservation: %w", err)
+			}
+		}
+
+		// Account settlement is authoritative. Legacy Ganache transfers only run
+		// when both sides are pre-registered demo wallets.
 		fromUser, ok := ex.Users[trade.AskOrder.UserID]
 		if !ok {
-			return fmt.Errorf("user not found: %d", trade.AskOrder.UserID)
+			continue
 		}
 
 		toUser, ok := ex.Users[trade.BidOrder.UserID]
 		if !ok {
-			return fmt.Errorf("user not found: %d", trade.BidOrder.UserID)
+			continue
 		}
 		toAddresss := crypto.PubkeyToAddress(toUser.PrivateKey.PublicKey)
 

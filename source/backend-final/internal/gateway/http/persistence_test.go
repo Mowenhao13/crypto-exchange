@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthdm/crypto-exchange/internal/account"
 	"github.com/anthdm/crypto-exchange/internal/engine"
 	"github.com/anthdm/crypto-exchange/internal/persistence/command"
 	"github.com/anthdm/crypto-exchange/internal/persistence/ingest"
 	snapshotstore "github.com/anthdm/crypto-exchange/internal/persistence/snapshot"
 	"github.com/anthdm/crypto-exchange/internal/persistence/wal"
+	userservice "github.com/anthdm/crypto-exchange/internal/user"
 	"github.com/labstack/echo/v4"
 )
 
@@ -159,7 +161,7 @@ func TestExchangeCancelOrderUsesCommandWAL(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&placed); err != nil {
 		t.Fatal(err)
 	}
-	response = performRequest(e, http.MethodDelete, "/order/"+placed.OrderID.String(), "")
+	response = performRequest(e, http.MethodDelete, "/order/"+placed.OrderID.String()+"?userID=1", "")
 	if response.Code != http.StatusOK {
 		t.Fatalf("cancel status %d body %s", response.Code, response.Body.String())
 	}
@@ -314,7 +316,19 @@ func newPersistedTestExchangeAt(t *testing.T, dataDir, socket string) *Exchange 
 	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "10ms")
 	t.Setenv("EXCHANGE_WAL_SEGMENT_BYTES", "128")
 	t.Setenv("SEQUENCER_NODE_ID", "3")
-	ex, err := NewExchange(exchangePrivateKey, nil)
+	users := userservice.NewService(userservice.NewMemoryStore())
+	accounts := account.NewService()
+	for _, userID := range []int64{1, 7} {
+		for _, currency := range []string{assetETH, assetBTC, assetUSDT} {
+			if _, err := accounts.EnsureAccount(context.Background(), userID, currency); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := accounts.Deposit(context.Background(), userID, currency, account.Amount(1_000_000_000_000)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts)
 	if err != nil {
 		t.Fatal(err)
 	}

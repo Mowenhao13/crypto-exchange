@@ -1,0 +1,30 @@
+crypto_exchange	TRUNCATE TABLE `users`	24	1882.749	78447.875
+crypto_exchange	TRUNCATE TABLE `ledger_entries`	24	1754.834	73118.077
+crypto_exchange	COMMIT	292	1258.667	4310.504
+crypto_exchange	TRUNCATE TABLE `account_reservations`	24	979.279	40803.272
+crypto_exchange	TRUNCATE TABLE `account_settlements`	24	891.715	37154.801
+crypto_exchange	TRUNCATE TABLE `user_assets`	24	777.345	32389.379
+crypto_exchange	TRUNCATE TABLE `trade_settlements`	14	500.751	35767.932
+crypto_exchange	CREATE TABLE IF NOT EXISTS `trade_settlements` ( REFERENCE VARCHARACTER (?) PRIMARY KEY , `buyer_user_id` INT8 NOT NULL , `seller_user_id` INT8 NOT NULL , `buyer_quote_reservation_id` VARCHARACTER (?) NOT NULL , `seller_base_reservation_id` VARCHARACTER (?) NOT NULL , `base_currency` VARCHARACTER (?) NOT NULL , `quote_currency` VARCHARACTER (?) NOT NULL , `base_amount` DECIMAL (...) NOT NULL , `quote_amount` DECIMAL (...) NOT NULL , `created_at` INT8 NOT NULL , KEY `idx_trade_settlements_buyer` ( `buyer_user_id` ) , KEY `idx_trade_settlements_seller` ( `seller_user_id` ) , KEY `idx_trade_settlements_buyer_reservation` ( `buyer_quote_reservation_id` ) , KEY `idx_trade_settlements_seller_reservation` ( `seller_base_reservation_id` ) , CONSTRAINT `fk_trade_settlements_buyer` FOREIGN KEY ( `buyer_user_id` ) REFERENCES `users` ( `user_id` ) , CONSTRAINT `fk_trade_settlements_seller` FOREIGN KEY ( `seller_user_id` ) REFERENCES `users` ( `user_id` ) , CONSTRAINT `chk_trade_settlements_base_amount` CHECK ( `base_amount` > ? ) , CONSTRAINT `chk_trade_settlements_quote_amount` CHECK ( `quote_amount` > ? ) ) ENGINE = `InnoDB`	1	65.265	65265.463
+crypto_exchange	SET NAMES `utf8mb4`	468	54.694	116.867
+crypto_exchange	START TRANSACTION	515	39.833	77.345
+crypto_exchange	CREATE TABLE IF NOT EXISTS `schema_migrations` ( `version` VARCHARACTER (?) PRIMARY KEY , `applied_at` INT8 NOT NULL ) ENGINE = `InnoDB`	3	32.965	10988.313
+crypto_exchange	INSERT INTO `users` ( `user_id` , `username` , `email` , `password_hash` , STATUS , `created_at` ) VALUES (...) /* , ... */ ON DUPLICATE KEY UPDATE `user_id` = VALUES ( `user_id` )	8	24.595	3074.421
+crypto_exchange	ROLLBACK	226	23.623	104.524
+crypto_exchange	SHOW TABLE STATUS LIKE ?	12	12.315	1026.283
+crypto_exchange	SHOW TRIGGERS LIKE ?	12	8.877	739.776
+crypto_exchange	SHOW CREATE TABLE `account_reservations`	2	8.041	4020.440
+crypto_exchange	SET SESSION `character_set_results` = ?	76	4.988	65.632
+crypto_exchange	SHOW FIELDS FROM `account_reservations`	4	4.820	1204.999
+crypto_exchange	SHOW FUNCTION STATUS WHERE `Db` = ?	2	4.767	2383.483
+crypto_exchange	SET `FOREIGN_KEY_CHECKS` = ?	48	4.721	98.361
+crypto_exchange	SHOW FIELDS FROM `users`	4	3.585	896.368
+crypto_exchange	SHOW FIELDS FROM `ledger_entries`	4	3.569	892.174
+crypto_exchange	SHOW FIELDS FROM `account_settlements`	4	3.444	860.945
+crypto_exchange	SHOW FIELDS FROM `user_assets`	4	3.361	840.173
+crypto_exchange	SHOW CREATE TABLE `users`	2	3.330	1665.179
+crypto_exchange	SHOW FIELDS FROM `schema_migrations`	4	3.169	792.327
+crypto_exchange	SELECT COLUMN_NAME , `JSON_EXTRACT` ( HISTOGRAM , ? ) FROM `information_schema` . `COLUMN_STATISTICS` WHERE SCHEMA_NAME = ? AND TABLE_NAME = ?	12	3.145	262.079
+crypto_exchange	INSERT IGNORE INTO `users` ( `user_id` , `username` , `email` , `password_hash` , STATUS , `created_at` ) VALUES (...) /* , ... */	1	3.111	3110.565
+crypto_exchange	SHOW CREATE TABLE `account_settlements`	2	2.964	1482.061
+crypto_exchange	SELECT `id` , REFERENCE , `reservation_id` , `kind` , `user_id` , `currency` , `available_delta` , `frozen_delta` , `created_at` FROM `ledger_entries` ORDER BY `id`	12	2.860	238.358

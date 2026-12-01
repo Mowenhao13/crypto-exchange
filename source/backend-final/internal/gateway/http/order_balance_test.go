@@ -1,0 +1,288 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/anthdm/crypto-exchange/internal/account"
+	userservice "github.com/anthdm/crypto-exchange/internal/user"
+	"github.com/labstack/echo/v4"
+)
+
+func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+	e.DELETE("/order/:id", ex.cancelOrder)
+
+	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "trader",
+		Email:    "trader@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), user.ID, assetUSDT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), user.ID, assetUSDT, 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 2,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place order status: got %d body %s", response.Code, response.Body.String())
+	}
+	var placed PlaceOrderResponse
+	decodeResponse(t, response, &placed)
+
+	balance := mustHTTPBalance(t, ex, user.ID, assetUSDT)
+	assertHTTPBalance(t, balance.Available, 800_000_000)
+	assertHTTPBalance(t, balance.Frozen, 200_000_000)
+
+	response = performRequest(e, http.MethodDelete, "/order/"+placed.OrderID.String()+"?userID=2", "")
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("owner check status: got %d body %s", response.Code, response.Body.String())
+	}
+	balance = mustHTTPBalance(t, ex, user.ID, assetUSDT)
+	assertHTTPBalance(t, balance.Frozen, 200_000_000)
+
+	response = performRequest(e, http.MethodDelete, "/order/"+placed.OrderID.String()+"?userID=1", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("cancel status: got %d body %s", response.Code, response.Body.String())
+	}
+	balance = mustHTTPBalance(t, ex, user.ID, assetUSDT)
+	assertHTTPBalance(t, balance.Available, 1_000_000_000)
+	assertHTTPBalance(t, balance.Frozen, 0)
+	if _, ok := ex.orderbooks[MarketETH].OpenOrder(placed.OrderID); ok {
+		t.Fatal("canceled order is still open")
+	}
+}
+
+func TestLimitOrderRejectsInsufficientFrozenFunds(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+
+	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "trader",
+		Email:    "trader@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), user.ID, assetUSDT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), user.ID, assetUSDT, 100); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("insufficient funds status: got %d body %s", response.Code, response.Body.String())
+	}
+	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
+		t.Fatal("rejected order entered the orderbook")
+	}
+}
+
+func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+
+	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "seller",
+		Email:    "seller@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyer, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "buyer",
+		Email:    "buyer@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), seller.ID, assetETH); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), buyer.ID, assetUSDT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": false,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
+	}
+	response = performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 2,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place bid status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	sellerETH := mustHTTPBalance(t, ex, seller.ID, assetETH)
+	sellerUSDT := mustHTTPBalance(t, ex, seller.ID, assetUSDT)
+	buyerETH := mustHTTPBalance(t, ex, buyer.ID, assetETH)
+	buyerUSDT := mustHTTPBalance(t, ex, buyer.ID, assetUSDT)
+	assertHTTPBalance(t, sellerETH.Available, 100_000_000)
+	assertHTTPBalance(t, sellerETH.Frozen, 0)
+	assertHTTPBalance(t, sellerUSDT.Available, 100_000_000)
+	assertHTTPBalance(t, buyerETH.Available, 100_000_000)
+	assertHTTPBalance(t, buyerUSDT.Available, 100_000_000)
+	assertHTTPBalance(t, buyerUSDT.Frozen, 0)
+	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
+		t.Fatal("fully matched orders are still active")
+	}
+}
+
+func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+	e.DELETE("/order/:id", ex.cancelOrder)
+
+	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "seller",
+		Email:    "seller@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyer, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "buyer",
+		Email:    "buyer@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), seller.ID, assetETH); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), buyer.ID, assetUSDT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": false,
+		"Size": 2,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
+	}
+	var ask PlaceOrderResponse
+	decodeResponse(t, response, &ask)
+
+	response = performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 2,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place bid status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	response = performRequest(e, http.MethodDelete, "/order/"+ask.OrderID.String()+"?userID=1", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("cancel status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	sellerETH := mustHTTPBalance(t, ex, seller.ID, assetETH)
+	sellerUSDT := mustHTTPBalance(t, ex, seller.ID, assetUSDT)
+	assertHTTPBalance(t, sellerETH.Available, 100_000_000)
+	assertHTTPBalance(t, sellerETH.Frozen, 0)
+	assertHTTPBalance(t, sellerUSDT.Available, 100_000_000)
+	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
+		t.Fatal("partially filled order was not removed")
+	}
+}
+
+func newOrderTestExchange(t *testing.T) *Exchange {
+	t.Helper()
+	t.Setenv("EXCHANGE_DATA_DIR", t.TempDir())
+	t.Setenv("EXCHANGE_INGEST_SOCKET", "off")
+	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "1h")
+	users := userservice.NewService(userservice.NewMemoryStore())
+	accounts := account.NewService()
+	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := ex.Close(); err != nil {
+			t.Errorf("close exchange: %v", err)
+		}
+	})
+	return ex
+}
+
+func mustHTTPBalance(t *testing.T, ex *Exchange, userID int64, currency string) account.BalanceSnapshot {
+	t.Helper()
+	balance, err := ex.accounts.Balance(context.Background(), userID, currency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return balance
+}
+
+func assertHTTPBalance(t *testing.T, got, want account.Amount) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("unexpected balance: got %d want %d", got, want)
+	}
+}
