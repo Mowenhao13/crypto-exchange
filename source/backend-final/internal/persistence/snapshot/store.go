@@ -7,9 +7,13 @@ import (
 	"path/filepath"
 
 	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/filelock"
 )
 
-var ErrNoSnapshot = errors.New("snapshot: no snapshot")
+var (
+	ErrNoSnapshot = errors.New("snapshot: no snapshot")
+	ErrLocked     = filelock.ErrLocked
+)
 
 // Snapshot binds an orderbook image to the command WAL position represented by
 // that image.
@@ -23,6 +27,7 @@ type Snapshot struct {
 type Store struct {
 	dir  string
 	path string
+	lock *filelock.Lock
 }
 
 func NewStore(dir string) (*Store, error) {
@@ -32,9 +37,14 @@ func NewStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("snapshot: create directory: %w", err)
 	}
+	lock, err := filelock.Acquire(dir, "snapshot.lock")
+	if err != nil {
+		return nil, err
+	}
 	return &Store{
 		dir:  dir,
 		path: filepath.Join(dir, "snapshot.bin"),
+		lock: lock,
 	}, nil
 }
 
@@ -71,6 +81,15 @@ func (s *Store) Write(snapshot Snapshot) error {
 		return err
 	}
 	return nil
+}
+
+func (s *Store) Close() error {
+	if s == nil || s.lock == nil {
+		return nil
+	}
+	err := s.lock.Close()
+	s.lock = nil
+	return err
 }
 
 func (s *Store) Load() (Snapshot, error) {

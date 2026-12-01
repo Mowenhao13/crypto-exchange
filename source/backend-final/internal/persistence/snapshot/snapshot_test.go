@@ -69,6 +69,27 @@ func TestStoreMissingAndCorruptSnapshot(t *testing.T) {
 	}
 }
 
+func TestSnapshotStoreDirectoryIsExclusive(t *testing.T) {
+	dir := t.TempDir()
+	first, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStore(dir); !errors.Is(err, ErrLocked) {
+		t.Fatalf("expected locked snapshot store, got %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestManagerPeriodicCapture(t *testing.T) {
 	journal, err := command.Open(t.TempDir(), wal.Options{})
 	if err != nil {

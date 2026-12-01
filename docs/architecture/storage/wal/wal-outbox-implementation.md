@@ -8,6 +8,8 @@ internal/persistence/command
 internal/persistence/outbox
 internal/persistence/snapshot
 internal/persistence/ingest
+internal/persistence/filelock
+internal/clearing
 internal/sequencer
 ```
 
@@ -50,6 +52,22 @@ UDS client B -------+
 
 Only the `GroupWriter.run` goroutine calls `Log.AppendBatch`. No client writes a
 WAL file directly.
+
+## Directory Ownership Locks
+
+WAL, outbox, and snapshot store initialization creates a non-blocking `flock`
+on a lock file in the owned directory:
+
+```text
+wal.lock
+outbox.lock
+snapshot.lock
+```
+
+The lock remains held until `Close`. A second process, or a second independent
+open in the same process, receives `ErrLocked` instead of racing directory
+metadata, cursor files, or snapshot renames. The lock files remain after close;
+ownership is represented by the OS lock, not file existence.
 
 The WAL keeps a sparse in-memory offset index with one checkpoint per 256
 records. Checkpoints are rebuilt during startup scan. `IterateFrom` seeks to
@@ -132,6 +150,26 @@ index.
 `AckThrough`. This keeps cursor fsync overhead out of the per-event hot path.
 Single-record `Ack` remains strict and refuses to skip indexes.
 
+## Database and Clearing Consumer
+
+The Gateway starts one clearing consumer for each market outbox. The worker:
+
+1. Reads the next durable outbox record.
+2. Ignores order-state records for account mutation.
+3. Converts trade price/size into scaled base and quote amounts.
+4. Calls the account service's transactional `SettleTrade`.
+5. Releases zero-remaining reservations for filled orders.
+6. Advances the outbox cursor only after successful handling.
+
+The MySQL account DAO already uses `trade_settlements.reference` as an
+idempotency key. Re-delivery after a crash therefore returns success without
+applying the debit/credit legs twice. Missing reservations after a prior
+successful release are also treated as idempotent success.
+
+HTTP keeps a synchronous settlement path for strong request responses. The
+outbox consumer safely reprocesses the same trade because both paths use the
+same settlement reference and reservation IDs.
+
 ## Orderbook Snapshots
 
 `engine.Orderbook.Snapshot` captures asks, bids, level volumes, statuses, and
@@ -205,6 +243,8 @@ The Gateway starts the UDS command collector automatically. Configuration:
 - Snapshot creation, prefix replay, and segment truncation are implemented.
 - HTTP place/cancel and UDS ingress are wired through the command sequencer.
 - Emitted matching events are drained into a durable per-market outbox.
+- A durable consumer settles trade outbox records through the account service.
+- File locks reject concurrent ownership of WAL/outbox/snapshot directories.
 - The Gateway currently instantiates ETH and BTC with independent market
   workers and gates; additional markets can be added to the same runtime list.
 - A production outbox consumer should acknowledge in small batches while

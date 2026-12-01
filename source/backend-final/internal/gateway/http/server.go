@@ -189,13 +189,13 @@ func NewExchange(privateKey string, client *ethclient.Client, users *userservice
 	if err != nil {
 		return nil, err
 	}
-	orderbooks, runtime, err := openExchangeRuntime(orderIDs)
+	orderbooks, runtime, err := openExchangeRuntime(orderIDs, accounts)
 	if err != nil {
 		return nil, err
 	}
 	orders, orderMarkets := rebuildOrderIndexes(orderbooks)
 
-	return &Exchange{
+	exchange := &Exchange{
 		Client:       client,
 		Users:        make(map[int64]*User),
 		Orders:       orders,
@@ -206,18 +206,24 @@ func NewExchange(privateKey string, client *ethclient.Client, users *userservice
 		users:        users,
 		accounts:     accounts,
 		runtime:      runtime,
-	}, nil
+	}
+	if err := runtime.startIngest(exchangeDataDir(), exchange); err != nil {
+		_ = runtime.close()
+		return nil, err
+	}
+	return exchange, nil
 }
 
 func (ex *Exchange) Close() error {
 	ex.mu.Lock()
-	defer ex.mu.Unlock()
 	if ex.runtime == nil {
+		ex.mu.Unlock()
 		return nil
 	}
-	err := ex.runtime.close()
+	runtime := ex.runtime
 	ex.runtime = nil
-	return err
+	ex.mu.Unlock()
+	return runtime.close()
 }
 
 func sequencerNodeID() (uint16, error) {

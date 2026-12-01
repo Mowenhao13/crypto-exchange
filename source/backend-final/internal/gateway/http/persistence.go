@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anthdm/crypto-exchange/internal/account"
+	"github.com/anthdm/crypto-exchange/internal/clearing"
 	"github.com/anthdm/crypto-exchange/internal/engine"
 	"github.com/anthdm/crypto-exchange/internal/persistence/command"
 	"github.com/anthdm/crypto-exchange/internal/persistence/ingest"
@@ -31,6 +33,7 @@ type exchangeRuntime struct {
 	sequencer *sequencer.Sequencer
 	ingest    *ingest.Server
 	outboxes  map[Market]*outbox.Outbox
+	snapshots map[Market]*snapshotstore.Store
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -42,7 +45,10 @@ type snapshotTruncator struct {
 	stores  map[Market]*snapshotstore.Store
 }
 
-func openExchangeRuntime(orderIDs *engine.OrderIDSequencer) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
+func openExchangeRuntime(
+	orderIDs *engine.OrderIDSequencer,
+	accounts *account.Service,
+) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
 	dataDir := exchangeDataDir()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("gateway: create data directory: %w", err)
@@ -57,8 +63,9 @@ func openExchangeRuntime(orderIDs *engine.OrderIDSequencer) (map[Market]*engine.
 		return nil, nil, err
 	}
 	runtime := &exchangeRuntime{
-		journal:  journal,
-		outboxes: make(map[Market]*outbox.Outbox),
+		journal:   journal,
+		outboxes:  make(map[Market]*outbox.Outbox),
+		snapshots: make(map[Market]*snapshotstore.Store),
 	}
 	cleanup := true
 	defer func() {
@@ -79,6 +86,7 @@ func openExchangeRuntime(orderIDs *engine.OrderIDSequencer) (map[Market]*engine.
 		if err != nil {
 			return nil, nil, err
 		}
+		runtime.snapshots[market] = store
 		lastApplied, err := recoverMarket(journal, store, string(market), book, orderIDs)
 		if err != nil {
 			return nil, nil, err
@@ -97,6 +105,15 @@ func openExchangeRuntime(orderIDs *engine.OrderIDSequencer) (map[Market]*engine.
 			defer runtime.wg.Done()
 			pumpEvents(ctx, market, queue, marketOutbox)
 		}(market, queue, marketOutbox)
+		consumer, err := clearing.NewConsumer(accounts)
+		if err != nil {
+			return nil, nil, err
+		}
+		runtime.wg.Add(1)
+		go func(market Market, consumer *clearing.Consumer, marketOutbox *outbox.Outbox) {
+			defer runtime.wg.Done()
+			runClearingConsumer(ctx, market, consumer, marketOutbox)
+		}(market, consumer, marketOutbox)
 
 		books[market] = book
 		stores[market] = store
@@ -140,27 +157,53 @@ func openExchangeRuntime(orderIDs *engine.OrderIDSequencer) (map[Market]*engine.
 		}(manager)
 	}
 
-	socketPath, enabled, err := ingestSocketPath(dataDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	if enabled {
-		server, err := ingest.NewServer(socketPath, marketSequencer)
-		if err != nil {
-			return nil, nil, err
-		}
-		runtime.ingest = server
-		runtime.wg.Add(1)
-		go func() {
-			defer runtime.wg.Done()
-			if err := server.Serve(); err != nil {
-				logrus.WithError(err).Error("UDS command collector stopped")
-			}
-		}()
-	}
-
 	cleanup = false
 	return books, runtime, nil
+}
+
+func (r *exchangeRuntime) startIngest(dataDir string, appender ingest.Appender) error {
+	socketPath, enabled, err := ingestSocketPath(dataDir)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
+	server, err := ingest.NewServer(socketPath, appender)
+	if err != nil {
+		return err
+	}
+	r.ingest = server
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		if err := server.Serve(); err != nil {
+			logrus.WithError(err).Error("UDS command collector stopped")
+		}
+	}()
+	return nil
+}
+
+func runClearingConsumer(
+	ctx context.Context,
+	market Market,
+	consumer *clearing.Consumer,
+	marketOutbox *outbox.Outbox,
+) {
+	for {
+		err := consumer.Run(ctx, marketOutbox)
+		if errors.Is(err, context.Canceled) {
+			return
+		}
+		if err != nil {
+			logrus.WithError(err).WithField("market", market).Error("clearing consumer failed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (t *snapshotTruncator) afterCapture(_ snapshotstore.Snapshot) error {
@@ -348,6 +391,11 @@ func (r *exchangeRuntime) close() error {
 			result = err
 		}
 	}
+	for _, store := range r.snapshots {
+		if err := store.Close(); err != nil && result == nil {
+			result = err
+		}
+	}
 	return result
 }
 
@@ -427,4 +475,89 @@ func exchangeWALOptions() (wal.Options, error) {
 
 func marketDir(market Market) string {
 	return strings.ReplaceAll(strings.ToLower(string(market)), "/", "_")
+}
+
+// Append implements the UDS command ingress contract.
+func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) {
+	cmd, err := command.Decode(payload)
+	if err != nil {
+		return 0, err
+	}
+	if ex.runtime == nil || ex.runtime.sequencer == nil {
+		return 0, fmt.Errorf("gateway: matching sequencer unavailable")
+	}
+
+	if cmd.Kind == command.KindCancel {
+		return ex.appendCancel(ctx, cmd)
+	}
+	book, ok := ex.orderbooks[Market(cmd.Market)]
+	if !ok {
+		return 0, fmt.Errorf("gateway: market not found")
+	}
+	orderType := LimitOrder
+	if cmd.Kind == command.KindPlaceMarket {
+		orderType = MarketOrder
+	}
+	order := engine.NewOrderWithID(cmd.OrderID, cmd.UserID, cmd.Size, cmd.Bid, cmd.Timestamp)
+	reservationID, err := ex.reserveOrderFunds(
+		ctx,
+		Market(cmd.Market),
+		orderType,
+		cmd.Price,
+		order,
+		book,
+	)
+	if err != nil {
+		return 0, err
+	}
+	result, err := ex.runtime.sequencer.Submit(ctx, cmd)
+	if err != nil {
+		ex.releaseReservationAfterFailure(ctx, reservationID)
+		return result.Index, err
+	}
+	if cmd.Kind == command.KindPlaceLimit {
+		ex.mu.Lock()
+		ex.Orders[cmd.UserID] = append(ex.Orders[cmd.UserID], UserOrder{
+			Market: Market(cmd.Market),
+			ID:     cmd.OrderID,
+		})
+		ex.orderMarkets[cmd.OrderID] = Market(cmd.Market)
+		ex.mu.Unlock()
+	}
+	if err := ex.handleMatches(ctx, Market(cmd.Market), result.Trades); err != nil {
+		return result.Index, err
+	}
+	return result.Index, nil
+}
+
+func (ex *Exchange) appendCancel(ctx context.Context, cmd command.Command) (uint64, error) {
+	market, ownerID, ok := ex.orderMarket(cmd.OrderID)
+	if !ok {
+		return 0, fmt.Errorf("gateway: order not found")
+	}
+	if cmd.UserID != 0 && cmd.UserID != ownerID {
+		return 0, fmt.Errorf("gateway: order does not belong to user")
+	}
+	cmd.Market = string(market)
+	cmd.UserID = ownerID
+	result, err := ex.runtime.sequencer.Submit(ctx, cmd)
+	if err != nil {
+		return result.Index, err
+	}
+	if _, err := ex.releaseOrderReservation(ctx, orderReservationID(cmd.OrderID)); err != nil &&
+		!errors.Is(err, account.ErrReservationNotFound) {
+		return result.Index, err
+	}
+	ex.mu.Lock()
+	delete(ex.orderMarkets, cmd.OrderID)
+	orders := ex.Orders[ownerID]
+	filtered := orders[:0]
+	for _, order := range orders {
+		if order.ID != cmd.OrderID {
+			filtered = append(filtered, order)
+		}
+	}
+	ex.Orders[ownerID] = filtered
+	ex.mu.Unlock()
+	return result.Index, nil
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/filelock"
 	"github.com/anthdm/crypto-exchange/internal/persistence/wal"
 )
 
@@ -19,6 +20,7 @@ var (
 	ErrInvalidCursor    = errors.New("outbox: invalid cursor")
 	ErrNonSequentialAck = errors.New("outbox: non-sequential acknowledgement")
 	ErrInvalidLimit     = errors.New("outbox: invalid read limit")
+	ErrLocked           = filelock.ErrLocked
 )
 
 const defaultPollInterval = 10 * time.Millisecond
@@ -43,6 +45,7 @@ type Handler func(context.Context, Record) error
 type Outbox struct {
 	dir    string
 	log    *wal.Log
+	lock   *filelock.Lock
 	poll   time.Duration
 	notify chan struct{}
 
@@ -62,29 +65,38 @@ func Open(dir string, options Options) (*Outbox, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("outbox: create directory: %w", err)
 	}
+	lock, err := filelock.Acquire(dir, "outbox.lock")
+	if err != nil {
+		return nil, err
+	}
 
 	log, err := wal.Open(filepath.Join(dir, "events"), options.WAL)
 	if err != nil {
+		_ = lock.Close()
 		return nil, err
 	}
 	cursor, err := readCursor(cursorPath(dir))
 	if err != nil {
 		_ = log.Close()
+		_ = lock.Close()
 		return nil, err
 	}
 	lastIndex, err := log.LastIndex()
 	if err != nil {
 		_ = log.Close()
+		_ = lock.Close()
 		return nil, err
 	}
 	if cursor > lastIndex {
 		_ = log.Close()
+		_ = lock.Close()
 		return nil, fmt.Errorf("%w: cursor %d is beyond last index %d", ErrInvalidCursor, cursor, lastIndex)
 	}
 
 	return &Outbox{
 		dir:    dir,
 		log:    log,
+		lock:   lock,
 		poll:   options.PollInterval,
 		notify: make(chan struct{}, 1),
 		cursor: cursor,
@@ -255,7 +267,12 @@ func (o *Outbox) LastIndex() (uint64, error) {
 }
 
 func (o *Outbox) Close() error {
-	return o.log.Close()
+	logErr := o.log.Close()
+	lockErr := o.lock.Close()
+	if logErr != nil {
+		return logErr
+	}
+	return lockErr
 }
 
 func (o *Outbox) signal() {

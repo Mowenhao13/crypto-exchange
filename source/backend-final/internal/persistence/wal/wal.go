@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/anthdm/crypto-exchange/internal/persistence/filelock"
 )
 
 const (
@@ -28,6 +30,7 @@ var (
 	ErrIndexExhausted = errors.New("wal: index exhausted")
 	ErrStopIteration  = errors.New("wal: stop iteration")
 	ErrInvalidBase    = errors.New("wal: invalid base index")
+	ErrLocked         = filelock.ErrLocked
 	readerPool        = sync.Pool{
 		New: func() any {
 			return bufio.NewReaderSize(nil, 64<<10)
@@ -71,6 +74,7 @@ type Log struct {
 	baseIndex uint64
 	writeErr  error
 	closed    bool
+	lock      *filelock.Lock
 }
 
 type checkpoint struct {
@@ -96,6 +100,16 @@ func Open(dir string, options Options) (*Log, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("wal: create directory: %w", err)
 	}
+	lock, err := filelock.Acquire(dir, "wal.lock")
+	if err != nil {
+		return nil, err
+	}
+	lockOwned := true
+	defer func() {
+		if lockOwned {
+			_ = lock.Close()
+		}
+	}()
 
 	paths, err := segmentPaths(dir)
 	if err != nil {
@@ -136,6 +150,7 @@ func Open(dir string, options Options) (*Log, error) {
 		nextIndex:   nextIndex,
 		baseIndex:   baseIndex,
 		checkpoints: checkpoints,
+		lock:        lock,
 	}
 
 	if len(paths) > 0 {
@@ -160,6 +175,7 @@ func Open(dir string, options Options) (*Log, error) {
 		log.currentSize = info.Size()
 		log.currentRecords = currentRecords
 	}
+	lockOwned = false
 	return log, nil
 }
 
@@ -465,19 +481,24 @@ func (l *Log) Close() error {
 		return nil
 	}
 	l.closed = true
-	if l.current == nil {
-		return nil
-	}
 	var result error
-	if l.writeErr == nil {
+	if l.current != nil && l.writeErr == nil {
 		if err := l.current.Sync(); err != nil {
 			result = fmt.Errorf("wal: final sync: %w", err)
 		}
 	}
-	if err := l.current.Close(); err != nil && result == nil {
-		result = fmt.Errorf("wal: close active segment: %w", err)
+	if l.current != nil {
+		if err := l.current.Close(); err != nil && result == nil {
+			result = fmt.Errorf("wal: close active segment: %w", err)
+		}
+		l.current = nil
 	}
-	l.current = nil
+	if l.lock != nil {
+		if err := l.lock.Close(); err != nil && result == nil {
+			result = fmt.Errorf("wal: release directory lock: %w", err)
+		}
+		l.lock = nil
+	}
 	return result
 }
 

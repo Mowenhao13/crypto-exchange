@@ -1,0 +1,137 @@
+package clearing
+
+import (
+	"context"
+	"testing"
+
+	"github.com/anthdm/crypto-exchange/internal/account"
+	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/outbox"
+)
+
+func TestConsumerSettlesTradeAndIsIdempotent(t *testing.T) {
+	accounts := account.NewService()
+	consumer, err := NewConsumer(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, userID := range []int64{1, 2} {
+		for _, currency := range []string{"ETH", "USDT"} {
+			if _, err := accounts.EnsureAccount(ctx, userID, currency); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := accounts.Deposit(ctx, userID, currency, account.Amount(200_000_000)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := accounts.Reserve(ctx, "order:1", 1, "ETH", account.Amount(100_000_000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Reserve(ctx, "order:2", 2, "USDT", account.Amount(100_000_000)); err != nil {
+		t.Fatal(err)
+	}
+
+	event := tradeEvent(1)
+	duplicate := event
+	duplicate.Sequence = 2
+	outboxStore, err := outbox.Open(t.TempDir(), outbox.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outboxStore.Close()
+	if _, err := outboxStore.AppendBatch([]engine.Event{event, duplicate}); err != nil {
+		t.Fatal(err)
+	}
+	processed, err := outboxStore.Drain(ctx, consumer.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 2 || outboxStore.Cursor() != 2 {
+		t.Fatalf("processed=%d cursor=%d", processed, outboxStore.Cursor())
+	}
+
+	buyerUSDT, err := accounts.Balance(ctx, 2, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sellerETH, err := accounts.Balance(ctx, 1, "ETH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sellerUSDT, err := accounts.Balance(ctx, 1, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyerETH, err := accounts.Balance(ctx, 2, "ETH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBalance(t, buyerUSDT, 100_000_000, 0)
+	assertBalance(t, sellerETH, 100_000_000, 0)
+	assertBalance(t, sellerUSDT, 300_000_000, 0)
+	assertBalance(t, buyerETH, 300_000_000, 0)
+}
+
+func TestConsumerIgnoresOrderStateEvents(t *testing.T) {
+	consumer, err := NewConsumer(account.NewService())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = consumer.Handle(context.Background(), outbox.Record{
+		Index: 1,
+		Event: engine.Event{
+			Sequence: 1,
+			Market:   "ETH",
+			Kind:     engine.EventKindOrderState,
+			Order: engine.OrderStateEvent{
+				Order: engine.OrderSnapshot{ID: 1, Status: engine.OrderStatusOpen},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tradeEvent(sequence uint64) engine.Event {
+	return engine.Event{
+		Sequence: sequence,
+		Market:   "ETH",
+		Kind:     engine.EventKindTrade,
+		Trade: engine.TradeEvent{
+			AskOrder: engine.OrderSnapshot{
+				ID:     1,
+				UserID: 1,
+				Price:  100,
+				Status: engine.OrderStatusFilled,
+			},
+			BidOrder: engine.OrderSnapshot{
+				ID:     2,
+				UserID: 2,
+				Price:  100,
+				Status: engine.OrderStatusFilled,
+				Bid:    true,
+			},
+			Size:      1,
+			Price:     100,
+			Timestamp: 123,
+		},
+	}
+}
+
+func assertBalance(t *testing.T, balance account.BalanceSnapshot, available, frozen account.Amount) {
+	t.Helper()
+	if balance.Available != available || balance.Frozen != frozen {
+		t.Fatalf(
+			"balance %d %s: available=%d frozen=%d, want %d/%d",
+			balance.UserID,
+			balance.Currency,
+			balance.Available,
+			balance.Frozen,
+			available,
+			frozen,
+		)
+	}
+}
