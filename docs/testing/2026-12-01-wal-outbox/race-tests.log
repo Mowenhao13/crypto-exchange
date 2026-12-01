@@ -1,5 +1,12 @@
 ?   	github.com/anthdm/crypto-exchange/cmd/exchange	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/migrate	[no test files]
 ?   	github.com/anthdm/crypto-exchange/cmd/poolbench	[no test files]
+=== RUN   TestBalanceLifecycleOperations
+--- PASS: TestBalanceLifecycleOperations (0.00s)
+=== RUN   TestBalanceRejectsInvalidFreezeAndDeductTransitions
+--- PASS: TestBalanceRejectsInvalidFreezeAndDeductTransitions (0.00s)
+=== RUN   TestBalanceConcurrentFreezeNeverOverdraws
+--- PASS: TestBalanceConcurrentFreezeNeverOverdraws (0.00s)
 === RUN   TestReserveAndRelease
 --- PASS: TestReserveAndRelease (0.00s)
 === RUN   TestSettleReservationTransfersFrozenFunds
@@ -8,12 +15,28 @@
 --- PASS: TestReserveRejectsInsufficientFunds (0.00s)
 === RUN   TestSettleReservationToSameUserMovesFrozenToAvailable
 --- PASS: TestSettleReservationToSameUserMovesFrozenToAvailable (0.00s)
+=== RUN   TestSettleTradeConsumesBothReservationsAtomically
+--- PASS: TestSettleTradeConsumesBothReservationsAtomically (0.00s)
+=== RUN   TestSettleTradeRejectsMissingReceivingAccountWithoutMutation
+--- PASS: TestSettleTradeRejectsMissingReceivingAccountWithoutMutation (0.00s)
 === RUN   TestConcurrentReservationsNeverOverdraw
 --- PASS: TestConcurrentReservationsNeverOverdraw (0.00s)
 === RUN   TestLedgerIsAppendOnlyAndCopied
 --- PASS: TestLedgerIsAppendOnlyAndCopied (0.00s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/account	1.027s
+ok  	github.com/anthdm/crypto-exchange/internal/account	1.032s
+=== RUN   TestMatchingEngineHasNoStorageDependencies
+--- PASS: TestMatchingEngineHasNoStorageDependencies (0.06s)
+=== RUN   TestGatewayHasNoStorageDependencies
+--- PASS: TestGatewayHasNoStorageDependencies (0.11s)
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/architecture	1.190s
+=== RUN   TestConsumerSettlesTradeAndIsIdempotent
+--- PASS: TestConsumerSettlesTradeAndIsIdempotent (0.01s)
+=== RUN   TestConsumerIgnoresOrderStateEvents
+--- PASS: TestConsumerIgnoresOrderStateEvents (0.00s)
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/clearing	1.037s
 === RUN   TestEventDTOTypesContainOnlyValues
 --- PASS: TestEventDTOTypesContainOnlyValues (0.00s)
 === RUN   TestEventDTOValueSizeBudget
@@ -29,7 +52,7 @@ ok  	github.com/anthdm/crypto-exchange/internal/account	1.027s
 === RUN   TestPublishedEventsSurviveOrderPoolReuse
 --- PASS: TestPublishedEventsSurviveOrderPoolReuse (0.00s)
 === RUN   TestOrderbookPoolConcurrentEventIsolation
---- PASS: TestOrderbookPoolConcurrentEventIsolation (0.26s)
+--- PASS: TestOrderbookPoolConcurrentEventIsolation (0.27s)
 === RUN   TestLastMarketTrade
 --- PASS: TestLastMarketTrade (0.00s)
 === RUN   TestMarketAskTradeRecordsAggressorSide
@@ -53,7 +76,7 @@ ok  	github.com/anthdm/crypto-exchange/internal/account	1.027s
 === RUN   TestDuplicateOrderIDRejected
 --- PASS: TestDuplicateOrderIDRejected (0.00s)
 === RUN   TestOrderbookRandomizedInvariants
---- PASS: TestOrderbookRandomizedInvariants (0.35s)
+--- PASS: TestOrderbookRandomizedInvariants (0.36s)
 === RUN   TestOrderPoolAcquireRelease
 --- PASS: TestOrderPoolAcquireRelease (0.00s)
 === RUN   TestOrderPoolExhaustionAndForeignRelease
@@ -61,11 +84,11 @@ ok  	github.com/anthdm/crypto-exchange/internal/account	1.027s
 === RUN   TestOrderPoolZeroAllocations
 --- PASS: TestOrderPoolZeroAllocations (0.00s)
 === RUN   TestOrderPoolParallelShards
---- PASS: TestOrderPoolParallelShards (0.19s)
+--- PASS: TestOrderPoolParallelShards (0.18s)
 === RUN   TestOrderIDSnowflakeLayoutAndJSON
 --- PASS: TestOrderIDSnowflakeLayoutAndJSON (0.00s)
 === RUN   TestOrderIDSequencerSequenceRolloverWaitsForNextMillisecond
---- PASS: TestOrderIDSequencerSequenceRolloverWaitsForNextMillisecond (0.00s)
+--- PASS: TestOrderIDSequencerSequenceRolloverWaitsForNextMillisecond (0.01s)
 === RUN   TestOrderIDSequencerRejectsClockRollback
 --- PASS: TestOrderIDSequencerRejectsClockRollback (0.00s)
 === RUN   TestOrderIDSequencerObserveAdvancesPastRecoveredID
@@ -93,14 +116,26 @@ ok  	github.com/anthdm/crypto-exchange/internal/account	1.027s
     --- PASS: TestOrderbookRestoreRejectsInvalidSnapshot/wrong_side (0.00s)
     --- PASS: TestOrderbookRestoreRejectsInvalidSnapshot/volume_mismatch (0.00s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/engine	1.850s
+ok  	github.com/anthdm/crypto-exchange/internal/engine	1.872s
+=== RUN   TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder
+time="2026-12-01T16:05:16+08:00" level=info msg="order canceled" orderID=386065198626111488 released=200000000 userID=1
+--- PASS: TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder (1.26s)
+=== RUN   TestLimitOrderRejectsInsufficientFrozenFunds
+--- PASS: TestLimitOrderRejectsInsufficientFrozenFunds (1.22s)
+=== RUN   TestMatchedOrdersSettleFrozenBalances
+time="2026-12-01T16:05:19+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- PASS: TestMatchedOrdersSettleFrozenBalances (2.56s)
+=== RUN   TestCancelPartiallyFilledOrderReleasesOnlyRemainder
+time="2026-12-01T16:05:22+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+time="2026-12-01T16:05:22+08:00" level=info msg="order canceled" orderID=386065224777596928 released=100000000 userID=1
+--- PASS: TestCancelPartiallyFilledOrderReleasesOnlyRemainder (2.46s)
 === RUN   TestExchangePlaceOrderWritesWALAndRecovers
---- PASS: TestExchangePlaceOrderWritesWALAndRecovers (0.04s)
+--- PASS: TestExchangePlaceOrderWritesWALAndRecovers (0.05s)
 === RUN   TestExchangeUDSIngressAppliesCommand
 --- PASS: TestExchangeUDSIngressAppliesCommand (0.02s)
 === RUN   TestExchangeCancelOrderUsesCommandWAL
-2026/12/01 15:49:29 order canceled id =>  386061230130868224
---- PASS: TestExchangeCancelOrderUsesCommandWAL (0.03s)
+time="2026-12-01T16:05:22+08:00" level=info msg="order canceled" orderID=386065225163485184 released=18000000000 userID=1
+--- PASS: TestExchangeCancelOrderUsesCommandWAL (0.02s)
 === RUN   TestExchangeSnapshotTruncatesOldSegments
 --- PASS: TestExchangeSnapshotTruncatesOldSegments (0.05s)
 === RUN   TestExchangeRoutesMarketsIndependently
@@ -122,11 +157,11 @@ ok  	github.com/anthdm/crypto-exchange/internal/engine	1.850s
 === RUN   TestPlaceOrderResponseSerializesOrderIDAsString
 --- PASS: TestPlaceOrderResponseSerializesOrderIDAsString (0.00s)
 === RUN   TestUserAndAccountHTTPFlow
---- PASS: TestUserAndAccountHTTPFlow (2.43s)
+--- PASS: TestUserAndAccountHTTPFlow (2.45s)
 === RUN   TestDepositRejectsInvalidAmount
---- PASS: TestDepositRejectsInvalidAmount (1.20s)
+--- PASS: TestDepositRejectsInvalidAmount (1.21s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	4.918s
+ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	12.382s
 === RUN   TestCommandCodecRoundTrip
 --- PASS: TestCommandCodecRoundTrip (0.00s)
 === RUN   TestJournalDurableReplay
@@ -140,15 +175,21 @@ ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	4.918s
 === RUN   TestCommandDecodeRejectsMalformedPayload
 --- PASS: TestCommandDecodeRejectsMalformedPayload (0.00s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/persistence/command	1.065s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/command	1.060s
+=== RUN   TestExclusiveDirectoryLock
+--- PASS: TestExclusiveDirectoryLock (0.00s)
+=== RUN   TestLockReleaseAllowsReacquire
+--- PASS: TestLockReleaseAllowsReacquire (0.00s)
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/filelock	1.034s
 === RUN   TestUnixSocketClientsConvergeOnGroupWriter
---- PASS: TestUnixSocketClientsConvergeOnGroupWriter (0.08s)
+--- PASS: TestUnixSocketClientsConvergeOnGroupWriter (0.06s)
 === RUN   TestUnixSocketRejectsCorruptFrame
 --- PASS: TestUnixSocketRejectsCorruptFrame (0.00s)
 === RUN   TestClientRejectsOversizedPayload
 --- PASS: TestClientRejectsOversizedPayload (0.02s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/persistence/ingest	1.170s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/ingest	1.110s
 === RUN   TestEventCodecRoundTrip
 --- PASS: TestEventCodecRoundTrip (0.00s)
 === RUN   TestOutboxPersistsAndResumesCursor
@@ -156,35 +197,39 @@ ok  	github.com/anthdm/crypto-exchange/internal/persistence/ingest	1.170s
 === RUN   TestOrderbookEventsPersistThroughOutbox
 --- PASS: TestOrderbookEventsPersistThroughOutbox (0.02s)
 === RUN   TestOutboxHandlerFailureDoesNotAdvanceCursor
---- PASS: TestOutboxHandlerFailureDoesNotAdvanceCursor (0.03s)
+--- PASS: TestOutboxHandlerFailureDoesNotAdvanceCursor (0.01s)
 === RUN   TestOutboxRunProcessesNewEvents
---- PASS: TestOutboxRunProcessesNewEvents (0.02s)
+--- PASS: TestOutboxRunProcessesNewEvents (0.01s)
 === RUN   TestOutboxRejectsNonSequentialAck
 --- PASS: TestOutboxRejectsNonSequentialAck (0.01s)
 === RUN   TestOutboxRejectsCorruptCursor
 --- PASS: TestOutboxRejectsCorruptCursor (0.00s)
+=== RUN   TestOutboxDirectoryIsExclusive
+--- PASS: TestOutboxDirectoryIsExclusive (0.01s)
 === RUN   TestOutboxConcurrentAppendsHaveUniqueIndexes
 --- PASS: TestOutboxConcurrentAppendsHaveUniqueIndexes (0.02s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/persistence/outbox	1.150s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/outbox	1.121s
 === RUN   TestStoreRoundTrip
 --- PASS: TestStoreRoundTrip (0.01s)
 === RUN   TestStoreMissingAndCorruptSnapshot
 --- PASS: TestStoreMissingAndCorruptSnapshot (0.01s)
+=== RUN   TestSnapshotStoreDirectoryIsExclusive
+--- PASS: TestSnapshotStoreDirectoryIsExclusive (0.01s)
 === RUN   TestManagerPeriodicCapture
---- PASS: TestManagerPeriodicCapture (0.04s)
+--- PASS: TestManagerPeriodicCapture (0.02s)
 === RUN   TestRecoverSnapshotThenReplayRemainder
 --- PASS: TestRecoverSnapshotThenReplayRemainder (0.02s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/persistence/snapshot	1.129s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/snapshot	1.091s
 === RUN   TestWALAppendBatchAndReopen
---- PASS: TestWALAppendBatchAndReopen (0.02s)
+--- PASS: TestWALAppendBatchAndReopen (0.01s)
 === RUN   TestWALRotatesSegmentsAndReplaysInOrder
 --- PASS: TestWALRotatesSegmentsAndReplaysInOrder (0.03s)
 === RUN   TestWALRepairsIncompleteTail
 --- PASS: TestWALRepairsIncompleteTail (0.01s)
 === RUN   TestWALRejectsChecksumCorruption
---- PASS: TestWALRejectsChecksumCorruption (0.00s)
+--- PASS: TestWALRejectsChecksumCorruption (0.01s)
 === RUN   TestWALIterateFrom
 --- PASS: TestWALIterateFrom (0.01s)
 === RUN   TestWALIterateFromUsesRebuiltSparseCheckpoints
@@ -195,18 +240,20 @@ ok  	github.com/anthdm/crypto-exchange/internal/persistence/snapshot	1.129s
 --- PASS: TestWALTruncateAllStillContinuesIndex (0.01s)
 === RUN   TestWALRejectsCorruptBaseIndex
 --- PASS: TestWALRejectsCorruptBaseIndex (0.01s)
+=== RUN   TestWALDirectoryIsExclusive
+--- PASS: TestWALDirectoryIsExclusive (0.00s)
 === RUN   TestWALConcurrentBatchAppendsHaveUniqueIndexes
---- PASS: TestWALConcurrentBatchAppendsHaveUniqueIndexes (0.16s)
+--- PASS: TestWALConcurrentBatchAppendsHaveUniqueIndexes (0.32s)
 === RUN   TestGroupWriterBatchesConcurrentAppends
 --- PASS: TestGroupWriterBatchesConcurrentAppends (0.02s)
 === RUN   TestGroupWriterCanceledAppendIsNotCommitted
---- PASS: TestGroupWriterCanceledAppendIsNotCommitted (0.00s)
+--- PASS: TestGroupWriterCanceledAppendIsNotCommitted (0.01s)
 === RUN   TestGroupWriterRejectsAppendAfterClose
 --- PASS: TestGroupWriterRejectsAppendAfterClose (0.00s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/persistence/wal	1.385s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/wal	1.496s
 === RUN   TestSequencerOrdersWALBeforeParallelMarketApply
---- PASS: TestSequencerOrdersWALBeforeParallelMarketApply (0.03s)
+--- PASS: TestSequencerOrdersWALBeforeParallelMarketApply (0.02s)
 === RUN   TestSequencerUDSIngressUsesCommandWAL
 --- PASS: TestSequencerUDSIngressUsesCommandWAL (0.01s)
 === RUN   TestSequencerRejectedCommandStillAdvancesAppliedIndex
@@ -214,10 +261,11 @@ ok  	github.com/anthdm/crypto-exchange/internal/persistence/wal	1.385s
 === RUN   TestSequencerClosed
 --- PASS: TestSequencerClosed (0.00s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/sequencer	1.152s
+ok  	github.com/anthdm/crypto-exchange/internal/sequencer	1.080s
 ?   	github.com/anthdm/crypto-exchange/internal/simulator	[no test files]
+?   	github.com/anthdm/crypto-exchange/internal/storage/mysql	[no test files]
 === RUN   TestRegisterNormalizesIdentityAndHashesPassword
---- PASS: TestRegisterNormalizesIdentityAndHashesPassword (2.43s)
+--- PASS: TestRegisterNormalizesIdentityAndHashesPassword (2.44s)
 === RUN   TestRegisterRejectsDuplicateUsernameAndEmail
 --- PASS: TestRegisterRejectsDuplicateUsernameAndEmail (3.61s)
 === RUN   TestRejectsInvalidRegistration
@@ -229,29 +277,29 @@ ok  	github.com/anthdm/crypto-exchange/internal/sequencer	1.152s
     --- PASS: TestRejectsInvalidRegistration/email (0.00s)
     --- PASS: TestRejectsInvalidRegistration/password (0.00s)
 === RUN   TestAuthenticateRejectsFrozenUser
---- PASS: TestAuthenticateRejectsFrozenUser (2.44s)
+--- PASS: TestAuthenticateRejectsFrozenUser (2.40s)
 === RUN   TestConcurrentUsernameRegistrationHasSingleWinner
---- PASS: TestConcurrentUsernameRegistrationHasSingleWinner (1.25s)
+--- PASS: TestConcurrentUsernameRegistrationHasSingleWinner (1.26s)
 PASS
-ok  	github.com/anthdm/crypto-exchange/internal/user	10.839s
+ok  	github.com/anthdm/crypto-exchange/internal/user	10.735s
 	Command being timed: "go test -count=1 -v -race ./..."
-	User time (seconds): 38.68
-	System time (seconds): 2.18
-	Percent of CPU this job got: 334%
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:12.20
+	User time (seconds): 54.18
+	System time (seconds): 4.42
+	Percent of CPU this job got: 375%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:15.61
 	Average shared text size (kbytes): 0
 	Average unshared data size (kbytes): 0
 	Average stack size (kbytes): 0
 	Average total size (kbytes): 0
-	Maximum resident set size (kbytes): 202536
+	Maximum resident set size (kbytes): 210144
 	Average resident set size (kbytes): 0
-	Major (requiring I/O) page faults: 68
-	Minor (reclaiming a frame) page faults: 225520
-	Voluntary context switches: 28183
-	Involuntary context switches: 2346
+	Major (requiring I/O) page faults: 83
+	Minor (reclaiming a frame) page faults: 507849
+	Voluntary context switches: 64569
+	Involuntary context switches: 1153
 	Swaps: 0
 	File system inputs: 0
-	File system outputs: 137208
+	File system outputs: 208728
 	Socket messages sent: 0
 	Socket messages received: 0
 	Signals delivered: 0

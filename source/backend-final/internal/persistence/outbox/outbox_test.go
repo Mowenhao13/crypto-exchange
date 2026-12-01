@@ -306,6 +306,27 @@ func TestOutboxRejectsCorruptCursor(t *testing.T) {
 	}
 }
 
+func TestOutboxDirectoryIsExclusive(t *testing.T) {
+	dir := t.TempDir()
+	first, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, Options{}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("expected locked outbox, got %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOutboxConcurrentAppendsHaveUniqueIndexes(t *testing.T) {
 	const workers = 16
 	outbox, err := Open(t.TempDir(), Options{WAL: wal.Options{MaxSegmentBytes: 8 << 10}})

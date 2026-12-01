@@ -1,55 +1,55 @@
-gc 1 @0.008s 4%: 0.45+1.6+0.26 ms clock, 14+0.78/3.7/0.015+8.3 ms cpu, 4->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 2 @0.012s 7%: 0.40+1.6+0.33 ms clock, 12+0.89/2.6/0.002+10 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 3 @0.015s 9%: 0.42+1.3+0.48 ms clock, 13+0.62/2.2/0.049+15 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 4 @0.018s 10%: 0.34+1.1+0.11 ms clock, 11+1.2/3.5/0.043+3.5 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 5 @0.020s 11%: 0.61+1.2+0.31 ms clock, 19+1.0/2.9/0.047+10 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 6 @0.023s 13%: 0.58+1.4+0.48 ms clock, 18+0.76/3.4/0.097+15 ms cpu, 3->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 7 @0.026s 13%: 0.30+1.4+0.48 ms clock, 9.7+0.48/3.1/0.12+15 ms cpu, 4->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 8 @0.030s 14%: 0.23+0.90+0.34 ms clock, 7.5+0.54/3.2/0.022+10 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 9 @0.032s 14%: 0.35+1.3+0.26 ms clock, 11+0.66/3.7/0.50+8.4 ms cpu, 3->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 10 @0.035s 14%: 0.34+1.4+0.22 ms clock, 10+0.37/3.3/0.22+7.3 ms cpu, 4->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 11 @0.038s 14%: 0.12+1.0+0.17 ms clock, 3.8+0.44/2.7/0.78+5.5 ms cpu, 4->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 12 @0.044s 13%: 0.23+1.7+0.25 ms clock, 7.3+1.1/4.4/0.022+8.0 ms cpu, 4->6->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 13 @0.047s 13%: 0.62+5.1+0.12 ms clock, 19+3.1/6.9/0+4.1 ms cpu, 4->8->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 14 @0.055s 11%: 0.67+13+0.32 ms clock, 21+3.5/8.3/0.029+10 ms cpu, 6->11->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 15 @0.085s 9%: 0.093+1.9+0.074 ms clock, 2.9+0.14/8.1/2.4+2.3 ms cpu, 9->9->5 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 16 @0.097s 8%: 0.39+2.4+0.11 ms clock, 12+0.43/11/0.20+3.8 ms cpu, 9->11->7 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 17 @0.103s 8%: 0.30+3.3+0.37 ms clock, 9.7+0.17/10/2.0+11 ms cpu, 12->15->8 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 18 @0.138s 7%: 0.099+1.7+0.040 ms clock, 3.1+0.047/8.0/3.9+1.2 ms cpu, 15->15->6 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 19 @0.147s 7%: 0.35+2.7+0.12 ms clock, 11+1.7/11/0.23+4.0 ms cpu, 10->14->8 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 20 @0.154s 7%: 0.27+2.4+0.30 ms clock, 8.7+0.70/9.9/3.1+9.6 ms cpu, 13->16->8 MB, 16 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 21 @0.160s 7%: 0.33+2.4+0.014 ms clock, 10+0.80/11/0.88+0.47 ms cpu, 13->16->8 MB, 16 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 22 @0.170s 7%: 0.28+3.4+0.061 ms clock, 8.9+2.4/11/0.30+1.9 ms cpu, 14->19->9 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 23 @0.176s 7%: 0.85+3.2+0.19 ms clock, 27+2.4/13/0.97+6.1 ms cpu, 16->20->10 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 24 @0.183s 7%: 0.42+3.1+0.13 ms clock, 13+2.1/13/0.51+4.2 ms cpu, 18->22->10 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 25 @0.191s 7%: 0.16+2.2+0.11 ms clock, 5.3+0.13/11/3.8+3.8 ms cpu, 18->19->8 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 26 @0.216s 7%: 0.21+2.5+0.050 ms clock, 7.0+0.22/12/4.4+1.6 ms cpu, 14->15->7 MB, 16 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 1 @0.008s 5%: 0.43+1.2+0.42 ms clock, 13+0.40/4.1/0.15+13 ms cpu, 4->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 8%: 0.47+1.9+0.20 ms clock, 15+1.4/3.0/0.014+6.5 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.015s 9%: 0.27+1.0+0.45 ms clock, 8.8+0.65/2.8/0.12+14 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.018s 11%: 0.49+1.6+0.52 ms clock, 15+0.66/2.8/0+16 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.021s 13%: 0.58+1.3+0.53 ms clock, 18+1.0/2.9/0+17 ms cpu, 3->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.025s 14%: 0.51+1.2+0.34 ms clock, 16+0.60/3.3/0.13+11 ms cpu, 3->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @0.028s 14%: 0.58+1.3+0.47 ms clock, 18+0.80/3.6/0.055+15 ms cpu, 3->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 8 @0.031s 15%: 0.38+1.1+0.45 ms clock, 12+0.53/3.4/0.69+14 ms cpu, 4->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @0.035s 15%: 0.38+1.7+0.34 ms clock, 12+0.29/3.4/0.33+11 ms cpu, 4->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 10 @0.038s 15%: 0.30+0.90+0.095 ms clock, 9.8+0.40/3.4/0.30+3.0 ms cpu, 4->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 11 @0.043s 14%: 0.34+1.2+0.13 ms clock, 10+1.2/5.2/0.024+4.2 ms cpu, 4->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 12 @0.046s 14%: 0.31+4.2+0.65 ms clock, 10+1.9/4.6/0.082+20 ms cpu, 4->7->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 13 @0.052s 13%: 0.78+7.6+0.73 ms clock, 25+3.8/6.8/0.010+23 ms cpu, 6->10->4 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 14 @0.064s 13%: 0.90+3.4+0.14 ms clock, 28+2.6/9.0/0+4.5 ms cpu, 8->10->4 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 15 @0.090s 10%: 0.21+2.4+0.092 ms clock, 6.9+1.1/11/0.41+2.9 ms cpu, 8->11->7 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 16 @0.097s 10%: 0.21+2.7+0.30 ms clock, 7.0+0.36/11/1.6+9.6 ms cpu, 12->15->8 MB, 15 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 17 @0.105s 10%: 0.12+1.8+0.023 ms clock, 4.0+0/8.2/3.4+0.75 ms cpu, 14->14->6 MB, 16 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 18 @0.137s 8%: 0.093+2.1+0.050 ms clock, 2.9+0.039/10/2.9+1.6 ms cpu, 11->11->6 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 19 @0.143s 8%: 0.42+2.2+0.088 ms clock, 13+1.2/11/0.65+2.8 ms cpu, 11->14->8 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 20 @0.150s 8%: 0.32+2.3+0.30 ms clock, 10+0.22/10/1.4+9.8 ms cpu, 14->17->8 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 21 @0.155s 8%: 0.59+2.5+0.23 ms clock, 18+0.60/10/1.9+7.6 ms cpu, 14->17->8 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 22 @0.164s 8%: 0.69+3.1+0.18 ms clock, 22+2.7/12/0.95+6.0 ms cpu, 15->19->9 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 23 @0.170s 8%: 0.84+3.0+0.36 ms clock, 27+2.0/12/0.57+11 ms cpu, 16->21->10 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 24 @0.177s 9%: 0.51+4.0+0.40 ms clock, 16+1.0/14/1.0+12 ms cpu, 18->22->10 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 25 @0.193s 8%: 0.15+1.7+0.091 ms clock, 4.9+0.16/10/3.5+2.9 ms cpu, 17->18->7 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 26 @0.214s 8%: 0.099+2.2+0.081 ms clock, 3.1+0.042/11/3.5+2.6 ms cpu, 12->13->7 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
 # github.com/anthdm/crypto-exchange/internal/gateway/http.test
-gc 1 @0.004s 3%: 0.72+2.6+0.093 ms clock, 23+0/1.9/0.031+3.0 ms cpu, 3->5->4 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 2 @0.015s 2%: 0.074+0.70+0.049 ms clock, 2.3+0.064/2.8/0.53+1.5 ms cpu, 7->8->7 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 3 @0.037s 1%: 0.11+0.83+0.032 ms clock, 3.5+0/3.6/0.53+1.0 ms cpu, 12->12->9 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 4 @0.047s 1%: 0.089+0.93+0.061 ms clock, 2.8+0/3.1/0.25+1.9 ms cpu, 17->17->16 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 5 @0.169s 0%: 0.12+10+0.063 ms clock, 3.9+0/12/1.4+2.0 ms cpu, 33->35->26 MB, 34 MB goal, 0 MB stacks, 0 MB globals, 32 P
-gc 6 @0.365s 0%: 0.14+1.9+0.058 ms clock, 4.5+0/7.5/0.98+1.8 ms cpu, 51->51->27 MB, 52 MB goal, 0 MB stacks, 0 MB globals, 32 P
-ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	1.442s
-	Command being timed: "go test -count=3 -race ./internal/gateway/http -run TestExchange|TestSnapshotTruncator"
-	User time (seconds): 1.94
-	System time (seconds): 0.93
-	Percent of CPU this job got: 107%
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:02.68
+gc 1 @0.004s 4%: 0.80+0.51+0.062 ms clock, 25+0/2.3/0.009+1.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.072+0.71+0.051 ms clock, 2.3+0.009/2.2/0.13+1.6 ms cpu, 6->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.040s 1%: 0.090+0.87+0.066 ms clock, 2.8+0.088/2.9/0.47+2.1 ms cpu, 12->13->10 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.048s 1%: 0.10+1.0+0.048 ms clock, 3.5+0.054/3.3/0.40+1.5 ms cpu, 20->21->20 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.196s 0%: 0.14+0.92+0.016 ms clock, 4.6+0.085/4.7/1.3+0.51 ms cpu, 41->41->23 MB, 42 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.419s 0%: 0.13+1.8+0.058 ms clock, 4.2+0/6.9/0.50+1.8 ms cpu, 46->46->27 MB, 46 MB goal, 0 MB stacks, 0 MB globals, 32 P
+ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	24.375s
+	Command being timed: "go test -count=3 -race ./internal/gateway/http -run TestExchange|TestSnapshotTruncator|TestLimitOrder|TestMatchedOrders|TestCancelPartially"
+	User time (seconds): 24.76
+	System time (seconds): 1.31
+	Percent of CPU this job got: 101%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:25.59
 	Average shared text size (kbytes): 0
 	Average unshared data size (kbytes): 0
 	Average stack size (kbytes): 0
 	Average total size (kbytes): 0
-	Maximum resident set size (kbytes): 211288
+	Maximum resident set size (kbytes): 205984
 	Average resident set size (kbytes): 0
-	Major (requiring I/O) page faults: 15
-	Minor (reclaiming a frame) page faults: 70472
-	Voluntary context switches: 11062
-	Involuntary context switches: 23
+	Major (requiring I/O) page faults: 16
+	Minor (reclaiming a frame) page faults: 90272
+	Voluntary context switches: 31538
+	Involuntary context switches: 195
 	Swaps: 0
 	File system inputs: 0
-	File system outputs: 56488
+	File system outputs: 60344
 	Socket messages sent: 0
 	Socket messages received: 0
 	Signals delivered: 0

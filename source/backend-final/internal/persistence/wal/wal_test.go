@@ -371,6 +371,27 @@ func TestWALRejectsCorruptBaseIndex(t *testing.T) {
 	}
 }
 
+func TestWALDirectoryIsExclusive(t *testing.T) {
+	dir := t.TempDir()
+	first, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, Options{}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("expected locked WAL, got %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWALConcurrentBatchAppendsHaveUniqueIndexes(t *testing.T) {
 	const (
 		workers         = 16

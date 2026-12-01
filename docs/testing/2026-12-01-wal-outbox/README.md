@@ -12,7 +12,9 @@
   multi-source ingest into the single GroupWriter. The Gateway now routes HTTP
   place/cancel and UDS commands through one command sequencer, executes ETH and
   BTC in independent market workers, and truncates WAL segments after all
-  market snapshots pass a common watermark.
+  market snapshots pass a common watermark. WAL/outbox/snapshot directories use
+  non-blocking process locks, and a durable clearing consumer settles trade
+  outbox records idempotently.
 - Environment: 32 logical QEMU vCPUs, 62 GiB RAM, Go 1.26.11, Linux 7.0.
 
 ## Commands
@@ -22,7 +24,11 @@ cd source/backend-final
 
 /usr/bin/time -v go test -count=1 -v -race ./...
 GODEBUG=gctrace=1 /usr/bin/time -v go test -count=10 -race \
-  ./internal/persistence/...
+  ./internal/persistence/... ./internal/clearing ./internal/sequencer
+
+GODEBUG=gctrace=1 /usr/bin/time -v go test -count=3 -race \
+  ./internal/gateway/http -run \
+  'TestExchange|TestSnapshotTruncator|TestLimitOrder|TestMatchedOrders|TestCancelPartially'
 
 /usr/bin/time -v go test -count=2 -run '^$' \
   -bench 'Benchmark(GroupWriter|WALAppendBatch|Outbox|UnixSocket|OrderbookSnapshot|SnapshotStore|Sequencer)' \
@@ -35,10 +41,10 @@ make build
 ## Correctness
 
 - `go test -count=1 -v -race ./...`: pass.
-- Elapsed: 12.20 s.
-- CPU utilization reported by `time`: 334%.
-- MaxRSS: 202,536 KiB.
-- Major/minor page faults: 68 / 225,520.
+- Elapsed: 15.61 s.
+- CPU utilization reported by `time`: 375%.
+- MaxRSS: 210,144 KiB.
+- Major/minor page faults: 83 / 507,849.
 - No race reports, panics, deadlocks, or crashes.
 - `go vet ./...` and `make build`: pass.
 
@@ -47,16 +53,18 @@ under the race detector:
 
 | Metric | Value |
 |---|---:|
-| Total elapsed | 5.12 s |
-| CPU utilization | 123% |
-| MaxRSS | 103,840 KiB |
-| Major/minor page faults | 35 / 169,825 |
-| WAL test package | 4.50 s |
-| Outbox test package | 2.40 s |
-| Ingest test package | 2.38 s |
-| Snapshot test package | 1.38 s |
-| Command test package | 1.19 s |
-| Sequencer test package | 1.34 s |
+| Total elapsed | 5.80 s |
+| CPU utilization | 132% |
+| MaxRSS | 106,408 KiB |
+| Major/minor page faults | 47 / 190,878 |
+| WAL test package | 5.15 s |
+| Outbox test package | 2.47 s |
+| Ingest test package | 2.11 s |
+| Snapshot test package | 2.08 s |
+| File lock test package | 1.09 s |
+| Clearing test package | 1.15 s |
+| Command test package | 1.83 s |
+| Sequencer test package | 1.98 s |
 | Race/crash reports | 0 |
 
 After warmup, GC kept heap goals around 3-4 MB. No growth correlated with WAL
@@ -66,11 +74,11 @@ Gateway integration stress (3 race-enabled repetitions):
 
 | Metric | Value |
 |---|---:|
-| Total elapsed | 2.68 s |
-| CPU utilization | 107% |
-| MaxRSS | 211,288 KiB |
-| Major/minor page faults | 15 / 70,472 |
-| Gateway package elapsed | 1.44 s |
+| Total elapsed | 25.59 s |
+| CPU utilization | 101% |
+| MaxRSS | 205,984 KiB |
+| Major/minor page faults | 16 / 90,272 |
+| Gateway package elapsed | 24.38 s |
 | Race/crash reports | 0 |
 
 ## Recovery coverage
@@ -107,6 +115,12 @@ Gateway integration stress (3 race-enabled repetitions):
 - Truncation uses the minimum snapshot index across all markets.
 - Gateway place, cancel, UDS ingress, restart recovery, and old-segment deletion
   are covered end to end.
+- Duplicate WAL/outbox/snapshot opens are rejected by process-level file locks.
+- Released locks can be reacquired safely.
+- UDS commands perform account reservation and synchronous settlement.
+- Clearing consumer settles trade events through the account service.
+- Duplicate outbox delivery does not duplicate account settlement.
+- Order-state events are acknowledged without account mutation.
 
 ## Benchmarks
 
