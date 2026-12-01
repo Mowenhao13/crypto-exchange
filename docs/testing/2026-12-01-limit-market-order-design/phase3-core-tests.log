@@ -1,0 +1,11 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+--- FAIL: TestQuoteMarketBuyRespectsBudgetAndLotSize (0.00s)
+    orderbook_test.go:260: 0.8000000000000007 != 0.8
+FAIL
+FAIL	github.com/anthdm/crypto-exchange/internal/engine	0.150s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/command	0.064s
+FAIL
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+ok  	github.com/anthdm/crypto-exchange/internal/engine	0.137s

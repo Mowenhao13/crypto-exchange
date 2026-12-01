@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"math"
 	"math/big"
 	"net/http"
 	"os"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
@@ -33,7 +34,8 @@ const (
 	MarketOrder OrderType = "MARKET"
 	LimitOrder  OrderType = "LIMIT"
 
-	exchangePrivateKey = "4f3edf983ac636a65a842ce7c78d9aa706d3b113bce9c46f30d7d21715b23b1d"
+	defaultMarketProtectionBPS = 500
+	exchangePrivateKey         = "4f3edf983ac636a65a842ce7c78d9aa706d3b113bce9c46f30d7d21715b23b1d"
 )
 
 type (
@@ -41,12 +43,15 @@ type (
 	Market    string
 
 	PlaceOrderRequest struct {
-		UserID int64
-		Type   OrderType // limit or market
-		Bid    bool
-		Size   float64
-		Price  float64
-		Market Market
+		UserID          int64
+		Type            OrderType // limit or market
+		Bid             bool
+		Size            float64
+		Price           float64
+		ProtectionPrice float64
+		QuantityUnit    string
+		TimeInForce     string
+		Market          Market
 	}
 
 	Order struct {
@@ -421,11 +426,10 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	}
 
 	_, err = ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
-		Kind:      command.KindCancel,
-		Market:    string(market),
-		OrderID:   id,
-		UserID:    ownerID,
-		Timestamp: time.Now().UnixNano(),
+		Kind:    command.KindCancel,
+		Market:  string(market),
+		OrderID: id,
+		UserID:  ownerID,
 	})
 	if err != nil {
 		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
@@ -504,23 +508,71 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if placeOrderData.Type == LimitOrder && placeOrderData.Price <= 0 {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "limit price must be positive"})
 	}
+	if placeOrderData.ProtectionPrice < 0 ||
+		math.IsNaN(placeOrderData.ProtectionPrice) ||
+		math.IsInf(placeOrderData.ProtectionPrice, 0) {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "protection price must be finite and positive"})
+	}
 
 	market := Market(placeOrderData.Market)
 	orderbook, ok := ex.orderbooks[market]
 	if !ok {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "market not found"})
 	}
+	quantityUnit, err := engineOrderQuantityUnit(placeOrderData.QuantityUnit)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+	}
+	if quantityUnit == engine.QuantityUnitQuote &&
+		(placeOrderData.Type != MarketOrder || !placeOrderData.Bid) {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "quote quantity is only supported for market buys"})
+	}
+	timeInForce, err := engineOrderTimeInForce(placeOrderData.Type, placeOrderData.TimeInForce)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+	}
+	rules := orderbook.MarketRules()
+	if placeOrderData.Type == LimitOrder {
+		if err := rules.ValidatePrice(placeOrderData.Price); err != nil {
+			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+		}
+		if err := rules.ValidateBaseQuantity(placeOrderData.Size); err != nil {
+			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+		}
+	} else if quantityUnit == engine.QuantityUnitQuote {
+		if err := rules.ValidateQuoteQuantity(placeOrderData.Size); err != nil {
+			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+		}
+	} else if err := rules.ValidateBaseQuantity(placeOrderData.Size); err != nil {
+		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+	}
 	orderID, err := ex.orderIDs.NextOrderID()
 	if err != nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: err.Error()})
 	}
-	order := engine.NewOrderWithID(
-		orderID,
-		placeOrderData.UserID,
-		placeOrderData.Size,
-		placeOrderData.Bid,
-		time.Now().UnixNano(),
-	)
+	protectionPrice := 0.0
+	if placeOrderData.Type == MarketOrder {
+		protectionPrice = resolvedMarketProtection(
+			orderbook,
+			placeOrderData.Bid,
+			placeOrderData.ProtectionPrice,
+		)
+		if protectionPrice > 0 {
+			if err := rules.ValidatePrice(protectionPrice); err != nil {
+				return c.JSON(http.StatusBadRequest, APIError{Error: "invalid protection price"})
+			}
+		}
+	}
+	order := engine.NewOrderWithSpec(engine.OrderSpec{
+		ID:              orderID,
+		UserID:          placeOrderData.UserID,
+		Size:            placeOrderData.Size,
+		Bid:             placeOrderData.Bid,
+		Type:            engineOrderType(placeOrderData.Type),
+		QuantityUnit:    quantityUnit,
+		TimeInForce:     timeInForce,
+		ProtectionPrice: protectionPrice,
+	})
 
 	reservationID, err := ex.reserveOrderFunds(
 		c.Request().Context(),
@@ -539,43 +591,53 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		kind = command.KindPlaceLimit
 	}
 	result, err := ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
-		Kind:      kind,
-		Market:    string(market),
-		OrderID:   orderID,
-		UserID:    placeOrderData.UserID,
-		Size:      placeOrderData.Size,
-		Price:     placeOrderData.Price,
-		Bid:       placeOrderData.Bid,
-		Timestamp: order.Timestamp,
+		Kind:            kind,
+		Market:          string(market),
+		OrderID:         orderID,
+		UserID:          placeOrderData.UserID,
+		Size:            placeOrderData.Size,
+		Price:           placeOrderData.Price,
+		ProtectionPrice: protectionPrice,
+		Bid:             placeOrderData.Bid,
+		QuantityUnit:    quantityUnit,
+		TimeInForce:     timeInForce,
 	})
 	if err != nil {
 		ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
 		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 	}
 	if kind == command.KindPlaceLimit {
-		ex.mu.Lock()
-		ex.Orders[placeOrderData.UserID] = append(
-			ex.Orders[placeOrderData.UserID],
-			UserOrder{Market: market, ID: orderID},
-		)
-		ex.orderMarkets[orderID] = market
-		ex.mu.Unlock()
+		if _, open := orderbook.OpenOrder(orderID); open {
+			ex.mu.Lock()
+			ex.Orders[placeOrderData.UserID] = append(
+				ex.Orders[placeOrderData.UserID],
+				UserOrder{Market: market, ID: orderID},
+			)
+			ex.orderMarkets[orderID] = market
+			ex.mu.Unlock()
+		}
 	}
 	if err := ex.handleMatches(c.Request().Context(), market, result.Trades); err != nil {
 		return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
 	}
+	if kind == command.KindPlaceMarket {
+		if _, err := ex.releaseOrderReservation(c.Request().Context(), reservationID); err != nil &&
+			!errors.Is(err, account.ErrReservationNotFound) {
+			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
+		}
+	}
 	if len(result.Trades) > 0 {
 		totalSize := 0.0
-		sumPrice := 0.0
+		sumNotional := 0.0
 		for _, trade := range result.Trades {
 			totalSize += trade.Size
-			sumPrice += trade.Price
+			sumNotional += trade.Price * trade.Size
 		}
 		logrus.WithFields(logrus.Fields{
 			"market":   market,
 			"walIndex": result.Index,
 			"size":     totalSize,
-			"avgPrice": sumPrice / float64(len(result.Trades)),
+			"avgPrice": sumNotional / totalSize,
 		}).Info("order matched")
 	}
 
@@ -624,6 +686,12 @@ func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []e
 				return fmt.Errorf("release filled bid reservation: %w", err)
 			}
 		}
+		if trade.AskOrder.Status == engine.OrderStatusFilled {
+			ex.removeUserOrderReference(trade.AskOrder.ID, trade.AskOrder.UserID)
+		}
+		if trade.BidOrder.Status == engine.OrderStatusFilled {
+			ex.removeUserOrderReference(trade.BidOrder.ID, trade.BidOrder.UserID)
+		}
 
 		// Account settlement is authoritative. Legacy Ganache transfers only run
 		// when both sides are pre-registered demo wallets.
@@ -650,6 +718,21 @@ func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []e
 	}
 
 	return nil
+}
+
+func (ex *Exchange) removeUserOrderReference(orderID engine.OrderID, userID int64) {
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+
+	delete(ex.orderMarkets, orderID)
+	orders := ex.Orders[userID]
+	filtered := orders[:0]
+	for _, order := range orders {
+		if order.ID != orderID {
+			filtered = append(filtered, order)
+		}
+	}
+	ex.Orders[userID] = filtered
 }
 
 func transferETH(client *ethclient.Client, fromPrivKey *ecdsa.PrivateKey, to common.Address, amount *big.Int) error {

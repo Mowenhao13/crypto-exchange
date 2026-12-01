@@ -1,0 +1,20 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+?   	github.com/anthdm/crypto-exchange/cmd/exchange	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/migrate	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/poolbench	[no test files]
+ok  	github.com/anthdm/crypto-exchange/internal/account	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/architecture	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/clearing	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/engine	0.146s
+ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	1.091s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/command	0.033s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/filelock	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/ingest	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/outbox	0.080s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/snapshot	0.053s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/wal	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/sequencer	0.044s
+?   	github.com/anthdm/crypto-exchange/internal/simulator	[no test files]
+?   	github.com/anthdm/crypto-exchange/internal/storage/mysql	[no test files]
+ok  	github.com/anthdm/crypto-exchange/internal/user	(cached)

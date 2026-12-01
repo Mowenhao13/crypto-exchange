@@ -1,0 +1,17 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/anthdm/crypto-exchange/internal/persistence/outbox
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkOutboxAppendBatch/batch-1-8         	     873	    670611 ns/op	     392 B/op	       3 allocs/op
+BenchmarkOutboxAppendBatch/batch-1-8         	     972	    677989 ns/op	     392 B/op	       3 allocs/op
+BenchmarkOutboxAppendBatch/batch-1-8         	     847	    640411 ns/op	     392 B/op	       3 allocs/op
+BenchmarkOutboxAppendBatch/batch-64-8        	     535	   1180605 ns/op	   28690 B/op	     131 allocs/op
+BenchmarkOutboxAppendBatch/batch-64-8        	     530	   1077185 ns/op	   28690 B/op	     131 allocs/op
+BenchmarkOutboxAppendBatch/batch-64-8        	     496	   1287428 ns/op	   28691 B/op	     131 allocs/op
+BenchmarkOutboxReadAfter-8                   	    4102	    131298 ns/op	   57009 B/op	     436 allocs/op
+BenchmarkOutboxReadAfter-8                   	    4218	    130051 ns/op	   56973 B/op	     436 allocs/op
+BenchmarkOutboxReadAfter-8                   	    4050	    132938 ns/op	   56980 B/op	     436 allocs/op
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/outbox	6.840s

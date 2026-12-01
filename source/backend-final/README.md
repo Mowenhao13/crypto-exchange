@@ -47,12 +47,23 @@ curl -X DELETE 'http://localhost:3002/order/123?userID=1'
 encoded as strings so clients do not lose precision. The deposit endpoint is a
 demo funding path and has no authentication yet; it must not be exposed to an
 untrusted network. Limit and market orders freeze the required base or quote
-asset before matching. Canceling an order verifies `userID`, removes the order
-from the book, and unfreezes its remaining reservation.
+asset before matching. Market orders are immediate-or-cancel: available depth is
+consumed, then any remainder expires and its unused reservation is released.
+Market orders use a default 500 bps protection price unless the request supplies
+an explicit `ProtectionPrice`. Market buys can use `"QuantityUnit": "QUOTE"` to
+spend a quote budget. Limit orders support `GTC`, `IOC`, and `FOK` through
+`"TimeInForce"`. Canceling an order verifies `userID`, removes the order from
+the book, and unfreezes its remaining reservation.
 
 The matching core now uses intrusive FIFO order lists, a price treap, cached
-side volumes, crossing limit-order matching, and fixed-slot order pools. See
-`docs/business/orderbook/orderbook.md` for the design and measured tradeoffs.
+side volumes, crossing limit-order matching, fixed-slot order pools, explicit
+order quantities and lifecycle status, limit IOC/FOK, quote quantity market
+buys, price ticks, base lots, and protected market orders. The order lifecycle is
+also checked with Porcupine histories and a TLA+ model under
+`docs/architecture/engine/order-lifecycle/`. See
+`docs/business/orderbook/orderbook.md` and
+`docs/business/orderbook/limit_and_market.md` for the designs and measured
+tradeoffs.
 
 Order IDs use a 63-bit Snowflake layout allocated by `OrderIDSequencer`.
 Every exchange process must use a unique node ID:

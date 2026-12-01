@@ -101,6 +101,61 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	}
 }
 
+func TestExchangeUsesSequencerAssignedTimestampInWAL(t *testing.T) {
+	ex := newPersistedTestExchange(t, "off")
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 2,
+		"Price": 9000,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place order status %d body %s", response.Code, response.Body.String())
+	}
+	var placed PlaceOrderResponse
+	if err := json.NewDecoder(response.Body).Decode(&placed); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, ok := ex.orderbooks[MarketETH].OpenOrder(placed.OrderID)
+	if !ok || snapshot.Timestamp <= 0 {
+		t.Fatalf("sequencer timestamp missing from order: %+v", snapshot)
+	}
+	dataDir := exchangeDataDir()
+	if err := ex.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	journal, err := command.Open(filepath.Join(dataDir, "wal", "commands"), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	found := false
+	if err := journal.ReplayFrom(1, func(_ uint64, cmd command.Command) error {
+		if cmd.OrderID != placed.OrderID {
+			return nil
+		}
+		found = true
+		if cmd.Timestamp != snapshot.Timestamp {
+			t.Fatalf("WAL timestamp = %d, order timestamp = %d", cmd.Timestamp, snapshot.Timestamp)
+		}
+		if cmd.Timestamp <= 0 {
+			t.Fatalf("WAL timestamp = %d", cmd.Timestamp)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatal("placed command not found in WAL")
+	}
+}
+
 func TestExchangeUDSIngressAppliesCommand(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "ingest.sock")
 	ex := newPersistedTestExchange(t, socketPath)
@@ -246,10 +301,12 @@ func TestSnapshotTruncatorUsesMinimumMarketIndex(t *testing.T) {
 	defer journal.Close()
 	for i := 0; i < 3; i++ {
 		if _, err := journal.Append(command.Command{
-			Kind:    command.KindPlaceMarket,
-			Market:  string(MarketETH),
-			OrderID: engine.OrderID(i + 1),
-			Size:    1,
+			Kind:      command.KindPlaceMarket,
+			Market:    string(MarketETH),
+			OrderID:   engine.OrderID(i + 1),
+			UserID:    int64(i + 1),
+			Size:      1,
+			Timestamp: int64(i + 1),
 		}); err != nil {
 			t.Fatal(err)
 		}

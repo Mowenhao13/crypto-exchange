@@ -10,7 +10,13 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 )
 
-const commandVersion uint8 = 1
+const (
+	commandVersionV1 uint8 = 1
+	commandVersionV2 uint8 = 2
+
+	commandFixedSizeV1 = 45
+	commandFixedSizeV2 = 55
+)
 
 var (
 	ErrInvalidCommand  = errors.New("command: invalid command")
@@ -40,14 +46,17 @@ func (k Kind) String() string {
 
 // Command is the durable input to the matching state machine.
 type Command struct {
-	Kind      Kind
-	Market    string
-	OrderID   engine.OrderID
-	UserID    int64
-	Size      float64
-	Price     float64
-	Bid       bool
-	Timestamp int64
+	Kind            Kind
+	Market          string
+	OrderID         engine.OrderID
+	UserID          int64
+	Size            float64
+	Price           float64
+	ProtectionPrice float64
+	Bid             bool
+	Timestamp       int64 // sequencer-assigned accepted time; zero only at ingress
+	QuantityUnit    engine.QuantityUnit
+	TimeInForce     engine.TimeInForce
 }
 
 // Journal stores commands before they are applied to the in-memory orderbook.
@@ -110,7 +119,7 @@ func (j *Journal) ReplayOrderbooksFrom(start uint64, books map[string]*engine.Or
 			return fmt.Errorf("command: no orderbook for market %q at WAL index %d", cmd.Market, index)
 		}
 
-		order := engine.NewOrderWithID(cmd.OrderID, cmd.UserID, cmd.Size, cmd.Bid, cmd.Timestamp)
+		order := cmd.Order()
 		var err error
 		switch cmd.Kind {
 		case KindPlaceLimit:
@@ -118,7 +127,7 @@ func (j *Journal) ReplayOrderbooksFrom(start uint64, books map[string]*engine.Or
 		case KindPlaceMarket:
 			_, err = book.PlaceMarketOrder(order)
 		case KindCancel:
-			err = book.CancelOrderByID(cmd.OrderID)
+			err = book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
 		default:
 			err = fmt.Errorf("unknown command kind %d", cmd.Kind)
 		}
@@ -145,7 +154,7 @@ func (j *Journal) ReplayMarketFrom(
 		if cmd.Market != market {
 			return nil
 		}
-		order := engine.NewOrderWithID(cmd.OrderID, cmd.UserID, cmd.Size, cmd.Bid, cmd.Timestamp)
+		order := cmd.Order()
 		var applyErr error
 		switch cmd.Kind {
 		case KindPlaceLimit:
@@ -153,7 +162,7 @@ func (j *Journal) ReplayMarketFrom(
 		case KindPlaceMarket:
 			_, applyErr = book.PlaceMarketOrder(order)
 		case KindCancel:
-			applyErr = book.CancelOrderByID(cmd.OrderID)
+			applyErr = book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
 		default:
 			applyErr = fmt.Errorf("unknown command kind %d", cmd.Kind)
 		}
@@ -187,11 +196,23 @@ func Encode(cmd Command) ([]byte, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	return encode(cmd)
+}
 
+// EncodeIngress encodes a command before the sequencer assigns its authoritative
+// timestamp. Stored WAL records must use Encode instead.
+func EncodeIngress(cmd Command) ([]byte, error) {
+	if err := cmd.ValidateIngress(); err != nil {
+		return nil, err
+	}
+	return encode(cmd)
+}
+
+func encode(cmd Command) ([]byte, error) {
 	marketLen := len(cmd.Market)
-	size := 1 + 1 + 2 + 8 + 8 + 8 + 8 + 1 + 8 + marketLen
+	size := commandFixedSizeV2 + marketLen
 	payload := make([]byte, size)
-	payload[0] = commandVersion
+	payload[0] = commandVersionV2
 	payload[1] = byte(cmd.Kind)
 	binary.LittleEndian.PutUint16(payload[2:4], uint16(marketLen))
 	binary.LittleEndian.PutUint64(payload[4:12], cmd.OrderID.Uint64())
@@ -202,13 +223,35 @@ func Encode(cmd Command) ([]byte, error) {
 		payload[36] = 1
 	}
 	binary.LittleEndian.PutUint64(payload[37:45], uint64(cmd.Timestamp))
-	copy(payload[45:], cmd.Market)
+	payload[45] = byte(cmd.QuantityUnit)
+	payload[46] = byte(cmd.TimeInForce)
+	binary.LittleEndian.PutUint64(payload[47:55], math.Float64bits(cmd.ProtectionPrice))
+	copy(payload[55:], cmd.Market)
 	return payload, nil
 }
 
 func Decode(payload []byte) (Command, error) {
-	const fixedSize = 45
-	if len(payload) < fixedSize || payload[0] != commandVersion {
+	return decode(payload, false)
+}
+
+// DecodeIngress accepts commands whose timestamp will be assigned by the
+// sequencer. Journal replay must use Decode so stored timestamps are mandatory.
+func DecodeIngress(payload []byte) (Command, error) {
+	return decode(payload, true)
+}
+
+func decode(payload []byte, allowUnassignedTimestamp bool) (Command, error) {
+	if len(payload) < commandFixedSizeV1 {
+		return Command{}, ErrInvalidEncoding
+	}
+	version := payload[0]
+	fixedSize := commandFixedSizeV1
+	if version == commandVersionV2 {
+		fixedSize = commandFixedSizeV2
+	} else if version != commandVersionV1 {
+		return Command{}, ErrInvalidEncoding
+	}
+	if len(payload) < fixedSize {
 		return Command{}, ErrInvalidEncoding
 	}
 	marketLen := int(binary.LittleEndian.Uint16(payload[2:4]))
@@ -218,7 +261,7 @@ func Decode(payload []byte) (Command, error) {
 
 	cmd := Command{
 		Kind:      Kind(payload[1]),
-		Market:    string(payload[45:]),
+		Market:    string(payload[fixedSize:]),
 		OrderID:   engine.OrderID(binary.LittleEndian.Uint64(payload[4:12])),
 		UserID:    int64(binary.LittleEndian.Uint64(payload[12:20])),
 		Size:      math.Float64frombits(binary.LittleEndian.Uint64(payload[20:28])),
@@ -226,16 +269,40 @@ func Decode(payload []byte) (Command, error) {
 		Bid:       payload[36] == 1,
 		Timestamp: int64(binary.LittleEndian.Uint64(payload[37:45])),
 	}
+	if version == commandVersionV1 {
+		cmd.QuantityUnit = engine.QuantityUnitBase
+		cmd.TimeInForce = defaultTimeInForce(cmd.Kind)
+	} else {
+		cmd.QuantityUnit = engine.QuantityUnit(payload[45])
+		cmd.TimeInForce = engine.TimeInForce(payload[46])
+		cmd.ProtectionPrice = math.Float64frombits(binary.LittleEndian.Uint64(payload[47:55]))
+	}
 	if payload[36] > 1 {
 		return Command{}, ErrInvalidEncoding
 	}
-	if err := cmd.Validate(); err != nil {
+	var err error
+	if allowUnassignedTimestamp {
+		err = cmd.ValidateIngress()
+	} else {
+		err = cmd.Validate()
+	}
+	if err != nil {
 		return Command{}, fmt.Errorf("%w: %v", ErrInvalidEncoding, err)
 	}
 	return cmd, nil
 }
 
 func (c Command) Validate() error {
+	return c.validate(false)
+}
+
+// ValidateIngress permits a zero timestamp because the sequencer assigns that
+// timestamp before the command becomes durable.
+func (c Command) ValidateIngress() error {
+	return c.validate(true)
+}
+
+func (c Command) validate(allowUnassignedTimestamp bool) error {
 	if c.Market == "" {
 		return fmt.Errorf("%w: market is empty", ErrInvalidCommand)
 	}
@@ -244,6 +311,9 @@ func (c Command) Validate() error {
 	}
 	if c.OrderID == 0 {
 		return fmt.Errorf("%w: order ID must be positive", ErrInvalidCommand)
+	}
+	if c.Timestamp < 0 || (!allowUnassignedTimestamp && c.Timestamp == 0) {
+		return fmt.Errorf("%w: timestamp must be positive", ErrInvalidCommand)
 	}
 
 	switch c.Kind {
@@ -262,5 +332,54 @@ func (c Command) Validate() error {
 	if c.Kind == KindPlaceLimit && (c.Price <= 0 || math.IsNaN(c.Price) || math.IsInf(c.Price, 0)) {
 		return fmt.Errorf("%w: limit price must be finite and positive", ErrInvalidCommand)
 	}
+	if c.QuantityUnit != 0 && c.QuantityUnit != engine.QuantityUnitBase && c.QuantityUnit != engine.QuantityUnitQuote {
+		return fmt.Errorf("%w: unknown quantity unit %d", ErrInvalidCommand, c.QuantityUnit)
+	}
+	if c.QuantityUnit == engine.QuantityUnitQuote && (c.Kind != KindPlaceMarket || !c.Bid) {
+		return fmt.Errorf("%w: quote quantity is only supported for market buys", ErrInvalidCommand)
+	}
+	if c.TimeInForce != 0 &&
+		c.TimeInForce != engine.TimeInForceGTC &&
+		c.TimeInForce != engine.TimeInForceIOC &&
+		c.TimeInForce != engine.TimeInForceFOK {
+		return fmt.Errorf("%w: unknown time in force %d", ErrInvalidCommand, c.TimeInForce)
+	}
+	if c.TimeInForce == engine.TimeInForceFOK && c.Kind != KindPlaceLimit {
+		return fmt.Errorf("%w: FOK is only supported for limit orders", ErrInvalidCommand)
+	}
+	if c.Kind == KindPlaceMarket && c.TimeInForce != 0 && c.TimeInForce != engine.TimeInForceIOC {
+		return fmt.Errorf("%w: market orders require IOC", ErrInvalidCommand)
+	}
+	if c.ProtectionPrice < 0 || math.IsNaN(c.ProtectionPrice) || math.IsInf(c.ProtectionPrice, 0) {
+		return fmt.Errorf("%w: protection price must be finite and non-negative", ErrInvalidCommand)
+	}
 	return nil
+}
+
+func (c Command) Order() *engine.Order {
+	return engine.NewOrderWithSpec(engine.OrderSpec{
+		ID:              c.OrderID,
+		UserID:          c.UserID,
+		Size:            c.Size,
+		Bid:             c.Bid,
+		Timestamp:       c.Timestamp,
+		Type:            orderType(c.Kind),
+		QuantityUnit:    c.QuantityUnit,
+		TimeInForce:     c.TimeInForce,
+		ProtectionPrice: c.ProtectionPrice,
+	})
+}
+
+func orderType(kind Kind) engine.OrderType {
+	if kind == KindPlaceMarket {
+		return engine.OrderTypeMarket
+	}
+	return engine.OrderTypeLimit
+}
+
+func defaultTimeInForce(kind Kind) engine.TimeInForce {
+	if kind == KindPlaceMarket {
+		return engine.TimeInForceIOC
+	}
+	return engine.TimeInForceGTC
 }

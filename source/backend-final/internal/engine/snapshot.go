@@ -120,12 +120,78 @@ func restoreLevels(
 			if snapshot.Size <= 0 || math.IsNaN(snapshot.Size) || math.IsInf(snapshot.Size, 0) {
 				return 0, fmt.Errorf("%w: order %d has invalid size %v", ErrInvalidSnapshot, snapshot.ID, snapshot.Size)
 			}
+			if snapshot.OriginalSize <= 0 || math.IsNaN(snapshot.OriginalSize) || math.IsInf(snapshot.OriginalSize, 0) {
+				return 0, fmt.Errorf(
+					"%w: order %d has invalid original size %v",
+					ErrInvalidSnapshot,
+					snapshot.ID,
+					snapshot.OriginalSize,
+				)
+			}
+			if snapshot.FilledSize < 0 || math.IsNaN(snapshot.FilledSize) || math.IsInf(snapshot.FilledSize, 0) {
+				return 0, fmt.Errorf(
+					"%w: order %d has invalid filled size %v",
+					ErrInvalidSnapshot,
+					snapshot.ID,
+					snapshot.FilledSize,
+				)
+			}
+			if math.Abs(snapshot.OriginalSize-snapshot.FilledSize-snapshot.Size) > 1e-9 {
+				return 0, fmt.Errorf(
+					"%w: order %d quantity invariant original=%v filled=%v remaining=%v",
+					ErrInvalidSnapshot,
+					snapshot.ID,
+					snapshot.OriginalSize,
+					snapshot.FilledSize,
+					snapshot.Size,
+				)
+			}
+			if snapshot.Type != 0 && snapshot.Type != OrderTypeLimit {
+				return 0, fmt.Errorf("%w: order %d has non-limit type %s", ErrInvalidSnapshot, snapshot.ID, snapshot.Type)
+			}
+			if snapshot.QuantityUnit != 0 && snapshot.QuantityUnit != QuantityUnitBase {
+				return 0, fmt.Errorf(
+					"%w: order %d has invalid quantity unit %s",
+					ErrInvalidSnapshot,
+					snapshot.ID,
+					snapshot.QuantityUnit,
+				)
+			}
+			if snapshot.TimeInForce != 0 && snapshot.TimeInForce != TimeInForceGTC {
+				return 0, fmt.Errorf(
+					"%w: order %d has invalid resting time in force %s",
+					ErrInvalidSnapshot,
+					snapshot.ID,
+					snapshot.TimeInForce,
+				)
+			}
+			if snapshot.TerminationReason != TerminationReasonNone {
+				return 0, fmt.Errorf(
+					"%w: order %d has termination reason %s",
+					ErrInvalidSnapshot,
+					snapshot.ID,
+					snapshot.TerminationReason,
+				)
+			}
 			if !restorableStatus(snapshot.Status) {
 				return 0, fmt.Errorf("%w: order %d has status %s", ErrInvalidSnapshot, snapshot.ID, snapshot.Status)
 			}
 
 			order := &Order{}
 			order.prepare(snapshot.ID, snapshot.UserID, snapshot.Size, snapshot.Bid, snapshot.Timestamp)
+			order.OriginalSize = snapshot.OriginalSize
+			order.FilledSize = snapshot.FilledSize
+			order.Type = OrderTypeLimit
+			order.QuantityUnit = snapshot.QuantityUnit
+			if order.QuantityUnit == 0 {
+				order.QuantityUnit = QuantityUnitBase
+			}
+			order.TimeInForce = snapshot.TimeInForce
+			if order.TimeInForce == 0 {
+				order.TimeInForce = TimeInForceGTC
+			}
+			order.ProtectionPrice = 0
+			order.TerminationReason = TerminationReasonNone
 			order.Status = snapshot.Status
 			limit.add(order)
 			orders[order.ID] = order

@@ -1,0 +1,14 @@
+File: engine.test
+Build ID: a04220d458574a9e43ba078ea3b3cff4e82fc51f
+Type: alloc_space
+Time: 2026-12-02 00:53:27 CST
+Showing nodes accounting for 656.07MB, 98.98% of 662.83MB total
+Dropped 50 nodes (cum <= 3.31MB)
+      flat  flat%   sum%        cum   cum%
+  430.55MB 64.96% 64.96%   430.55MB 64.96%  github.com/anthdm/crypto-exchange/internal/engine.NewOrderWithSpec
+  225.01MB 33.95% 98.90%   225.01MB 33.95%  github.com/anthdm/crypto-exchange/internal/engine.NewLimit (inline)
+    0.50MB 0.076% 98.98%   656.07MB 98.98%  github.com/anthdm/crypto-exchange/internal/engine.BenchmarkOrderbookPriceLevelIndex.func1
+         0     0% 98.98%   225.01MB 33.95%  github.com/anthdm/crypto-exchange/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0% 98.98%   430.55MB 64.96%  github.com/anthdm/crypto-exchange/internal/engine.NewOrderWithID (inline)
+         0     0% 98.98%   655.57MB 98.90%  testing.(*B).launch
+         0     0% 98.98%   656.59MB 99.06%  testing.(*B).runN

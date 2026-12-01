@@ -1,0 +1,32 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+?   	github.com/anthdm/crypto-exchange/cmd/exchange	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/migrate	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/poolbench	[no test files]
+ok  	github.com/anthdm/crypto-exchange/internal/account	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/architecture	0.184s
+ok  	github.com/anthdm/crypto-exchange/internal/clearing	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/engine	0.158s
+time="2026-12-01T17:05:59+08:00" level=info msg="order canceled" orderID=386080478815322112 released=200000000 userID=1
+time="2026-12-01T17:05:59+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- FAIL: TestMatchedOrdersSettleFrozenBalances (0.20s)
+    order_balance_test.go:179: fully matched orders remain in the user order index
+time="2026-12-01T17:05:59+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+time="2026-12-01T17:05:59+08:00" level=info msg="order canceled" orderID=386080480950222848 released=100000000 userID=1
+time="2026-12-01T17:05:59+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- FAIL: TestResolvedMarketProtectionDefaultsToFivePercent (0.00s)
+    order_balance_test.go:344: sell protection = 85.5, want 95
+time="2026-12-01T17:05:59+08:00" level=info msg="order canceled" orderID=386080482208526336 released=18000000000 userID=1
+FAIL
+FAIL	github.com/anthdm/crypto-exchange/internal/gateway/http	1.312s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/command	0.036s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/filelock	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/ingest	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/outbox	0.088s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/snapshot	0.056s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/wal	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/sequencer	0.044s
+?   	github.com/anthdm/crypto-exchange/internal/simulator	[no test files]
+?   	github.com/anthdm/crypto-exchange/internal/storage/mysql	[no test files]
+ok  	github.com/anthdm/crypto-exchange/internal/user	(cached)
+FAIL

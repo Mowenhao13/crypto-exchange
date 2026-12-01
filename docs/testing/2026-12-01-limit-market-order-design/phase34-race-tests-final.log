@@ -1,0 +1,18 @@
+?   	github.com/anthdm/crypto-exchange/cmd/exchange	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/migrate	[no test files]
+?   	github.com/anthdm/crypto-exchange/cmd/poolbench	[no test files]
+ok  	github.com/anthdm/crypto-exchange/internal/account	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/architecture	1.184s
+ok  	github.com/anthdm/crypto-exchange/internal/clearing	1.037s
+ok  	github.com/anthdm/crypto-exchange/internal/engine	1.905s
+ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	19.972s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/command	1.068s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/filelock	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/ingest	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/outbox	1.104s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/snapshot	1.073s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/wal	(cached)
+ok  	github.com/anthdm/crypto-exchange/internal/sequencer	1.067s
+?   	github.com/anthdm/crypto-exchange/internal/simulator	[no test files]
+?   	github.com/anthdm/crypto-exchange/internal/storage/mysql	[no test files]
+ok  	github.com/anthdm/crypto-exchange/internal/user	(cached)

@@ -1,0 +1,32 @@
+File: engine.test
+Build ID: bcf152614b5c6dcfe6026486e13963a3f303e591
+Type: inuse_space
+Time: 2026-12-01 17:03:21 CST
+Showing nodes accounting for 3083.10kB, 100% of 3083.10kB total
+      flat  flat%   sum%        cum   cum%
+ 3083.10kB   100%   100%  3083.10kB   100%  runtime.mallocgc
+         0     0%   100%   512.01kB 16.61%  runtime.(*scavengerState).sleep
+         0     0%   100%   512.01kB 16.61%  runtime.(*timer).maybeAdd
+         0     0%   100%   512.01kB 16.61%  runtime.(*timer).modify
+         0     0%   100%   512.01kB 16.61%  runtime.(*timer).reset (inline)
+         0     0%   100%   512.01kB 16.61%  runtime.(*timers).addHeap
+         0     0%   100%   512.05kB 16.61%  runtime.acquireSudog
+         0     0%   100%     1539kB 49.92%  runtime.allocm
+         0     0%   100%   512.01kB 16.61%  runtime.bgscavenge
+         0     0%   100%   512.05kB 16.61%  runtime.gcBgMarkWorker
+         0     0%   100%   512.05kB 16.61%  runtime.gcMarkDone
+         0     0%   100%   512.01kB 16.61%  runtime.growslice
+         0     0%   100%     1539kB 49.92%  runtime.mstart
+         0     0%   100%     1539kB 49.92%  runtime.mstart0
+         0     0%   100%     1539kB 49.92%  runtime.mstart1
+         0     0%   100%     1539kB 49.92%  runtime.newm
+         0     0%   100%  2571.10kB 83.39%  runtime.newobject
+         0     0%   100%   520.04kB 16.87%  runtime.procresize
+         0     0%   100%     1026kB 33.28%  runtime.resetspinning
+         0     0%   100%   520.04kB 16.87%  runtime.rt0_go
+         0     0%   100%   520.04kB 16.87%  runtime.schedinit
+         0     0%   100%     1539kB 49.92%  runtime.schedule
+         0     0%   100%   512.05kB 16.61%  runtime.semacquire (inline)
+         0     0%   100%   512.05kB 16.61%  runtime.semacquire1
+         0     0%   100%     1539kB 49.92%  runtime.startm
+         0     0%   100%     1539kB 49.92%  runtime.wakep

@@ -1,0 +1,9 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+=== RUN   TestMatchedOrdersSettleFrozenBalances
+time="2026-12-01T17:06:26+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- PASS: TestMatchedOrdersSettleFrozenBalances (0.25s)
+=== RUN   TestResolvedMarketProtectionDefaultsToFivePercent
+--- PASS: TestResolvedMarketProtectionDefaultsToFivePercent (0.00s)
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	0.276s

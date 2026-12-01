@@ -2,7 +2,10 @@ package snapshot
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
+	"math"
 	"os"
 	"reflect"
 	"testing"
@@ -35,6 +38,54 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(loaded, snapshot) {
 		t.Fatalf("loaded %+v, want %+v", loaded, snapshot)
+	}
+}
+
+func TestSnapshotDecodeV1AppliesDefaultOrderTerms(t *testing.T) {
+	market := "ETH-USDT"
+	payloadSize := 6 + len(market) + levelHeaderSize + orderSnapshotSizeV1
+	frame := make([]byte, int(snapshotHeaderSize)+payloadSize)
+	binary.LittleEndian.PutUint32(frame[0:4], snapshotMagic)
+	binary.LittleEndian.PutUint16(frame[4:6], snapshotVersionV1)
+	binary.LittleEndian.PutUint16(frame[6:8], snapshotHeaderSize)
+	binary.LittleEndian.PutUint32(frame[8:12], uint32(payloadSize))
+	binary.LittleEndian.PutUint64(frame[12:20], 1)
+	binary.LittleEndian.PutUint64(frame[20:28], 2)
+
+	payload := frame[snapshotHeaderSize:]
+	binary.LittleEndian.PutUint16(payload[0:2], uint16(len(market)))
+	binary.LittleEndian.PutUint32(payload[2:6], 1)
+	offset := 6
+	copy(payload[offset:offset+len(market)], market)
+	offset += len(market)
+
+	binary.LittleEndian.PutUint64(payload[offset+1:offset+9], math.Float64bits(9_000))
+	binary.LittleEndian.PutUint64(payload[offset+9:offset+17], math.Float64bits(2))
+	binary.LittleEndian.PutUint32(payload[offset+17:offset+21], 1)
+	offset += levelHeaderSize
+	binary.LittleEndian.PutUint64(payload[offset:offset+8], 10)
+	binary.LittleEndian.PutUint64(payload[offset+8:offset+16], 20)
+	binary.LittleEndian.PutUint64(payload[offset+16:offset+24], math.Float64bits(9_000))
+	binary.LittleEndian.PutUint64(payload[offset+24:offset+32], math.Float64bits(2))
+	payload[offset+33] = byte(engine.OrderStatusOpen)
+	binary.LittleEndian.PutUint64(payload[offset+34:offset+42], 100)
+
+	checksum := crc32.Update(0, crc32.IEEETable, frame[:28])
+	checksum = crc32.Update(checksum, crc32.IEEETable, payload)
+	binary.LittleEndian.PutUint32(frame[28:32], checksum)
+
+	decoded, err := decodeSnapshot(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := decoded.Book.Asks[0].Orders[0]
+	if order.OriginalSize != 2 || order.FilledSize != 0 || order.Size != 2 {
+		t.Fatalf("unexpected quantities: %+v", order)
+	}
+	if order.Type != engine.OrderTypeLimit ||
+		order.QuantityUnit != engine.QuantityUnitBase ||
+		order.TimeInForce != engine.TimeInForceGTC {
+		t.Fatalf("unexpected default terms: %+v", order)
 	}
 }
 

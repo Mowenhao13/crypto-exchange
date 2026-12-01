@@ -113,14 +113,15 @@ func (m *Market) close() {
 }
 
 func applyCommand(book *engine.Orderbook, cmd command.Command) ([]engine.TradeEvent, error) {
-	order := engine.NewOrderWithID(cmd.OrderID, cmd.UserID, cmd.Size, cmd.Bid, cmd.Timestamp)
 	switch cmd.Kind {
 	case command.KindPlaceLimit:
+		order := cmd.Order()
 		return book.PlaceLimitOrder(cmd.Price, order)
 	case command.KindPlaceMarket:
+		order := cmd.Order()
 		return book.PlaceMarketOrder(order)
 	case command.KindCancel:
-		return nil, book.CancelOrderByID(cmd.OrderID)
+		return nil, book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
 	default:
 		return nil, fmt.Errorf("sequencer: unknown command kind %d", cmd.Kind)
 	}
