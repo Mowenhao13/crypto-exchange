@@ -1,0 +1,30 @@
+crypto_exchange	TRUNCATE TABLE `ledger_entries`	10	447.068	44706.800
+crypto_exchange	TRUNCATE TABLE `account_reservations`	10	443.059	44305.935
+crypto_exchange	TRUNCATE TABLE `user_assets`	10	426.220	42621.974
+crypto_exchange	TRUNCATE TABLE `account_settlements`	10	408.003	40800.268
+crypto_exchange	TRUNCATE TABLE `users`	10	358.321	35832.137
+crypto_exchange	COMMIT	150	315.738	2104.920
+crypto_exchange	SET NAMES `utf8mb4`	256	30.449	118.940
+crypto_exchange	START TRANSACTION	273	20.018	73.326
+crypto_exchange	ROLLBACK	125	12.845	102.756
+crypto_exchange	SHOW CREATE TABLE `account_reservations`	1	7.463	7463.463
+crypto_exchange	SHOW TABLE STATUS LIKE ?	6	6.014	1002.374
+crypto_exchange	SHOW TRIGGERS LIKE ?	6	4.595	765.834
+crypto_exchange	SHOW FUNCTION STATUS WHERE `Db` = ?	1	3.712	3712.341
+crypto_exchange	SHOW CREATE TABLE `users`	1	2.834	2833.887
+crypto_exchange	SHOW FIELDS FROM `account_reservations`	2	2.632	1316.050
+crypto_exchange	SET SESSION `character_set_results` = ?	38	2.454	64.579
+crypto_exchange	CREATE TABLE IF NOT EXISTS `schema_migrations` ( `version` VARCHARACTER (?) PRIMARY KEY , `applied_at` INT8 NOT NULL ) ENGINE = `InnoDB`	1	2.364	2363.576
+crypto_exchange	SET `FOREIGN_KEY_CHECKS` = ?	20	2.079	103.941
+crypto_exchange	SHOW FIELDS FROM `ledger_entries`	2	1.828	913.788
+crypto_exchange	SHOW FIELDS FROM `users`	2	1.791	895.667
+crypto_exchange	SHOW FIELDS FROM `account_settlements`	2	1.726	863.061
+crypto_exchange	SELECT COLUMN_NAME , `JSON_EXTRACT` ( HISTOGRAM , ? ) FROM `information_schema` . `COLUMN_STATISTICS` WHERE SCHEMA_NAME = ? AND TABLE_NAME = ?	6	1.718	286.348
+crypto_exchange	SHOW FIELDS FROM `user_assets`	2	1.688	843.910
+crypto_exchange	SHOW FIELDS FROM `schema_migrations`	2	1.577	788.602
+crypto_exchange	SHOW TABLES	1	1.574	1573.852
+crypto_exchange	SHOW EVENTS	1	1.279	1279.221
+crypto_exchange	SELECT `id` , REFERENCE , `reservation_id` , `kind` , `user_id` , `currency` , `available_delta` , `frozen_delta` , `created_at` FROM `ledger_entries` ORDER BY `id`	5	1.212	242.401
+crypto_exchange	SHOW CREATE TABLE `account_settlements`	1	1.208	1208.357
+crypto_exchange	SHOW CREATE TABLE `ledger_entries`	1	1.176	1176.193
+crypto_exchange	SHOW CREATE TABLE `user_assets`	1	1.014	1013.892

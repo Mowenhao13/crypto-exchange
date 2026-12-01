@@ -1,0 +1,45 @@
+# Single-node MySQL profile for the local crypto-exchange deployment.
+# Data, binlog, and logs are stored on /dev/sda2 in the reference machine.
+
+[mysqld]
+bind-address = 127.0.0.1
+datadir = /var/lib/mysql
+log-error = /var/log/mysql/error.log
+pid-file = /var/run/mysqld/mysqld.pid
+socket = /var/run/mysqld/mysqld.sock
+
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci
+default-time-zone = +00:00
+
+# 40 GiB leaves headroom for the application and other services on the 62 GiB
+# host. The buffer pool is split into eight instances for concurrent reads.
+innodb_buffer_pool_size = 40G
+innodb_buffer_pool_instances = 8
+innodb_buffer_pool_chunk_size = 128M
+innodb_buffer_pool_dump_at_shutdown = ON
+innodb_buffer_pool_load_at_startup = ON
+innodb_redo_log_capacity = 2G
+innodb_io_capacity = 2000
+innodb_io_capacity_max = 4000
+
+# Financial writes favor durability over the design document's optional
+# asynchronous flush mode. Keep the "double one" safety configuration.
+innodb_flush_log_at_trx_commit = 1
+sync_binlog = 1
+innodb_doublewrite = ON
+
+transaction-isolation = READ-COMMITTED
+binlog-format = ROW
+binlog_expire_logs_seconds = 604800
+
+general_log = OFF
+slow_query_log = ON
+slow_query_log_file = /var/log/mysql/slow.log
+long_query_time = 0.1
+log_queries_not_using_indexes = OFF
+
+max_connections = 500
+table_open_cache = 4000
+local_infile = OFF
+performance_schema = ON

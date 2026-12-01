@@ -77,7 +77,10 @@ func (ex *Exchange) handleGetUserAccounts(c echo.Context) error {
 		return c.JSON(userHTTPStatus(err), APIError{Error: err.Error()})
 	}
 
-	balances := ex.accounts.ListBalances(userID)
+	balances, err := ex.accounts.ListBalances(c.Request().Context(), userID)
+	if err != nil {
+		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
+	}
 	sort.Slice(balances, func(i, j int) bool {
 		return balances[i].Currency < balances[j].Currency
 	})
@@ -107,11 +110,11 @@ func (ex *Exchange) handleDeposit(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, APIError{Error: account.ErrInvalidAmount.Error()})
 	}
 	currency := strings.ToUpper(strings.TrimSpace(c.Param("currency")))
-	if _, err := ex.accounts.EnsureAccount(userID, currency); err != nil {
+	if _, err := ex.accounts.EnsureAccount(c.Request().Context(), userID, currency); err != nil {
 		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
 	}
 
-	balance, err := ex.accounts.Deposit(userID, currency, account.Amount(amount))
+	balance, err := ex.accounts.Deposit(c.Request().Context(), userID, currency, account.Amount(amount))
 	if err != nil {
 		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
 	}

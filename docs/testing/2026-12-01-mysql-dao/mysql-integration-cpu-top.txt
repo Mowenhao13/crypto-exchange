@@ -1,0 +1,83 @@
+File: mysql.test
+Build ID: a25e6f44562339490da6dc92500d762c79241b4c
+Type: cpu
+Time: 2026-12-01 13:49:06 CST
+Duration: 4.10s, Total samples = 3.92s (95.52%)
+Showing nodes accounting for 3.75s, 95.66% of 3.92s total
+Dropped 90 nodes (cum <= 0.02s)
+      flat  flat%   sum%        cum   cum%
+     1.33s 33.93% 33.93%      1.33s 33.93%  __tsan_read
+     0.96s 24.49% 58.42%      1.51s 38.52%  golang.org/x/crypto/blowfish.encryptBlock
+     0.70s 17.86% 76.28%      0.70s 17.86%  racecall
+     0.32s  8.16% 84.44%      0.32s  8.16%  racecalladdr
+     0.22s  5.61% 90.05%      0.22s  5.61%  runtime.raceread
+     0.04s  1.02% 91.07%      0.04s  1.02%  __tsan_write
+     0.04s  1.02% 92.09%      0.04s  1.02%  internal/runtime/syscall/linux.Syscall6
+     0.03s  0.77% 92.86%      0.03s  0.77%  __tsan_func_exit
+     0.03s  0.77% 93.62%      1.53s 39.03%  golang.org/x/crypto/blowfish.ExpandKey
+     0.03s  0.77% 94.39%      0.03s  0.77%  runtime.(*spanSet).push
+     0.02s  0.51% 94.90%      0.02s  0.51%  __tsan::MetaMap::GetSync
+     0.02s  0.51% 95.41%      0.02s  0.51%  runtime.futex
+     0.01s  0.26% 95.66%      0.04s  1.02%  runtime.(*sweepLocked).sweep
+         0     0% 95.66%      0.05s  1.28%  database/sql.(*DB).BeginTx
+         0     0% 95.66%      0.05s  1.28%  database/sql.(*DB).BeginTx.func1
+         0     0% 95.66%      0.05s  1.28%  database/sql.(*DB).begin
+         0     0% 95.66%      0.05s  1.28%  database/sql.(*DB).conn
+         0     0% 95.66%      0.03s  0.77%  database/sql.(*DB).queryDC
+         0     0% 95.66%      0.05s  1.28%  database/sql.(*DB).retry
+         0     0% 95.66%      0.03s  0.77%  database/sql.(*Tx).QueryContext
+         0     0% 95.66%      0.03s  0.77%  database/sql.withLock
+         0     0% 95.66%      0.12s  3.06%  github.com/anthdm/crypto-exchange/internal/account.(*Service).Reserve
+         0     0% 95.66%      0.12s  3.06%  github.com/anthdm/crypto-exchange/internal/storage/mysql.(*AccountDAO).Reserve
+         0     0% 95.66%      0.05s  1.28%  github.com/anthdm/crypto-exchange/internal/storage/mysql.(*AccountDAO).Reserve.func1
+         0     0% 95.66%      0.03s  0.77%  github.com/anthdm/crypto-exchange/internal/storage/mysql.getReservationForUpdate
+         0     0% 95.66%      0.12s  3.06%  github.com/anthdm/crypto-exchange/internal/storage/mysql.withTransaction
+         0     0% 95.66%      0.50s 12.76%  github.com/anthdm/crypto-exchange/internal/storage/mysql_test.TestConcurrentReservationsNeverOverdrawInMySQL
+         0     0% 95.66%      0.12s  3.06%  github.com/anthdm/crypto-exchange/internal/storage/mysql_test.TestConcurrentReservationsNeverOverdrawInMySQL.func1
+         0     0% 95.66%      1.04s 26.53%  github.com/anthdm/crypto-exchange/internal/storage/mysql_test.TestUserAndAccountDAOs
+         0     0% 95.66%      1.54s 39.29%  github.com/anthdm/crypto-exchange/internal/user.(*Service).Register
+         0     0% 95.66%      0.05s  1.28%  github.com/go-sql-driver/mysql.(*buffer).fill
+         0     0% 95.66%      0.05s  1.28%  github.com/go-sql-driver/mysql.(*buffer).readNext
+         0     0% 95.66%      0.05s  1.28%  github.com/go-sql-driver/mysql.(*connector).Connect
+         0     0% 95.66%      0.02s  0.51%  github.com/go-sql-driver/mysql.(*mysqlConn).exec
+         0     0% 95.66%      0.02s  0.51%  github.com/go-sql-driver/mysql.(*mysqlConn).handleAuthResult
+         0     0% 95.66%      0.02s  0.51%  github.com/go-sql-driver/mysql.(*mysqlConn).handleParams
+         0     0% 95.66%      0.02s  0.51%  github.com/go-sql-driver/mysql.(*mysqlConn).readAuthResult
+         0     0% 95.66%      0.05s  1.28%  github.com/go-sql-driver/mysql.(*mysqlConn).readPacket
+         0     0% 95.66%      0.03s  0.77%  github.com/go-sql-driver/mysql.(*mysqlConn).readResultSetHeaderPacket
+         0     0% 95.66%      0.02s  0.51%  github.com/go-sql-driver/mysql.(*mysqlConn).writePacket
+         0     0% 95.66%      0.05s  1.28%  github.com/jmoiron/sqlx.(*DB).BeginTxx
+         0     0% 95.66%      0.03s  0.77%  github.com/jmoiron/sqlx.(*Tx).QueryRowxContext
+         0     0% 95.66%      0.04s  1.02%  github.com/jmoiron/sqlx.GetContext
+         0     0% 95.66%      1.54s 39.29%  golang.org/x/crypto/bcrypt.GenerateFromPassword
+         0     0% 95.66%      1.54s 39.29%  golang.org/x/crypto/bcrypt.bcrypt
+         0     0% 95.66%      1.54s 39.29%  golang.org/x/crypto/bcrypt.expensiveBlowfishSetup
+         0     0% 95.66%      1.54s 39.29%  golang.org/x/crypto/bcrypt.newFromPassword
+         0     0% 95.66%      0.05s  1.28%  internal/poll.(*FD).Read
+         0     0% 95.66%      0.05s  1.28%  net.(*conn).Read
+         0     0% 95.66%      0.05s  1.28%  net.(*netFD).Read
+         0     0% 95.66%      0.04s  1.02%  runtime.(*mcache).prepareForSweep
+         0     0% 95.66%      0.04s  1.02%  runtime.(*mcache).releaseAll
+         0     0% 95.66%      0.04s  1.02%  runtime.(*mcentral).uncacheSpan
+         0     0% 95.66%      1.46s 37.24%  runtime._System
+         0     0% 95.66%      0.03s  0.77%  runtime.acquirep
+         0     0% 95.66%      0.03s  0.77%  runtime.acquirepNoTrace
+         0     0% 95.66%      0.02s  0.51%  runtime.entersyscall
+         0     0% 95.66%      0.06s  1.53%  runtime.findRunnable
+         0     0% 95.66%      0.02s  0.51%  runtime.gcBgMarkWorker
+         0     0% 95.66%      0.03s  0.77%  runtime.gcstopm
+         0     0% 95.66%      0.03s  0.77%  runtime.goschedImpl
+         0     0% 95.66%      0.02s  0.51%  runtime.lock2
+         0     0% 95.66%      0.05s  1.28%  runtime.mcall
+         0     0% 95.66%      0.03s  0.77%  runtime.morestack
+         0     0% 95.66%      0.03s  0.77%  runtime.newstack
+         0     0% 95.66%      0.04s  1.02%  runtime.park_m
+         0     0% 95.66%      0.02s  0.51%  runtime.reentersyscall
+         0     0% 95.66%      0.08s  2.04%  runtime.schedule
+         0     0% 95.66%      0.04s  1.02%  runtime.stopm
+         0     0% 95.66%      0.07s  1.79%  runtime.systemstack
+         0     0% 95.66%      0.03s  0.77%  syscall.RawSyscall6
+         0     0% 95.66%      0.05s  1.28%  syscall.Read
+         0     0% 95.66%      0.06s  1.53%  syscall.Syscall
+         0     0% 95.66%      0.05s  1.28%  syscall.read
+         0     0% 95.66%      1.54s 39.29%  testing.tRunner

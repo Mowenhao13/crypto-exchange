@@ -7,5 +7,14 @@ run: build
 test:
 	go test -v -race ./...
 
+test-integration-db:
+	go test -v -race -tags=integration ./internal/storage/mysql
+
+migrate:
+	go run ./cmd/migrate
+
+arch-test:
+	go test ./internal/architecture
+
 bench-pools:
 	./scripts/bench-pools.sh

@@ -1,0 +1,100 @@
+File: mysql.test
+Build ID: a25e6f44562339490da6dc92500d762c79241b4c
+Type: alloc_space
+Time: 2026-12-01 13:49:10 CST
+Showing nodes accounting for 19396.33kB, 100% of 19396.33kB total
+      flat  flat%   sum%        cum   cum%
+ 4623.10kB 23.83% 23.83%  4623.10kB 23.83%  runtime.mallocgc
+ 2560.08kB 13.20% 37.03%  2560.08kB 13.20%  syscall.anyToSockaddr
+ 1762.94kB  9.09% 46.12%  1762.94kB  9.09%  runtime/pprof.StartCPUProfile
+ 1536.02kB  7.92% 54.04%  1536.02kB  7.92%  strings.genSplit
+ 1024.20kB  5.28% 59.32%  1024.20kB  5.28%  fmt.init.func1
+ 1024.11kB  5.28% 64.60%  1024.11kB  5.28%  github.com/go-sql-driver/mysql.(*mysqlConn).startWatcher.func1
+ 1024.02kB  5.28% 69.88%  1024.02kB  5.28%  fmt.(*buffer).writeString (inline)
+ 1024.02kB  5.28% 75.16%  1024.02kB  5.28%  internal/poll.runtime_pollSetDeadline
+  650.62kB  3.35% 78.52%  1233.63kB  6.36%  compress/flate.(*compressor).init
+  583.01kB  3.01% 81.52%   583.01kB  3.01%  compress/flate.newDeflateFast (inline)
+  512.06kB  2.64% 84.16%  1024.07kB  5.28%  database/sql.(*DB).beginDC
+  512.05kB  2.64% 86.80%  7168.25kB 36.96%  github.com/go-sql-driver/mysql.(*connector).Connect
+  512.05kB  2.64% 89.44%   512.05kB  2.64%  time.newTimer
+  512.03kB  2.64% 92.08%   512.03kB  2.64%  database/sql.(*DB).queryDC
+  512.01kB  2.64% 94.72%   512.01kB  2.64%  github.com/go-sql-driver/mysql.(*mysqlConn).readHandshakePacket
+  512.01kB  2.64% 97.36%   512.01kB  2.64%  net/netip.Addr.AsSlice (inline)
+     512kB  2.64%   100%      512kB  2.64%  github.com/go-sql-driver/mysql.(*mysqlConn).begin
+         0     0%   100%  1233.63kB  6.36%  compress/flate.NewWriter (inline)
+         0     0%   100%  1233.63kB  6.36%  compress/gzip.(*Writer).Write
+         0     0%   100%   512.05kB  2.64%  context.WithDeadline (inline)
+         0     0%   100%   512.05kB  2.64%  context.WithDeadlineCause
+         0     0%   100%  8192.31kB 42.24%  database/sql.(*DB).BeginTx
+         0     0%   100%  8192.31kB 42.24%  database/sql.(*DB).BeginTx.func1
+         0     0%   100%  8192.31kB 42.24%  database/sql.(*DB).begin
+         0     0%   100%      512kB  2.64%  database/sql.(*DB).beginDC.func1
+         0     0%   100%  7168.25kB 36.96%  database/sql.(*DB).conn
+         0     0%   100%  8192.31kB 42.24%  database/sql.(*DB).retry
+         0     0%   100%   512.03kB  2.64%  database/sql.(*Tx).QueryContext
+         0     0%   100%      512kB  2.64%  database/sql.ctxDriverBegin
+         0     0%   100%      512kB  2.64%  database/sql.withLock
+         0     0%   100%  1024.02kB  5.28%  fmt.(*pp).doPrintf
+         0     0%   100%  2048.22kB 10.56%  fmt.Sprintf
+         0     0%   100%  1024.20kB  5.28%  fmt.newPrinter
+         0     0%   100%  8704.34kB 44.88%  github.com/anthdm/crypto-exchange/internal/account.(*Service).Reserve
+         0     0%   100%  8704.34kB 44.88%  github.com/anthdm/crypto-exchange/internal/storage/mysql.(*AccountDAO).Reserve
+         0     0%   100%   512.03kB  2.64%  github.com/anthdm/crypto-exchange/internal/storage/mysql.(*AccountDAO).Reserve.func1
+         0     0%   100%   512.03kB  2.64%  github.com/anthdm/crypto-exchange/internal/storage/mysql.getReservationForUpdate
+         0     0%   100%  8704.34kB 44.88%  github.com/anthdm/crypto-exchange/internal/storage/mysql.withTransaction
+         0     0%   100% 10752.56kB 55.44%  github.com/anthdm/crypto-exchange/internal/storage/mysql_test.TestConcurrentReservationsNeverOverdrawInMySQL.func1
+         0     0%   100%      512kB  2.64%  github.com/go-sql-driver/mysql.(*mysqlConn).BeginTx
+         0     0%   100%  1536.02kB  7.92%  github.com/go-sql-driver/mysql.(*mysqlConn).handleParams
+         0     0%   100%  8192.31kB 42.24%  github.com/jmoiron/sqlx.(*DB).BeginTxx
+         0     0%   100%   512.03kB  2.64%  github.com/jmoiron/sqlx.(*Tx).GetContext (inline)
+         0     0%   100%   512.03kB  2.64%  github.com/jmoiron/sqlx.(*Tx).QueryRowxContext
+         0     0%   100%   512.03kB  2.64%  github.com/jmoiron/sqlx.GetContext
+         0     0%   100%  1024.02kB  5.28%  internal/poll.(*FD).SetWriteDeadline (inline)
+         0     0%   100%  1024.02kB  5.28%  internal/poll.setDeadlineImpl
+         0     0%   100%  1762.94kB  9.09%  main.main
+         0     0%   100%  4608.16kB 23.76%  net.(*Dialer).DialContext
+         0     0%   100%   512.05kB  2.64%  net.(*Dialer).dialCtx
+         0     0%   100%   512.01kB  2.64%  net.(*Resolver).internetAddrList
+         0     0%   100%   512.01kB  2.64%  net.(*Resolver).lookupIPAddr
+         0     0%   100%   512.01kB  2.64%  net.(*Resolver).resolveAddrList
+         0     0%   100%  3584.09kB 18.48%  net.(*netFD).connect
+         0     0%   100%  3584.09kB 18.48%  net.(*netFD).dial
+         0     0%   100%  3584.09kB 18.48%  net.(*sysDialer).dialParallel
+         0     0%   100%  3584.09kB 18.48%  net.(*sysDialer).dialSerial
+         0     0%   100%  3584.09kB 18.48%  net.(*sysDialer).dialSingle
+         0     0%   100%  3584.09kB 18.48%  net.(*sysDialer).dialTCP
+         0     0%   100%  3584.09kB 18.48%  net.(*sysDialer).doDialTCP (inline)
+         0     0%   100%  3584.09kB 18.48%  net.(*sysDialer).doDialTCPProto
+         0     0%   100%  3584.09kB 18.48%  net.internetSocket
+         0     0%   100%  3584.09kB 18.48%  net.socket
+         0     0%   100%     3591kB 18.51%  runtime.allocm
+         0     0%   100%     1539kB  7.93%  runtime.findRunnable
+         0     0%   100%     1539kB  7.93%  runtime.injectglist
+         0     0%   100%     1539kB  7.93%  runtime.injectglist.func1
+         0     0%   100%  2274.99kB 11.73%  runtime.main
+         0     0%   100%   512.05kB  2.64%  runtime.makechan
+         0     0%   100%      513kB  2.64%  runtime.mcall
+         0     0%   100%     3078kB 15.87%  runtime.mstart
+         0     0%   100%     3078kB 15.87%  runtime.mstart0
+         0     0%   100%     3078kB 15.87%  runtime.mstart1
+         0     0%   100%     3591kB 18.51%  runtime.newm
+         0     0%   100%  4111.04kB 21.19%  runtime.newobject
+         0     0%   100%      513kB  2.64%  runtime.park_m
+         0     0%   100%   520.04kB  2.68%  runtime.procresize
+         0     0%   100%     2052kB 10.58%  runtime.resetspinning
+         0     0%   100%   520.04kB  2.68%  runtime.rt0_go
+         0     0%   100%   520.04kB  2.68%  runtime.schedinit
+         0     0%   100%     3591kB 18.51%  runtime.schedule
+         0     0%   100%     3591kB 18.51%  runtime.startm
+         0     0%   100%     2052kB 10.58%  runtime.wakep
+         0     0%   100%  1233.63kB  6.36%  runtime/pprof.(*profileBuilder).build
+         0     0%   100%  1233.63kB  6.36%  runtime/pprof.(*profileBuilder).flush
+         0     0%   100%  1233.63kB  6.36%  runtime/pprof.(*profileBuilder).pbSample
+         0     0%   100%  1233.63kB  6.36%  runtime/pprof.profileWriter
+         0     0%   100%  1536.02kB  7.92%  strings.Split (inline)
+         0     0%   100%  1024.20kB  5.28%  sync.(*Pool).Get
+         0     0%   100%  2560.08kB 13.20%  syscall.Getpeername
+         0     0%   100%  1762.94kB  9.09%  testing.(*M).Run
+         0     0%   100%  1762.94kB  9.09%  testing.(*M).before
+         0     0%   100%  1762.94kB  9.09%  testing/internal/testdeps.TestDeps.StartCPUProfile
+         0     0%   100%   512.05kB  2.64%  time.AfterFunc

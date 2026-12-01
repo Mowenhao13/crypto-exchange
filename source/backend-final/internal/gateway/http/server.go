@@ -75,7 +75,7 @@ type (
 	}
 )
 
-func StartServer() {
+func StartServer(users *userservice.Service, accounts *account.Service) {
 	e := echo.New()
 	e.HTTPErrorHandler = httpErrorHandler
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
@@ -94,7 +94,7 @@ func StartServer() {
 		log.Fatal(err)
 	}
 
-	ex, err := NewExchange(exchangePrivateKey, client)
+	ex, err := NewExchange(exchangePrivateKey, client, users, accounts)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -172,7 +172,7 @@ type Exchange struct {
 	accounts   *account.Service
 }
 
-func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error) {
+func NewExchange(privateKey string, client *ethclient.Client, users *userservice.Service, accounts *account.Service) (*Exchange, error) {
 	orderbooks := make(map[Market]*engine.Orderbook)
 	orderbooks[MarketETH] = engine.NewOrderbook()
 
@@ -197,8 +197,8 @@ func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error)
 		PrivateKey: pk,
 		orderbooks: orderbooks,
 		orderIDs:   orderIDs,
-		users:      userservice.NewService(userservice.NewMemoryStore()),
-		accounts:   account.NewService(),
+		users:      users,
+		accounts:   accounts,
 	}, nil
 }
 
