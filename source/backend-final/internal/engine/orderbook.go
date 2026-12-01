@@ -15,12 +15,15 @@ const (
 	OrderStatusPartiallyFilled
 	OrderStatusFilled
 	OrderStatusCanceled
+	OrderStatusAccepted
 )
 
 func (s OrderStatus) String() string {
 	switch s {
 	case OrderStatusNew:
 		return "NEW"
+	case OrderStatusAccepted:
+		return "ACCEPTED"
 	case OrderStatusOpen:
 		return "OPEN"
 	case OrderStatusPartiallyFilled:
@@ -32,20 +35,6 @@ func (s OrderStatus) String() string {
 	default:
 		return "UNKNOWN"
 	}
-}
-
-type Trade struct {
-	Price     float64
-	Size      float64
-	Bid       bool
-	Timestamp int64
-}
-
-type Match struct {
-	Ask        *Order
-	Bid        *Order
-	SizeFilled float64
-	Price      float64
 }
 
 type Order struct {
@@ -342,10 +331,14 @@ type Orderbook struct {
 	askLimits map[float64]*Limit
 	bidLimits map[float64]*Limit
 	orders    map[OrderID]*Order
-	trades    []Trade
+	trades    []TradeEvent
 
 	askVolume float64
 	bidVolume float64
+
+	market         string
+	events         *EventQueue
+	nextEventIndex uint64
 }
 
 func NewOrderbook() *Orderbook {
@@ -358,7 +351,22 @@ func NewOrderbook() *Orderbook {
 	}
 }
 
-func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]Match, error) {
+// NewOrderbookWithEventQueue creates a market orderbook that emits value-only
+// events while it still holds the orderbook lock, preserving event order.
+func NewOrderbookWithEventQueue(market string, events *EventQueue) *Orderbook {
+	if market == "" {
+		panic("engine: event market must not be empty")
+	}
+	if events == nil {
+		panic("engine: event queue must not be nil")
+	}
+	ob := NewOrderbook()
+	ob.market = market
+	ob.events = events
+	return ob
+}
+
+func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, error) {
 	if err := validateOrder(o); err != nil {
 		return nil, err
 	}
@@ -373,8 +381,10 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]Match, error) {
 		return nil, fmt.Errorf("order %d already exists", o.ID)
 	}
 
+	timestamp := time.Now().UnixNano()
 	o.Status = OrderStatusNew
-	matches := ob.match(o, price)
+	ob.emitOrderState(o, price, OrderStatusAccepted, timestamp)
+	trades := ob.match(o, price, timestamp)
 
 	if !o.IsFilled() {
 		limit := ob.limit(o.Bid, price)
@@ -392,7 +402,7 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]Match, error) {
 		limit.TotalVolume += o.Size
 		ob.addVolume(o.Bid, o.Size)
 		ob.orders[o.ID] = o
-		if len(matches) > 0 {
+		if len(trades) > 0 {
 			o.Status = OrderStatusPartiallyFilled
 		} else {
 			o.Status = OrderStatusOpen
@@ -401,11 +411,11 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]Match, error) {
 		o.Status = OrderStatusFilled
 	}
 
-	ob.recordTrades(matches, o.Bid)
-	return matches, nil
+	ob.emitOrderState(o, price, o.Status, timestamp)
+	return trades, nil
 }
 
-func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]Match, error) {
+func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]TradeEvent, error) {
 	if err := validateOrder(o); err != nil {
 		return nil, err
 	}
@@ -423,19 +433,21 @@ func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]Match, error) {
 		return nil, fmt.Errorf("not enough volume [size: %.2f] for market order [size: %.2f]", ob.bidVolume, o.Size)
 	}
 
+	timestamp := time.Now().UnixNano()
 	o.Status = OrderStatusNew
+	ob.emitOrderState(o, 0, OrderStatusAccepted, timestamp)
 	limitPrice := math.Inf(-1)
 	if o.Bid {
 		limitPrice = math.Inf(1)
 	}
-	matches := ob.match(o, limitPrice)
+	trades := ob.match(o, limitPrice, timestamp)
 	o.Status = OrderStatusFilled
-	ob.recordTrades(matches, o.Bid)
-	return matches, nil
+	ob.emitOrderState(o, 0, o.Status, timestamp)
+	return trades, nil
 }
 
-func (ob *Orderbook) match(incoming *Order, limitPrice float64) []Match {
-	var matches []Match
+func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64) []TradeEvent {
+	var trades []TradeEvent
 
 	for !incoming.IsFilled() {
 		tree := &ob.asks
@@ -457,28 +469,42 @@ func (ob *Orderbook) match(incoming *Order, limitPrice float64) []Match {
 		best.TotalVolume -= size
 		ob.addVolume(maker.Bid, -size)
 
-		match := Match{
-			SizeFilled: size,
-			Price:      matchPrice,
-		}
-		if incoming.Bid {
-			match.Bid = incoming
-			match.Ask = maker
+		if incoming.IsFilled() {
+			incoming.Status = OrderStatusFilled
 		} else {
-			match.Ask = incoming
-			match.Bid = maker
+			incoming.Status = OrderStatusPartiallyFilled
 		}
-		matches = append(matches, match)
-
 		if maker.IsFilled() {
 			maker.Status = OrderStatusFilled
+		} else {
+			maker.Status = OrderStatusPartiallyFilled
+		}
+
+		trade := TradeEvent{
+			Size:         size,
+			Price:        matchPrice,
+			AggressorBid: incoming.Bid,
+			Timestamp:    timestamp,
+		}
+		if incoming.Bid {
+			trade.BidOrder = snapshotOrder(incoming)
+			trade.AskOrder = snapshotOrder(maker)
+		} else {
+			trade.AskOrder = snapshotOrder(incoming)
+			trade.BidOrder = snapshotOrder(maker)
+		}
+		trades = append(trades, trade)
+		ob.trades = append(ob.trades, trade)
+		ob.publishTrade(trade)
+		ob.emitOrderState(maker, matchPrice, maker.Status, timestamp)
+
+		if maker.IsFilled() {
 			ob.removeFilledMaker(maker)
 			continue
 		}
-		maker.Status = OrderStatusPartiallyFilled
 	}
 
-	return matches
+	return trades
 }
 
 func crosses(incomingBid bool, makerPrice, limitPrice float64) bool {
@@ -531,6 +557,7 @@ func (ob *Orderbook) cancelLocked(o *Order) error {
 	if limit == nil {
 		return fmt.Errorf("order %d is not open", o.ID)
 	}
+	price := limit.Price
 
 	ob.addVolume(o.Bid, -o.Size)
 	limit.TotalVolume -= o.Size
@@ -548,6 +575,7 @@ func (ob *Orderbook) cancelLocked(o *Order) error {
 			ob.asks.remove(limit.Price)
 		}
 	}
+	ob.emitOrderState(o, price, o.Status, time.Now().UnixNano())
 	return nil
 }
 
@@ -566,19 +594,41 @@ func (ob *Orderbook) limit(bid bool, price float64) *Limit {
 	return ob.askLimits[price]
 }
 
-func (ob *Orderbook) recordTrades(matches []Match, aggressorBid bool) {
-	if len(matches) == 0 {
+func snapshotOrderWithStatus(o *Order, price float64, status OrderStatus) OrderSnapshot {
+	snapshot := snapshotOrder(o)
+	snapshot.Price = price
+	snapshot.Status = status
+	return snapshot
+}
+
+func (ob *Orderbook) publishTrade(trade TradeEvent) {
+	ob.publish(Event{
+		Kind:  EventKindTrade,
+		Trade: trade,
+	})
+}
+
+func (ob *Orderbook) emitOrderState(o *Order, price float64, status OrderStatus, timestamp int64) {
+	if ob.events == nil {
 		return
 	}
-	timestamp := time.Now().UnixNano()
-	for _, match := range matches {
-		ob.trades = append(ob.trades, Trade{
-			Price:     match.Price,
-			Size:      match.SizeFilled,
-			Bid:       aggressorBid,
+	ob.publish(Event{
+		Kind: EventKindOrderState,
+		Order: OrderStateEvent{
+			Order:     snapshotOrderWithStatus(o, price, status),
 			Timestamp: timestamp,
-		})
+		},
+	})
+}
+
+func (ob *Orderbook) publish(event Event) {
+	if ob.events == nil {
+		return
 	}
+	ob.nextEventIndex++
+	event.Sequence = ob.nextEventIndex
+	event.Market = ob.market
+	ob.events.Publish(event)
 }
 
 func validateOrder(o *Order) error {
@@ -618,11 +668,11 @@ func (ob *Orderbook) Bids() []BookLevel {
 	return ob.bids.levels()
 }
 
-func (ob *Orderbook) TradesSnapshot() []Trade {
+func (ob *Orderbook) TradesSnapshot() []TradeEvent {
 	ob.mu.RLock()
 	defer ob.mu.RUnlock()
 
-	trades := make([]Trade, len(ob.trades))
+	trades := make([]TradeEvent, len(ob.trades))
 	copy(trades, ob.trades)
 	return trades
 }

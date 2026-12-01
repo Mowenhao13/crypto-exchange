@@ -1,0 +1,30 @@
+File: engine.test
+Build ID: 769ae95b3efe98a28e772ab68119e4b27c361fe4
+Type: alloc_space
+Time: 2026-12-01 14:16:23 CST
+Showing nodes accounting for 200.80MB, 98.98% of 202.87MB total
+Dropped 17 nodes (cum <= 1.01MB)
+      flat  flat%   sum%        cum   cum%
+  186.51MB 91.94% 91.94%   186.51MB 91.94%  github.com/anthdm/crypto-exchange/internal/engine.NewLimit (inline)
+    9.60MB  4.73% 96.67%     9.60MB  4.73%  github.com/anthdm/crypto-exchange/internal/engine.NewEventQueue (inline)
+    1.51MB  0.74% 97.41%     1.51MB  0.74%  runtime.mallocgc
+    1.16MB  0.57% 97.98%     1.16MB  0.57%  runtime/pprof.StartCPUProfile
+    0.88MB  0.43% 98.42%     2.09MB  1.03%  compress/flate.NewWriter (inline)
+    0.64MB  0.31% 98.73%     1.20MB  0.59%  compress/flate.(*compressor).init
+    0.50MB  0.25% 98.98%     2.59MB  1.28%  runtime/pprof.(*profileBuilder).emitLocation
+         0     0% 98.98%     2.09MB  1.03%  compress/gzip.(*Writer).Write
+         0     0% 98.98%   186.51MB 91.94%  github.com/anthdm/crypto-exchange/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0% 98.98%   196.11MB 96.67%  github.com/anthdm/crypto-exchange/internal/engine.BenchmarkOrderbookEventQueuePool
+         0     0% 98.98%     1.66MB  0.82%  main.main
+         0     0% 98.98%     1.66MB  0.82%  runtime.main
+         0     0% 98.98%     1.51MB  0.74%  runtime.newobject
+         0     0% 98.98%     3.09MB  1.52%  runtime/pprof.(*profileBuilder).appendLocsForStack
+         0     0% 98.98%     3.09MB  1.52%  runtime/pprof.(*profileBuilder).build
+         0     0% 98.98%     2.09MB  1.03%  runtime/pprof.(*profileBuilder).flush
+         0     0% 98.98%     3.09MB  1.52%  runtime/pprof.profileWriter
+         0     0% 98.98%   194.19MB 95.72%  testing.(*B).launch
+         0     0% 98.98%     1.92MB  0.95%  testing.(*B).run1.func1
+         0     0% 98.98%   196.61MB 96.92%  testing.(*B).runN
+         0     0% 98.98%     1.66MB  0.82%  testing.(*M).Run
+         0     0% 98.98%     1.16MB  0.57%  testing.(*M).before
+         0     0% 98.98%     1.16MB  0.57%  testing/internal/testdeps.TestDeps.StartCPUProfile
