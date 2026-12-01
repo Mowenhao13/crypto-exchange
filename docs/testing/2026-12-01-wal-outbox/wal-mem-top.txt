@@ -1,0 +1,37 @@
+File: wal.test
+Build ID: a4cca79838271b32dd730897ad1bbde212441952
+Type: alloc_space
+Time: 2026-12-01 14:45:05 CST
+Showing nodes accounting for 36054.59kB, 100% of 36054.59kB total
+Showing top 30 nodes out of 59
+      flat  flat%   sum%        cum   cum%
+ 9229.41kB 25.60% 25.60%  9741.47kB 27.02%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).collect
+ 8704.73kB 24.14% 49.74%  8704.73kB 24.14%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).Append
+ 3584.33kB  9.94% 59.68%  3584.33kB  9.94%  github.com/anthdm/crypto-exchange/internal/persistence/wal.marshalRecord
+ 3090.37kB  8.57% 68.25%  3090.37kB  8.57%  runtime.mallocgc
+ 3074.62kB  8.53% 76.78%  8195.95kB 22.73%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).commit
+ 2048.06kB  5.68% 82.46% 10752.80kB 29.82%  testing.(*B).RunParallel.func1
+    1537kB  4.26% 86.73%  5121.33kB 14.20%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*Log).AppendBatch
+ 1184.27kB  3.28% 90.01%  1184.27kB  3.28%  runtime/pprof.StartCPUProfile
+  902.59kB  2.50% 92.51%  1553.21kB  4.31%  compress/flate.NewWriter (inline)
+  650.62kB  1.80% 94.32%   650.62kB  1.80%  compress/flate.(*compressor).init
+  512.44kB  1.42% 95.74%   512.44kB  1.42%  syscall.init.func1
+  512.05kB  1.42% 97.16% 18449.48kB 51.17%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).run
+  512.05kB  1.42% 98.58%   512.05kB  1.42%  time.NewTimer
+  512.02kB  1.42%   100%   512.02kB  1.42%  testing.(*B).ResetTimer
+         0     0%   100%  1553.21kB  4.31%  compress/gzip.(*Writer).Write
+         0     0%   100%   512.44kB  1.42%  github.com/anthdm/crypto-exchange/internal/persistence/wal.BenchmarkGroupWriterAppend
+         0     0%   100%  8704.73kB 24.14%  github.com/anthdm/crypto-exchange/internal/persistence/wal.BenchmarkGroupWriterAppend.func1
+         0     0%   100%  1184.27kB  3.28%  main.main
+         0     0%   100%   512.44kB  1.42%  os.Getenv
+         0     0%   100%   512.05kB  1.42%  runtime.acquireSudog
+         0     0%   100%     1026kB  2.85%  runtime.allocm
+         0     0%   100%   512.05kB  1.42%  runtime.gcBgMarkWorker
+         0     0%   100%   512.05kB  1.42%  runtime.gcMarkDone
+         0     0%   100%  1184.27kB  3.28%  runtime.main
+         0     0%   100%   512.23kB  1.42%  runtime.malg
+         0     0%   100%     1026kB  2.85%  runtime.mstart
+         0     0%   100%     1026kB  2.85%  runtime.mstart0
+         0     0%   100%     1026kB  2.85%  runtime.mstart1
+         0     0%   100%     1026kB  2.85%  runtime.newm
+         0     0%   100%  3090.37kB  8.57%  runtime.newobject

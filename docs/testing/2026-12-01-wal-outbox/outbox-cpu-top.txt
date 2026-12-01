@@ -1,0 +1,39 @@
+File: outbox.test
+Build ID: b74aee4424d006fe8b149d7af7d265133d31ae3d
+Type: cpu
+Time: 2026-12-01 14:45:05 CST
+Duration: 4.47s, Total samples = 5.86s (131.21%)
+Showing nodes accounting for 3.89s, 66.38% of 5.86s total
+Dropped 176 nodes (cum <= 0.03s)
+Showing top 30 nodes out of 216
+      flat  flat%   sum%        cum   cum%
+     1.11s 18.94% 18.94%      1.11s 18.94%  internal/runtime/syscall/linux.Syscall6
+     0.29s  4.95% 23.89%      0.43s  7.34%  hash/crc32.slicingUpdate
+     0.21s  3.58% 27.47%      0.55s  9.39%  github.com/anthdm/crypto-exchange/internal/persistence/outbox.(*Outbox).ReadAfter.func1
+     0.20s  3.41% 30.89%      0.20s  3.41%  runtime.futex
+     0.18s  3.07% 33.96%      0.18s  3.07%  runtime.memclrNoHeapPointers
+     0.18s  3.07% 37.03%      0.18s  3.07%  runtime.memmove
+     0.15s  2.56% 39.59%      0.34s  5.80%  github.com/anthdm/crypto-exchange/internal/persistence/outbox.decodeEvent
+     0.13s  2.22% 41.81%      0.13s  2.22%  hash/crc32.simpleUpdate (inline)
+     0.12s  2.05% 43.86%      0.12s  2.05%  runtime.madvise
+     0.12s  2.05% 45.90%      0.12s  2.05%  runtime.nextFreeFast (inline)
+     0.10s  1.71% 47.61%      0.58s  9.90%  io.ReadAtLeast
+     0.10s  1.71% 49.32%      0.24s  4.10%  runtime.scanObject
+     0.09s  1.54% 50.85%      0.11s  1.88%  runtime.typePointers.next
+     0.08s  1.37% 52.22%      1.02s 17.41%  runtime.mallocgc
+     0.07s  1.19% 53.41%      0.07s  1.19%  runtime.(*spanInlineMarkBits).init
+     0.07s  1.19% 54.61%      0.07s  1.19%  runtime.exitsyscall
+     0.07s  1.19% 55.80%      0.12s  2.05%  runtime.getempty
+     0.06s  1.02% 56.83%      0.48s  8.19%  bufio.(*Reader).Read
+     0.06s  1.02% 57.85%      2.47s 42.15%  github.com/anthdm/crypto-exchange/internal/persistence/wal.iterateFile
+     0.06s  1.02% 58.87%      0.55s  9.39%  hash/crc32.update
+     0.06s  1.02% 59.90%      0.08s  1.37%  runtime.(*spanSet).push
+     0.06s  1.02% 60.92%      0.06s  1.02%  runtime.tgkill
+     0.05s  0.85% 61.77%      0.53s  9.04%  runtime.mallocgcSmallNoscan
+     0.05s  0.85% 62.63%      0.05s  0.85%  runtime.osyield
+     0.04s  0.68% 63.31%      0.05s  0.85%  hash/crc32.init.OnceFunc.func4
+     0.04s  0.68% 63.99%      0.04s  0.68%  runtime.(*fixalloc).alloc
+     0.04s  0.68% 64.68%      0.05s  0.85%  runtime.suspendG
+     0.04s  0.68% 65.36%      1.12s 19.11%  syscall.RawSyscall6
+     0.03s  0.51% 65.87%      1.79s 30.55%  github.com/anthdm/crypto-exchange/internal/persistence/wal.readRecord
+     0.03s  0.51% 66.38%      0.03s  0.51%  internal/runtime/atomic.(*Uint32).CompareAndSwap

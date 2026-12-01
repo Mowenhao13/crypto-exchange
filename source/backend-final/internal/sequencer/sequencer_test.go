@@ -1,0 +1,335 @@
+package sequencer
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/command"
+	"github.com/anthdm/crypto-exchange/internal/persistence/ingest"
+	"github.com/anthdm/crypto-exchange/internal/persistence/wal"
+)
+
+func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
+	journalDir := t.TempDir()
+	journal, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := map[string]*engine.Orderbook{
+		"ETH-USDT": engine.NewOrderbook(),
+		"BTC-USDT": engine.NewOrderbook(),
+	}
+	sequencer, err := New(journal, books, Options{MaxBatch: 32, MaxDelay: 2 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const perMarket = 32
+	indexes := make(chan uint64, perMarket*2)
+	var waitGroup sync.WaitGroup
+	waitGroup.Add(perMarket * 2)
+	for i := 0; i < perMarket; i++ {
+		for j, market := range []string{"ETH-USDT", "BTC-USDT"} {
+			i := i
+			j := j
+			market := market
+			go func() {
+				defer waitGroup.Done()
+				id := engine.OrderID(j*1_000 + i + 1)
+				result, err := sequencer.Submit(context.Background(), command.Command{
+					Kind:      command.KindPlaceLimit,
+					Market:    market,
+					OrderID:   id,
+					UserID:    int64(j + 1),
+					Size:      1,
+					Price:     float64(9_000 + i),
+					Bid:       true,
+					Timestamp: int64(id),
+				})
+				if err != nil {
+					t.Errorf("submit: %v", err)
+					return
+				}
+				indexes <- result.Index
+			}()
+		}
+	}
+	waitGroup.Wait()
+	close(indexes)
+
+	seen := make(map[uint64]bool, perMarket*2)
+	for index := range indexes {
+		if seen[index] {
+			t.Fatalf("duplicate WAL index %d", index)
+		}
+		seen[index] = true
+	}
+	if len(seen) != perMarket*2 {
+		t.Fatalf("got %d indexes", len(seen))
+	}
+	for market, book := range books {
+		if book.ActiveOrderCount() != perMarket {
+			t.Fatalf("%s active orders = %d", market, book.ActiveOrderCount())
+		}
+	}
+	for _, market := range []string{"ETH-USDT", "BTC-USDT"} {
+		worker, ok := sequencer.Market(market)
+		if !ok {
+			t.Fatalf("market %s missing", market)
+		}
+		last, err := worker.LastIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last == 0 {
+			t.Fatalf("%s did not record an applied WAL index", market)
+		}
+	}
+	eth, _ := sequencer.Market("ETH-USDT")
+	btc, _ := sequencer.Market("BTC-USDT")
+	if eth.Gate() == btc.Gate() {
+		t.Fatal("markets must not share an execution gate")
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	for _, market := range []string{"ETH-USDT", "BTC-USDT"} {
+		book := engine.NewOrderbook()
+		if err := reopened.ReplayMarketFrom(1, market, book, nil); err != nil {
+			t.Fatal(err)
+		}
+		if book.ActiveOrderCount() != perMarket {
+			t.Fatalf("replayed %s active orders = %d", market, book.ActiveOrderCount())
+		}
+	}
+}
+
+func TestSequencerUDSIngressUsesCommandWAL(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{MaxBatch: 16, MaxDelay: time.Millisecond},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(t.TempDir(), "commands.sock")
+	server, err := ingest.NewServer(socketPath, sequencer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+
+	payload, err := command.Encode(command.Command{
+		Kind:      command.KindPlaceLimit,
+		Market:    "ETH-USDT",
+		OrderID:   engine.OrderID(1),
+		UserID:    7,
+		Size:      2,
+		Price:     10_000,
+		Bid:       false,
+		Timestamp: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &ingest.Client{Path: socketPath}
+	index, err := client.Append(context.Background(), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index != 1 {
+		t.Fatalf("index = %d", index)
+	}
+	if book.ActiveOrderCount() != 1 {
+		t.Fatalf("active orders = %d", book.ActiveOrderCount())
+	}
+	_ = client.Close()
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-serveDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSequencerRejectedCommandStillAdvancesAppliedIndex(t *testing.T) {
+	journalDir := t.TempDir()
+	journal, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := command.Command{
+		Kind:      command.KindPlaceLimit,
+		Market:    "ETH-USDT",
+		OrderID:   engine.OrderID(1),
+		UserID:    1,
+		Size:      1,
+		Price:     10_000,
+		Bid:       false,
+		Timestamp: 1,
+	}
+	if _, err := sequencer.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := first
+	duplicate.Timestamp = 2
+	result, err := sequencer.Submit(context.Background(), duplicate)
+	if err == nil {
+		t.Fatal("expected duplicate order rejection")
+	}
+	if result.Index != 2 {
+		t.Fatalf("rejected command index = %d", result.Index)
+	}
+	worker, _ := sequencer.Market("ETH-USDT")
+	last, err := worker.LastIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last != 2 {
+		t.Fatalf("last applied index = %d", last)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	recovered := engine.NewOrderbook()
+	var rejected []uint64
+	if err := reopened.ReplayMarketFrom(1, "ETH-USDT", recovered, func(index uint64, _ command.Command, applyErr error) error {
+		if applyErr != nil {
+			rejected = append(rejected, index)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rejected) != 1 || rejected[0] != 2 {
+		t.Fatalf("rejected indexes = %v", rejected)
+	}
+	if recovered.ActiveOrderCount() != 1 {
+		t.Fatalf("recovered active orders = %d", recovered.ActiveOrderCount())
+	}
+}
+
+func TestSequencerClosed(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": engine.NewOrderbook()},
+		Options{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = sequencer.Submit(context.Background(), command.Command{
+		Kind:    command.KindPlaceMarket,
+		Market:  "ETH-USDT",
+		OrderID: engine.OrderID(1),
+		Size:    1,
+	})
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("expected closed error, got %v", err)
+	}
+}
+
+func BenchmarkSequencerSubmit(b *testing.B) {
+	journal, err := command.Open(b.TempDir(), wal.Options{MaxSegmentBytes: 64 << 20})
+	if err != nil {
+		b.Fatal(err)
+	}
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{
+			"ETH-USDT": engine.NewOrderbook(),
+			"BTC-USDT": engine.NewOrderbook(),
+		},
+		Options{MaxBatch: 128, MaxDelay: time.Millisecond},
+	)
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var nextID uint64
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			sequence := atomic.AddUint64(&nextID, 1)
+			id := engine.OrderID(sequence)
+			market := "ETH-USDT"
+			if sequence%2 == 0 {
+				market = "BTC-USDT"
+			}
+			_, err := sequencer.Submit(context.Background(), command.Command{
+				Kind:      command.KindPlaceLimit,
+				Market:    market,
+				OrderID:   id,
+				UserID:    1,
+				Size:      1,
+				Price:     float64(10_000 + sequence%1_000),
+				Bid:       true,
+				Timestamp: int64(sequence),
+			})
+			if err != nil {
+				b.Error(err)
+				return
+			}
+			_, err = sequencer.Submit(context.Background(), command.Command{
+				Kind:      command.KindCancel,
+				Market:    market,
+				OrderID:   id,
+				UserID:    1,
+				Timestamp: int64(sequence),
+			})
+			if err != nil {
+				b.Error(err)
+				return
+			}
+		}
+	})
+	b.StopTimer()
+	if err := sequencer.Close(); err != nil {
+		b.Fatal(err)
+	}
+}

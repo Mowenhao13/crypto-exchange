@@ -1,0 +1,430 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/command"
+	"github.com/anthdm/crypto-exchange/internal/persistence/ingest"
+	"github.com/anthdm/crypto-exchange/internal/persistence/outbox"
+	snapshotstore "github.com/anthdm/crypto-exchange/internal/persistence/snapshot"
+	"github.com/anthdm/crypto-exchange/internal/persistence/wal"
+	"github.com/anthdm/crypto-exchange/internal/sequencer"
+	"github.com/sirupsen/logrus"
+)
+
+const (
+	eventQueueCapacity    = 4_096
+	defaultSnapshotPeriod = time.Hour
+)
+
+type exchangeRuntime struct {
+	journal   *command.Journal
+	sequencer *sequencer.Sequencer
+	ingest    *ingest.Server
+	outboxes  map[Market]*outbox.Outbox
+
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+type snapshotTruncator struct {
+	mu      sync.Mutex
+	journal *command.Journal
+	stores  map[Market]*snapshotstore.Store
+}
+
+func openExchangeRuntime(orderIDs *engine.OrderIDSequencer) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
+	dataDir := exchangeDataDir()
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, nil, fmt.Errorf("gateway: create data directory: %w", err)
+	}
+
+	walOptions, err := exchangeWALOptions()
+	if err != nil {
+		return nil, nil, err
+	}
+	journal, err := command.Open(filepath.Join(dataDir, "wal", "commands"), walOptions)
+	if err != nil {
+		return nil, nil, err
+	}
+	runtime := &exchangeRuntime{
+		journal:  journal,
+		outboxes: make(map[Market]*outbox.Outbox),
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = runtime.close()
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.cancel = cancel
+	books := make(map[Market]*engine.Orderbook)
+	stores := make(map[Market]*snapshotstore.Store)
+	initialIndexes := make(map[string]uint64)
+	truncator := &snapshotTruncator{journal: journal, stores: stores}
+	for _, market := range []Market{MarketETH, MarketBTC} {
+		book := engine.NewOrderbook()
+		store, err := snapshotstore.NewStore(filepath.Join(dataDir, "snapshots", marketDir(market)))
+		if err != nil {
+			return nil, nil, err
+		}
+		lastApplied, err := recoverMarket(journal, store, string(market), book, orderIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		queue := engine.NewEventQueue(eventQueueCapacity)
+		if err := book.SetEventQueue(string(market), queue); err != nil {
+			return nil, nil, err
+		}
+		marketOutbox, err := outbox.Open(filepath.Join(dataDir, "outbox", marketDir(market)), outbox.Options{})
+		if err != nil {
+			return nil, nil, err
+		}
+		runtime.outboxes[market] = marketOutbox
+		runtime.wg.Add(1)
+		go func(market Market, queue *engine.EventQueue, marketOutbox *outbox.Outbox) {
+			defer runtime.wg.Done()
+			pumpEvents(ctx, market, queue, marketOutbox)
+		}(market, queue, marketOutbox)
+
+		books[market] = book
+		stores[market] = store
+		initialIndexes[string(market)] = lastApplied
+	}
+
+	marketSequencer, err := sequencer.New(
+		journal,
+		bookMapByName(books),
+		sequencer.Options{InitialIndexes: initialIndexes},
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	runtime.sequencer = marketSequencer
+
+	interval, err := snapshotInterval()
+	if err != nil {
+		return nil, nil, err
+	}
+	for market, book := range books {
+		worker, ok := marketSequencer.Market(string(market))
+		if !ok {
+			return nil, nil, fmt.Errorf("gateway: market %s missing from sequencer", market)
+		}
+		manager := &snapshotstore.Manager{
+			Market:   string(market),
+			Book:     book,
+			Sequence: worker,
+			Store:    stores[market],
+			Interval: interval,
+			Gate:     worker.Gate(),
+			AfterCapture: func(snapshot snapshotstore.Snapshot) error {
+				return truncator.afterCapture(snapshot)
+			},
+		}
+		runtime.wg.Add(1)
+		go func(manager *snapshotstore.Manager) {
+			defer runtime.wg.Done()
+			runSnapshotManager(ctx, manager)
+		}(manager)
+	}
+
+	socketPath, enabled, err := ingestSocketPath(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if enabled {
+		server, err := ingest.NewServer(socketPath, marketSequencer)
+		if err != nil {
+			return nil, nil, err
+		}
+		runtime.ingest = server
+		runtime.wg.Add(1)
+		go func() {
+			defer runtime.wg.Done()
+			if err := server.Serve(); err != nil {
+				logrus.WithError(err).Error("UDS command collector stopped")
+			}
+		}()
+	}
+
+	cleanup = false
+	return books, runtime, nil
+}
+
+func (t *snapshotTruncator) afterCapture(_ snapshotstore.Snapshot) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	minimum := ^uint64(0)
+	for _, store := range t.stores {
+		snapshot, err := store.Load()
+		if errors.Is(err, snapshotstore.ErrNoSnapshot) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if snapshot.WALIndex < minimum {
+			minimum = snapshot.WALIndex
+		}
+	}
+	if minimum == 0 || minimum == ^uint64(0) {
+		return nil
+	}
+	return t.journal.TruncateBefore(minimum + 1)
+}
+
+func recoverMarket(
+	journal *command.Journal,
+	store *snapshotstore.Store,
+	market string,
+	book *engine.Orderbook,
+	orderIDs *engine.OrderIDSequencer,
+) (uint64, error) {
+	baseIndex, err := journal.BaseIndex()
+	if err != nil {
+		return 0, err
+	}
+	var lastApplied uint64
+	snapshot, err := store.Load()
+	switch {
+	case err == nil:
+		if snapshot.Market != market {
+			return 0, fmt.Errorf("gateway: snapshot market %q, want %q", snapshot.Market, market)
+		}
+		if err := book.Restore(snapshot.Book); err != nil {
+			return 0, fmt.Errorf("gateway: restore %s snapshot: %w", market, err)
+		}
+		for _, levels := range [][]engine.BookLevel{snapshot.Book.Asks, snapshot.Book.Bids} {
+			for _, level := range levels {
+				for _, order := range level.Orders {
+					if err := orderIDs.Observe(order.ID); err != nil {
+						return 0, fmt.Errorf("gateway: observe snapshot order ID: %w", err)
+					}
+				}
+			}
+		}
+		lastApplied = snapshot.WALIndex
+	case errors.Is(err, snapshotstore.ErrNoSnapshot):
+		if baseIndex > 1 {
+			return 0, fmt.Errorf(
+				"gateway: %s has no snapshot but WAL base is %d",
+				market,
+				baseIndex,
+			)
+		}
+	default:
+		return 0, err
+	}
+
+	if err := journal.ReplayFrom(1, func(_ uint64, cmd command.Command) error {
+		return orderIDs.Observe(cmd.OrderID)
+	}); err != nil {
+		return 0, fmt.Errorf("gateway: observe recovered order IDs: %w", err)
+	}
+	if lastApplied == ^uint64(0) {
+		return 0, fmt.Errorf("gateway: WAL index exhausted")
+	}
+	if lastApplied+1 < baseIndex {
+		return 0, fmt.Errorf(
+			"gateway: %s snapshot index %d predates WAL base %d",
+			market,
+			lastApplied,
+			baseIndex,
+		)
+	}
+	if err := journal.ReplayMarketFrom(
+		lastApplied+1,
+		market,
+		book,
+		func(index uint64, cmd command.Command, applyErr error) error {
+			lastApplied = index
+			if applyErr != nil {
+				logrus.WithError(applyErr).WithFields(logrus.Fields{
+					"market":   market,
+					"walIndex": index,
+					"orderID":  cmd.OrderID,
+				}).Warn("deterministic command rejection during recovery")
+			}
+			return nil
+		},
+	); err != nil {
+		return 0, fmt.Errorf("gateway: replay %s commands: %w", market, err)
+	}
+	logicalLast, err := journal.LastIndex()
+	if err != nil {
+		return 0, err
+	}
+	if logicalLast > lastApplied {
+		lastApplied = logicalLast
+	}
+	return lastApplied, nil
+}
+
+func pumpEvents(ctx context.Context, market Market, queue *engine.EventQueue, outbox *outbox.Outbox) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event := <-queue.Events():
+			batch := []engine.Event{event}
+			for len(batch) < 64 {
+				select {
+				case next := <-queue.Events():
+					batch = append(batch, next)
+				default:
+					goto persist
+				}
+			}
+		persist:
+			for {
+				if _, err := outbox.AppendBatch(batch); err == nil {
+					break
+				} else {
+					logrus.WithError(err).WithField("market", market).Error("persist matching events")
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+		}
+	}
+}
+
+func runSnapshotManager(ctx context.Context, manager *snapshotstore.Manager) {
+	for {
+		err := manager.Run(ctx)
+		if errors.Is(err, context.Canceled) {
+			return
+		}
+		logrus.WithError(err).WithField("market", manager.Market).Error("snapshot capture failed")
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (r *exchangeRuntime) close() error {
+	if r == nil {
+		return nil
+	}
+	var result error
+	if r.ingest != nil {
+		if err := r.ingest.Close(); err != nil {
+			result = err
+		}
+	}
+	if r.cancel != nil {
+		r.cancel()
+	}
+	r.wg.Wait()
+	if r.sequencer != nil {
+		if err := r.sequencer.Close(); err != nil && result == nil {
+			result = err
+		}
+	} else if r.journal != nil {
+		if err := r.journal.Close(); err != nil && result == nil {
+			result = err
+		}
+	}
+	for _, marketOutbox := range r.outboxes {
+		if err := marketOutbox.Close(); err != nil && result == nil {
+			result = err
+		}
+	}
+	return result
+}
+
+func bookMapByName(books map[Market]*engine.Orderbook) map[string]*engine.Orderbook {
+	result := make(map[string]*engine.Orderbook, len(books))
+	for market, book := range books {
+		result[string(market)] = book
+	}
+	return result
+}
+
+func rebuildOrderIndexes(books map[Market]*engine.Orderbook) (map[int64][]UserOrder, map[engine.OrderID]Market) {
+	orders := make(map[int64][]UserOrder)
+	orderMarkets := make(map[engine.OrderID]Market)
+	for market, book := range books {
+		for _, level := range append(book.Asks(), book.Bids()...) {
+			for _, order := range level.Orders {
+				orders[order.UserID] = append(orders[order.UserID], UserOrder{
+					Market: market,
+					ID:     order.ID,
+				})
+				orderMarkets[order.ID] = market
+			}
+		}
+	}
+	return orders, orderMarkets
+}
+
+func exchangeDataDir() string {
+	if value := os.Getenv("EXCHANGE_DATA_DIR"); value != "" {
+		return value
+	}
+	return "data"
+}
+
+func ingestSocketPath(dataDir string) (string, bool, error) {
+	value := os.Getenv("EXCHANGE_INGEST_SOCKET")
+	switch value {
+	case "off", "disabled":
+		return "", false, nil
+	case "":
+		return filepath.Join(dataDir, "ingest.sock"), true, nil
+	default:
+		return value, true, nil
+	}
+}
+
+func snapshotInterval() (time.Duration, error) {
+	value := os.Getenv("EXCHANGE_SNAPSHOT_INTERVAL")
+	if value == "" {
+		return defaultSnapshotPeriod, nil
+	}
+	interval, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("gateway: parse EXCHANGE_SNAPSHOT_INTERVAL: %w", err)
+	}
+	if interval <= 0 {
+		return 0, fmt.Errorf("gateway: EXCHANGE_SNAPSHOT_INTERVAL must be positive")
+	}
+	return interval, nil
+}
+
+func exchangeWALOptions() (wal.Options, error) {
+	value := os.Getenv("EXCHANGE_WAL_SEGMENT_BYTES")
+	if value == "" {
+		return wal.Options{}, nil
+	}
+	size, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return wal.Options{}, fmt.Errorf("gateway: parse EXCHANGE_WAL_SEGMENT_BYTES: %w", err)
+	}
+	if size <= 0 {
+		return wal.Options{}, fmt.Errorf("gateway: EXCHANGE_WAL_SEGMENT_BYTES must be positive")
+	}
+	return wal.Options{MaxSegmentBytes: size}, nil
+}
+
+func marketDir(market Market) string {
+	return strings.ReplaceAll(strings.ToLower(string(market)), "/", "_")
+}

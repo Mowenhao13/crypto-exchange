@@ -1,0 +1,34 @@
+File: ingest.test
+Build ID: ee2f5a4f3eee4d025b1214ad5ede8ab2d32e7d08
+Type: cpu
+Time: 2026-12-01 15:28:04 CST
+Duration: 3.66s, Total samples = 5.78s (157.73%)
+Showing nodes accounting for 4.62s, 79.93% of 5.78s total
+Dropped 143 nodes (cum <= 0.03s)
+Showing top 25 nodes out of 146
+      flat  flat%   sum%        cum   cum%
+     1.63s 28.20% 28.20%      1.63s 28.20%  runtime.futex
+     1.41s 24.39% 52.60%      1.41s 24.39%  internal/runtime/syscall/linux.Syscall6
+     0.23s  3.98% 56.57%      0.23s  3.98%  runtime.osyield
+     0.14s  2.42% 59.00%      0.14s  2.42%  runtime.procyieldAsm
+     0.13s  2.25% 61.25%      0.98s 16.96%  runtime.lock2
+     0.13s  2.25% 63.49%      0.14s  2.42%  runtime.runqgrab
+     0.11s  1.90% 65.40%      0.40s  6.92%  runtime.stealWork
+     0.08s  1.38% 66.78%      3.14s 54.33%  runtime.findRunnable
+     0.07s  1.21% 67.99%      0.07s  1.21%  runtime.exitsyscall
+     0.06s  1.04% 69.03%      0.06s  1.04%  internal/runtime/atomic.(*Uint32).CompareAndSwap (inline)
+     0.06s  1.04% 70.07%      0.06s  1.04%  runtime.nextFreeFast (inline)
+     0.06s  1.04% 71.11%      0.06s  1.04%  runtime.pMask.read (inline)
+     0.05s  0.87% 71.97%      0.08s  1.38%  runtime.casgstatus
+     0.05s  0.87% 72.84%      0.05s  0.87%  runtime.chanrecv
+     0.05s  0.87% 73.70%      0.47s  8.13%  runtime.semasleep
+     0.04s  0.69% 74.39%      0.04s  0.69%  internal/poll.(*fdMutex).rwlock
+     0.04s  0.69% 75.09%         1s 17.30%  io.ReadAtLeast
+     0.04s  0.69% 75.78%      0.04s  0.69%  runtime.(*timers).wakeTime (inline)
+     0.04s  0.69% 76.47%      0.04s  0.69%  runtime.memmove
+     0.04s  0.69% 77.16%      0.27s  4.67%  runtime.notesleep
+     0.04s  0.69% 77.85%      0.16s  2.77%  runtime.selectgo
+     0.03s  0.52% 78.37%      0.65s 11.25%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.(*Client).Append
+     0.03s  0.52% 78.89%      0.03s  0.52%  runtime.(*randomEnum).next (inline)
+     0.03s  0.52% 79.41%      0.04s  0.69%  runtime.getcallerfp
+     0.03s  0.52% 79.93%      0.04s  0.69%  runtime.gopark

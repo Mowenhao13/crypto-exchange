@@ -1,0 +1,37 @@
+File: sequencer.test
+Build ID: 72bbffd8009bf9e5ab2039bd88bf9fef829f3778
+Type: alloc_space
+Time: 2026-12-01 15:48:24 CST
+Showing nodes accounting for 53.74MB, 100% of 53.74MB total
+Showing top 30 nodes out of 60
+      flat  flat%   sum%        cum   cum%
+      10MB 18.61% 18.61%       10MB 18.61%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Sequencer).Submit
+    9.03MB 16.80% 35.41%    21.53MB 40.07%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Sequencer).commit
+    7.50MB 13.96% 49.37%     7.50MB 13.96%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Market).begin
+    6.52MB 12.13% 61.50%     7.02MB 13.06%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Sequencer).collect
+       4MB  7.44% 68.94%        4MB  7.44%  github.com/anthdm/crypto-exchange/internal/engine.NewOrderWithID (inline)
+    2.50MB  4.65% 73.60%    12.50MB 23.26%  testing.(*B).RunParallel.func1
+    2.01MB  3.74% 77.34%     2.01MB  3.74%  runtime.mallocgc
+       2MB  3.72% 81.06%        2MB  3.72%  github.com/anthdm/crypto-exchange/internal/persistence/wal.marshalRecord
+       2MB  3.72% 84.78%        2MB  3.72%  github.com/anthdm/crypto-exchange/internal/engine.NewLimit (inline)
+    1.16MB  2.15% 86.93%     1.16MB  2.15%  runtime/pprof.StartCPUProfile
+       1MB  1.86% 88.80%        5MB  9.31%  github.com/anthdm/crypto-exchange/internal/persistence/command.(*Journal).AppendBatch
+       1MB  1.86% 90.66%        3MB  5.58%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*Log).AppendBatch
+       1MB  1.86% 92.52%        1MB  1.86%  github.com/anthdm/crypto-exchange/internal/persistence/command.Encode
+    0.88MB  1.64% 94.16%     1.52MB  2.82%  compress/flate.NewWriter (inline)
+    0.64MB  1.18% 95.34%     0.64MB  1.18%  compress/flate.(*compressor).init
+    0.50MB  0.93% 96.28%     0.50MB  0.93%  sync.(*Pool).pinSlow
+    0.50MB  0.93% 97.21%     0.50MB  0.93%  compress/gzip.NewWriterLevel
+    0.50MB  0.93% 98.14%     6.50MB 12.10%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Market).run
+    0.50MB  0.93% 99.07%     0.50MB  0.93%  time.newTimer
+    0.50MB  0.93%   100%    29.05MB 54.06%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Sequencer).run
+         0     0%   100%     1.52MB  2.82%  compress/gzip.(*Writer).Write
+         0     0%   100%     0.50MB  0.93%  fmt.Sprintf
+         0     0%   100%     0.50MB  0.93%  fmt.newPrinter
+         0     0%   100%        2MB  3.72%  github.com/anthdm/crypto-exchange/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0%   100%     0.50MB  0.93%  github.com/anthdm/crypto-exchange/internal/sequencer.BenchmarkSequencerSubmit
+         0     0%   100%       10MB 18.61%  github.com/anthdm/crypto-exchange/internal/sequencer.BenchmarkSequencerSubmit.func1
+         0     0%   100%        6MB 11.17%  github.com/anthdm/crypto-exchange/internal/sequencer.applyCommand
+         0     0%   100%     1.16MB  2.15%  main.main
+         0     0%   100%     1.50MB  2.80%  runtime.allocm
+         0     0%   100%     1.16MB  2.15%  runtime.main

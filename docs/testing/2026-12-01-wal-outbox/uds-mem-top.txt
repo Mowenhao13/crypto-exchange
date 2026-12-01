@@ -1,0 +1,32 @@
+File: ingest.test
+Build ID: ee2f5a4f3eee4d025b1214ad5ede8ab2d32e7d08
+Type: alloc_space
+Time: 2026-12-01 15:28:08 CST
+Showing nodes accounting for 36448.91kB, 100% of 36448.91kB total
+Showing top 25 nodes out of 58
+      flat  flat%   sum%        cum   cum%
+ 7168.16kB 19.67% 19.67%  7168.16kB 19.67%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.readRequest
+ 5120.42kB 14.05% 33.71%  5120.42kB 14.05%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).Append
+ 4096.19kB 11.24% 44.95%  4096.19kB 11.24%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.writeRequest
+ 3072.19kB  8.43% 53.38%  3072.19kB  8.43%  github.com/anthdm/crypto-exchange/internal/persistence/wal.marshalRecord
+ 3072.09kB  8.43% 61.81%  7680.29kB 21.07%  testing.(*B).RunParallel.func1
+ 2579.08kB  7.08% 68.89%  2579.08kB  7.08%  runtime.mallocgc
+ 2563.50kB  7.03% 75.92%  3075.56kB  8.44%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).collect
+ 1537.02kB  4.22% 80.14%  5121.64kB 14.05%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).commit
+ 1184.27kB  3.25% 83.38%  1184.27kB  3.25%  runtime/pprof.StartCPUProfile
+ 1024.12kB  2.81% 86.19%  1024.12kB  2.81%  syscall.anyToSockaddr
+ 1024.02kB  2.81% 89.00%  1024.02kB  2.81%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.writeResponse
+  902.59kB  2.48% 91.48%  1447.25kB  3.97%  compress/flate.NewWriter (inline)
+  544.67kB  1.49% 92.97%   544.67kB  1.49%  compress/flate.newDeflateFast (inline)
+  512.44kB  1.41% 94.38%  3584.62kB  9.83%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*Log).AppendBatch
+  512.08kB  1.40% 95.79%   512.08kB  1.40%  compress/gzip.NewWriterLevel
+  512.05kB  1.40% 97.19%   512.05kB  1.40%  time.newTimer
+  512.02kB  1.40% 98.60%  8709.22kB 23.89%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).run
+  512.01kB  1.40%   100%   512.01kB  1.40%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.readResponse
+         0     0%   100%   544.67kB  1.49%  compress/flate.(*compressor).init
+         0     0%   100%  1447.25kB  3.97%  compress/gzip.(*Writer).Write
+         0     0%   100%  4608.20kB 12.64%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.(*Client).Append
+         0     0%   100%  1024.12kB  2.81%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.(*Server).Serve
+         0     0%   100% 13312.59kB 36.52%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.(*Server).handle
+         0     0%   100%  1024.12kB  2.81%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.BenchmarkUnixSocketAppend.func1
+         0     0%   100%  4608.20kB 12.64%  github.com/anthdm/crypto-exchange/internal/persistence/ingest.BenchmarkUnixSocketAppend.func2

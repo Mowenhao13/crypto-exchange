@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sync"
 	"time"
 )
+
+var ErrEventQueueAlreadySet = errors.New("engine: event queue already set")
 
 type OrderStatus uint8
 
@@ -364,6 +367,26 @@ func NewOrderbookWithEventQueue(market string, events *EventQueue) *Orderbook {
 	ob.market = market
 	ob.events = events
 	return ob
+}
+
+// SetEventQueue attaches an event sink to a recovered book. It rejects
+// replacing an existing sink so event ownership remains unambiguous.
+func (ob *Orderbook) SetEventQueue(market string, events *EventQueue) error {
+	if market == "" {
+		return fmt.Errorf("engine: event market must not be empty")
+	}
+	if events == nil {
+		return fmt.Errorf("engine: event queue must not be nil")
+	}
+
+	ob.mu.Lock()
+	defer ob.mu.Unlock()
+	if ob.events != nil {
+		return ErrEventQueueAlreadySet
+	}
+	ob.market = market
+	ob.events = events
+	return nil
 }
 
 func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, error) {

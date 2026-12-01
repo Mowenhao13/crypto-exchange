@@ -181,3 +181,31 @@ func (s *OrderIDSequencer) NextOrderID() (OrderID, error) {
 		return OrderID(id), nil
 	}
 }
+
+// Observe advances the sequencer past a previously allocated order ID. WAL
+// recovery calls this for IDs allocated by this node before serving traffic.
+func (s *OrderIDSequencer) Observe(id OrderID) error {
+	if id == 0 || id>>63 != 0 {
+		return fmt.Errorf("order id must be a positive 63-bit integer")
+	}
+	parts := id.Parts()
+	relativeMillis := parts.UnixMilli - OrderIDEpochMillis
+	if relativeMillis < 0 || relativeMillis > orderIDTimestampMask {
+		return fmt.Errorf("%w: relative_millis=%d", ErrOrderIDTimestampExhausted, relativeMillis)
+	}
+	if parts.NodeID != s.nodeID {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if parts.UnixMilli > s.lastUnixMilli {
+		s.lastUnixMilli = parts.UnixMilli
+		s.sequence = parts.Sequence
+		return nil
+	}
+	if parts.UnixMilli == s.lastUnixMilli && parts.Sequence > s.sequence {
+		s.sequence = parts.Sequence
+	}
+	return nil
+}
