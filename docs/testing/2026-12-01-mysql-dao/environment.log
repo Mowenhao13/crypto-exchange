@@ -1,0 +1,71 @@
+timestamp: 2026-12-01T13:47:05+08:00
+hostname: Halllo-max-studio
+kernel: Linux Halllo-max-studio 7.0.0-28-generic #28~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Wed Jul  1 15:50:57 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+go: go version go1.26.11 linux/amd64
+mysql: mysql  Ver 8.0.46-0ubuntu0.24.04.5 for Linux on x86_64 ((Ubuntu))
+
+--- memory ---
+               total        used        free      shared  buff/cache   available
+Mem:            62Gi        14Gi       828Mi       283Mi        48Gi        48Gi
+Swap:          4.0Gi          0B       4.0Gi
+
+--- disk ---
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/sda2      ext4  250G   95G  143G  40% /
+/dev/sda2      ext4  250G   95G  143G  40% /
+/dev/sda2      ext4  250G   95G  143G  40% /
+/dev/sda2      ext4  250G   95G  143G  40% /
+
+--- mysql service ---
+● mysql.service - MySQL Community Server
+     Loaded: loaded (/usr/lib/systemd/system/mysql.service; enabled; preset: enabled)
+     Active: active (running) since Tue 2026-12-01 13:46:01 CST; 1min 3s ago
+   Main PID: 7826 (mysqld)
+     Status: "Server is operational"
+      Tasks: 53 (limit: 71047)
+     Memory: 3.5G (peak: 3.5G)
+        CPU: 42.488s
+     CGroup: /system.slice/mysql.service
+             └─7826 /usr/sbin/mysqld
+
+Dec 01 13:45:53 Halllo-max-studio systemd[1]: Starting mysql.service - MySQL Community Server...
+Dec 01 13:46:01 Halllo-max-studio systemd[1]: Started mysql.service - MySQL Community Server.
+
+--- mysql service memory ---
+MemoryCurrent=3815526400
+MemoryPeak=3816808448
+CPUUsageNSec=42488780000
+
+--- block device ---
+NAME   TYPE   SIZE FSTYPE   MOUNTPOINTS                                MODEL
+loop0  loop     4K squashfs /snap/bare/5
+loop1  loop    74M squashfs /snap/core22/3129
+loop2  loop  66.8M squashfs /snap/core24/2124
+loop3  loop  66.8M squashfs /snap/core24/2307
+loop4  loop  66.8M squashfs
+loop5  loop  11.7M squashfs /snap/snap-store/1489
+loop6  loop   616M squashfs /snap/gnome-46-2404/177
+loop7  loop 262.2M squashfs /snap/firefox/8995
+loop8  loop 262.3M squashfs /snap/firefox/9036
+loop9  loop 531.4M squashfs /snap/gnome-42-2204/247
+loop10 loop 531.5M squashfs /snap/gnome-42-2204/263
+loop11 loop    74M squashfs /snap/core22/2987
+loop12 loop 614.5M squashfs
+loop13 loop  91.7M squashfs /snap/gtk-common-themes/1535
+loop14 loop   402M squashfs /snap/mesa-2404/1781
+loop15 loop   402M squashfs /snap/mesa-2404/1839
+loop16 loop  11.9M squashfs /snap/snap-store/1509
+loop17 loop  44.7M squashfs /snap/snapd/28254
+loop18 loop  12.7M squashfs /snap/firmware-updater/262
+loop19 loop  50.1M squashfs
+loop20 loop   828K squashfs /snap/snapd-desktop-integration/387
+loop21 loop   828K squashfs /snap/snapd-desktop-integration/391
+loop22 loop  20.2M squashfs /snap/typst/17
+loop23 loop  20.2M squashfs /snap/typst/19
+loop24 loop  32.5M squashfs /snap/snapd/28332
+loop25 loop   616M squashfs /snap/gnome-46-2404/184
+loop26 loop  12.7M squashfs /snap/firmware-updater/289
+sda    disk   256G                                                     QEMU HARDDISK
+├─sda1 part     1G vfat     /boot/efi
+└─sda2 part 254.9G ext4     /
+sr0    rom    5.9G iso9660  /media/halllo-max/Ubuntu 24.04.2 LTS amd64 QEMU DVD-ROM

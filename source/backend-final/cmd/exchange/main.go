@@ -1,16 +1,31 @@
 package main
 
 import (
+	"context"
 	"log"
 	"math/rand"
 	"time"
 
+	"github.com/anthdm/crypto-exchange/internal/account"
 	httpapi "github.com/anthdm/crypto-exchange/internal/gateway/http"
 	"github.com/anthdm/crypto-exchange/internal/simulator"
+	mysqlstorage "github.com/anthdm/crypto-exchange/internal/storage/mysql"
+	"github.com/anthdm/crypto-exchange/internal/user"
 )
 
 func main() {
-	go httpapi.StartServer()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	db, err := mysqlstorage.OpenFromEnv(ctx)
+	if err != nil {
+		log.Fatalf("open mysql: %v", err)
+	}
+	defer db.Close()
+
+	users := user.NewService(mysqlstorage.NewUserDAO(db))
+	accounts := account.NewService(mysqlstorage.NewAccountDAO(db))
+	go httpapi.StartServer(users, accounts)
 	time.Sleep(1 * time.Second)
 
 	c := simulator.NewClient()

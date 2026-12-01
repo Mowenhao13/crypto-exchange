@@ -1,0 +1,400 @@
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   416
+# Query_time: 0.107896  Lock_time: 0.107702 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.931885Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   429
+# Query_time: 0.107657  Lock_time: 0.107359 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.932519Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   423
+# Query_time: 0.108077  Lock_time: 0.107880 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.933108Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   430
+# Query_time: 0.108447  Lock_time: 0.108262 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.933752Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   426
+# Query_time: 0.109049  Lock_time: 0.108814 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.934279Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   400
+# Query_time: 0.109534  Lock_time: 0.109259 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.934849Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   415
+# Query_time: 0.109927  Lock_time: 0.109722 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.935361Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   428
+# Query_time: 0.110338  Lock_time: 0.110113 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.935862Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   433
+# Query_time: 0.109604  Lock_time: 0.109358 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.936397Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   435
+# Query_time: 0.110134  Lock_time: 0.109963 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.937008Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   414
+# Query_time: 0.110739  Lock_time: 0.110564 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.937602Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   405
+# Query_time: 0.111323  Lock_time: 0.111098 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.938176Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   438
+# Query_time: 0.111342  Lock_time: 0.111141 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.938710Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   434
+# Query_time: 0.111903  Lock_time: 0.111665 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.939312Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   421
+# Query_time: 0.112400  Lock_time: 0.112203 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.939884Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   431
+# Query_time: 0.112693  Lock_time: 0.112477 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.940411Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   432
+# Query_time: 0.113210  Lock_time: 0.113036 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.940936Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   437
+# Query_time: 0.113538  Lock_time: 0.113335 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.941421Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   427
+# Query_time: 0.113916  Lock_time: 0.113734 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.941941Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   425
+# Query_time: 0.114102  Lock_time: 0.113908 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.942417Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   436
+# Query_time: 0.114175  Lock_time: 0.114003 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:17.942937Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   439
+# Query_time: 0.114665  Lock_time: 0.114507 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110157;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:18.248270Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   440
+# Query_time: 0.195622  Lock_time: 0.000015 Rows_sent: 0  Rows_examined: 0
+SET timestamp=1796110158;
+TRUNCATE TABLE account_reservations;
+# Time: 2026-12-01T07:29:21.452104Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   440
+# Query_time: 0.614203  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: 0
+SET timestamp=1796110160;
+COMMIT;
+# Time: 2026-12-01T07:29:51.859012Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   443
+# Query_time: 0.295348  Lock_time: 0.000002 Rows_sent: 0  Rows_examined: 0
+SET timestamp=1796110191;
+INSERT INTO users (
+			user_id, username, email, password_hash, status, created_at
+		) VALUES (1, 'concurrent_trader', 'concurrent-trader@example.com', '$2a$10$BKZMVxEyE.FAnwFYg5t81.yNor0z9iibagTdFETVZ5Dr83v99RSyC', 1, 1796110191563);
+# Time: 2026-12-01T07:29:51.993227Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   458
+# Query_time: 0.102398  Lock_time: 0.102198 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:51.997515Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   467
+# Query_time: 0.106526  Lock_time: 0.106320 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:51.998010Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   476
+# Query_time: 0.105567  Lock_time: 0.105363 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:51.998547Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   477
+# Query_time: 0.105576  Lock_time: 0.105407 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:51.999193Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   472
+# Query_time: 0.106131  Lock_time: 0.105873 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:51.999712Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   475
+# Query_time: 0.106515  Lock_time: 0.106331 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.000286Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   479
+# Query_time: 0.106977  Lock_time: 0.106775 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.000918Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   471
+# Query_time: 0.107520  Lock_time: 0.107338 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.001522Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   466
+# Query_time: 0.108044  Lock_time: 0.107828 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.002002Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   490
+# Query_time: 0.108377  Lock_time: 0.108210 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.002519Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   481
+# Query_time: 0.108801  Lock_time: 0.108570 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.003218Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   480
+# Query_time: 0.109514  Lock_time: 0.109193 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.003824Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   484
+# Query_time: 0.108889  Lock_time: 0.108685 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.004427Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   491
+# Query_time: 0.109333  Lock_time: 0.109120 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.005045Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   492
+# Query_time: 0.109830  Lock_time: 0.109660 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.005590Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   488
+# Query_time: 0.110359  Lock_time: 0.110164 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.006213Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   478
+# Query_time: 0.110932  Lock_time: 0.110698 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.006742Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   485
+# Query_time: 0.111109  Lock_time: 0.110929 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.007344Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   456
+# Query_time: 0.111715  Lock_time: 0.111525 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.007931Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   487
+# Query_time: 0.112268  Lock_time: 0.112077 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.008542Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   482
+# Query_time: 0.112897  Lock_time: 0.112675 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.009053Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   469
+# Query_time: 0.113384  Lock_time: 0.113187 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.009583Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   470
+# Query_time: 0.113906  Lock_time: 0.113687 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.010121Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   474
+# Query_time: 0.114397  Lock_time: 0.114182 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.010614Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   486
+# Query_time: 0.114907  Lock_time: 0.114576 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;
+# Time: 2026-12-01T07:29:52.011114Z
+# User@Host: crypto_exchange[crypto_exchange] @ localhost [127.0.0.1]  Id:   489
+# Query_time: 0.115128  Lock_time: 0.114973 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1796110191;
+SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 1 AND currency = 'USDT'
+		FOR UPDATE;

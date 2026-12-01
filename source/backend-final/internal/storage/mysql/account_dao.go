@@ -1,0 +1,733 @@
+package mysqlstorage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+
+	"github.com/anthdm/crypto-exchange/internal/account"
+	"github.com/jmoiron/sqlx"
+)
+
+type AccountDAO struct {
+	db *sqlx.DB
+}
+
+type balanceRow struct {
+	UserID    int64  `db:"user_id"`
+	Currency  string `db:"currency"`
+	Available int64  `db:"available"`
+	Frozen    int64  `db:"frozen"`
+	UpdatedAt int64  `db:"updated_at"`
+}
+
+type reservationRow struct {
+	UserID    int64  `db:"user_id"`
+	Currency  string `db:"currency"`
+	Amount    int64  `db:"amount"`
+	Remaining int64  `db:"remaining"`
+}
+
+type settlementRow struct {
+	ToUserID int64 `db:"to_user_id"`
+	Amount   int64 `db:"amount"`
+}
+
+type tradeSettlementRow struct {
+	Reference               string `db:"reference"`
+	BuyerUserID             int64  `db:"buyer_user_id"`
+	SellerUserID            int64  `db:"seller_user_id"`
+	BuyerQuoteReservationID string `db:"buyer_quote_reservation_id"`
+	SellerBaseReservationID string `db:"seller_base_reservation_id"`
+	BaseCurrency            string `db:"base_currency"`
+	QuoteCurrency           string `db:"quote_currency"`
+	BaseAmount              int64  `db:"base_amount"`
+	QuoteAmount             int64  `db:"quote_amount"`
+}
+
+type assetKey struct {
+	userID   int64
+	currency string
+}
+
+type ledgerRow struct {
+	ID             int64  `db:"id"`
+	Reference      string `db:"reference"`
+	ReservationID  string `db:"reservation_id"`
+	Kind           string `db:"kind"`
+	UserID         int64  `db:"user_id"`
+	Currency       string `db:"currency"`
+	AvailableDelta int64  `db:"available_delta"`
+	FrozenDelta    int64  `db:"frozen_delta"`
+	CreatedAt      int64  `db:"created_at"`
+}
+
+func NewAccountDAO(db *sqlx.DB) *AccountDAO {
+	return &AccountDAO{db: db}
+}
+
+func (d *AccountDAO) EnsureAccount(ctx context.Context, userID int64, currency string, updatedAt int64) (account.BalanceSnapshot, error) {
+	const query = `
+		INSERT INTO user_assets (user_id, currency, available, frozen, updated_at)
+		VALUES (?, ?, 0, 0, ?)
+		ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)`
+	if _, err := d.db.ExecContext(ctx, query, userID, currency, updatedAt); err != nil {
+		return account.BalanceSnapshot{}, fmt.Errorf("ensure account: %w", err)
+	}
+	return d.Balance(ctx, userID, currency)
+}
+
+func (d *AccountDAO) Deposit(ctx context.Context, userID int64, currency string, amount account.Amount, createdAt int64) (account.BalanceSnapshot, error) {
+	var balance account.BalanceSnapshot
+	err := withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
+		current, err := getBalanceForUpdate(ctx, tx, userID, currency)
+		if err != nil {
+			return err
+		}
+		if current.Available > math.MaxInt64-amount {
+			return account.ErrAmountOverflow
+		}
+		current.Available += amount
+		current.UpdatedAt = createdAt
+		if err := updateBalance(ctx, tx, current); err != nil {
+			return err
+		}
+		if err := insertLedgerEntry(ctx, tx, account.LedgerEntry{
+			Reference:      "deposit",
+			Kind:           account.EntryDeposit,
+			UserID:         userID,
+			Currency:       currency,
+			AvailableDelta: amount,
+			CreatedAt:      createdAt,
+		}); err != nil {
+			return err
+		}
+		balance = current
+		return nil
+	})
+	return balance, err
+}
+
+func (d *AccountDAO) Balance(ctx context.Context, userID int64, currency string) (account.BalanceSnapshot, error) {
+	var row balanceRow
+	const query = `
+		SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = ? AND currency = ?`
+	if err := d.db.GetContext(ctx, &row, query, userID, currency); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return account.BalanceSnapshot{}, account.ErrAccountNotFound
+		}
+		return account.BalanceSnapshot{}, fmt.Errorf("get account balance: %w", err)
+	}
+	return row.balance(), nil
+}
+
+func (d *AccountDAO) ListBalances(ctx context.Context, userID int64) ([]account.BalanceSnapshot, error) {
+	const query = `
+		SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = ?
+		ORDER BY currency`
+	var rows []balanceRow
+	if err := d.db.SelectContext(ctx, &rows, query, userID); err != nil {
+		return nil, fmt.Errorf("list account balances: %w", err)
+	}
+	balances := make([]account.BalanceSnapshot, len(rows))
+	for i, row := range rows {
+		balances[i] = row.balance()
+	}
+	return balances, nil
+}
+
+func (d *AccountDAO) Reserve(ctx context.Context, reservationID string, userID int64, currency string, amount account.Amount, createdAt int64) error {
+	err := withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
+		existing, err := getReservationForUpdate(ctx, tx, reservationID)
+		if err == nil {
+			if existing.UserID == userID && existing.Currency == currency && existing.Amount == int64(amount) {
+				return nil
+			}
+			return account.ErrReservationConflict
+		}
+		if !errors.Is(err, account.ErrReservationNotFound) {
+			return err
+		}
+
+		balance, err := getBalanceForUpdate(ctx, tx, userID, currency)
+		if err != nil {
+			return err
+		}
+		if balance.Available < amount {
+			return account.ErrInsufficientFunds
+		}
+		if balance.Frozen > math.MaxInt64-amount {
+			return account.ErrAmountOverflow
+		}
+
+		balance.Available -= amount
+		balance.Frozen += amount
+		balance.UpdatedAt = createdAt
+		if err := updateBalance(ctx, tx, balance); err != nil {
+			return err
+		}
+		const insertReservation = `
+			INSERT INTO account_reservations (
+				reservation_id, user_id, currency, amount, remaining, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, insertReservation,
+			reservationID, userID, currency, amount, amount, createdAt, createdAt,
+		); err != nil {
+			return err
+		}
+		return insertLedgerEntry(ctx, tx, account.LedgerEntry{
+			Reference:      reservationID,
+			ReservationID:  reservationID,
+			Kind:           account.EntryReserve,
+			UserID:         userID,
+			Currency:       currency,
+			AvailableDelta: -amount,
+			FrozenDelta:    amount,
+			CreatedAt:      createdAt,
+		})
+	})
+	if !isDuplicateEntry(err) {
+		return err
+	}
+
+	existing, lookupErr := d.reservation(ctx, reservationID)
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if existing.UserID == userID && existing.Currency == currency && existing.Amount == int64(amount) {
+		return nil
+	}
+	return account.ErrReservationConflict
+}
+
+func (d *AccountDAO) ReleaseReservation(ctx context.Context, reservationID string, createdAt int64) (account.Amount, error) {
+	var released account.Amount
+	err := withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
+		reservation, err := getReservationForUpdate(ctx, tx, reservationID)
+		if err != nil {
+			return err
+		}
+		balance, err := getBalanceForUpdate(ctx, tx, reservation.UserID, reservation.Currency)
+		if err != nil {
+			return err
+		}
+		released = account.Amount(reservation.Remaining)
+		if balance.Available > math.MaxInt64-released {
+			return account.ErrAmountOverflow
+		}
+		balance.Frozen -= released
+		balance.Available += released
+		balance.UpdatedAt = createdAt
+		if err := updateBalance(ctx, tx, balance); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM account_reservations WHERE reservation_id = ?`, reservationID); err != nil {
+			return err
+		}
+		if released == 0 {
+			return nil
+		}
+		return insertLedgerEntry(ctx, tx, account.LedgerEntry{
+			Reference:      reservationID,
+			ReservationID:  reservationID,
+			Kind:           account.EntryRelease,
+			UserID:         reservation.UserID,
+			Currency:       reservation.Currency,
+			AvailableDelta: released,
+			FrozenDelta:    -released,
+			CreatedAt:      createdAt,
+		})
+	})
+	return released, err
+}
+
+func (d *AccountDAO) SettleReservation(ctx context.Context, reference, reservationID string, toUserID int64, amount account.Amount, createdAt int64) error {
+	return withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
+		const settlementQuery = `
+			SELECT to_user_id, amount
+			FROM account_settlements
+			WHERE reference = ? AND reservation_id = ?
+			FOR UPDATE`
+		var existing settlementRow
+		err := tx.GetContext(ctx, &existing, settlementQuery, reference, reservationID)
+		if err == nil {
+			if existing.ToUserID == toUserID && existing.Amount == int64(amount) {
+				return nil
+			}
+			return account.ErrSettlementConflict
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		reservation, err := getReservationForUpdate(ctx, tx, reservationID)
+		if err != nil {
+			return err
+		}
+		if reservation.Remaining < int64(amount) {
+			return account.ErrInsufficientFunds
+		}
+
+		fromBalance, toBalance, err := lockSettlementBalances(ctx, tx, reservation, toUserID)
+		if err != nil {
+			return err
+		}
+		if toBalance.Available > math.MaxInt64-amount {
+			return account.ErrAmountOverflow
+		}
+
+		if reservation.UserID == toUserID {
+			toBalance.Frozen -= amount
+			toBalance.Available += amount
+			toBalance.UpdatedAt = createdAt
+			if err := updateBalance(ctx, tx, toBalance); err != nil {
+				return err
+			}
+		} else {
+			fromBalance.Frozen -= amount
+			fromBalance.UpdatedAt = createdAt
+			toBalance.Available += amount
+			toBalance.UpdatedAt = createdAt
+			if err := updateBalance(ctx, tx, fromBalance); err != nil {
+				return err
+			}
+			if err := updateBalance(ctx, tx, toBalance); err != nil {
+				return err
+			}
+		}
+
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE account_reservations SET remaining = remaining - ?, updated_at = ? WHERE reservation_id = ?`,
+			amount, createdAt, reservationID,
+		); err != nil {
+			return err
+		}
+		const insertSettlement = `
+			INSERT INTO account_settlements (
+				reference, reservation_id, to_user_id, currency, amount, created_at
+			) VALUES (?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, insertSettlement,
+			reference, reservationID, toUserID, reservation.Currency, amount, createdAt,
+		); err != nil {
+			return err
+		}
+		if err := insertLedgerEntry(ctx, tx, account.LedgerEntry{
+			Reference:     reference,
+			ReservationID: reservationID,
+			Kind:          account.EntrySettlementDebit,
+			UserID:        reservation.UserID,
+			Currency:      reservation.Currency,
+			FrozenDelta:   -amount,
+			CreatedAt:     createdAt,
+		}); err != nil {
+			return err
+		}
+		return insertLedgerEntry(ctx, tx, account.LedgerEntry{
+			Reference:      reference,
+			ReservationID:  reservationID,
+			Kind:           account.EntrySettlementCredit,
+			UserID:         toUserID,
+			Currency:       reservation.Currency,
+			AvailableDelta: amount,
+			CreatedAt:      createdAt,
+		})
+	})
+}
+
+func (d *AccountDAO) SettleTrade(ctx context.Context, settlement account.TradeSettlement, createdAt int64) error {
+	return withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
+		existing, err := getTradeSettlementForUpdate(ctx, tx, settlement.Reference)
+		if err == nil {
+			if existing.matches(settlement) {
+				return nil
+			}
+			return account.ErrSettlementConflict
+		}
+		if !errors.Is(err, account.ErrSettlementNotFound) {
+			return err
+		}
+
+		reservations, err := lockTradeReservations(
+			ctx,
+			tx,
+			settlement.BuyerQuoteReservationID,
+			settlement.SellerBaseReservationID,
+		)
+		if err != nil {
+			return err
+		}
+		buyerQuoteReservation := reservations[settlement.BuyerQuoteReservationID]
+		sellerBaseReservation := reservations[settlement.SellerBaseReservationID]
+		if buyerQuoteReservation.UserID != settlement.BuyerUserID ||
+			buyerQuoteReservation.Currency != settlement.QuoteCurrency ||
+			buyerQuoteReservation.Remaining < int64(settlement.QuoteAmount) {
+			return account.ErrReservationConflict
+		}
+		if sellerBaseReservation.UserID != settlement.SellerUserID ||
+			sellerBaseReservation.Currency != settlement.BaseCurrency ||
+			sellerBaseReservation.Remaining < int64(settlement.BaseAmount) {
+			return account.ErrReservationConflict
+		}
+
+		keys := []assetKey{
+			{userID: settlement.BuyerUserID, currency: settlement.QuoteCurrency},
+			{userID: settlement.SellerUserID, currency: settlement.QuoteCurrency},
+			{userID: settlement.SellerUserID, currency: settlement.BaseCurrency},
+			{userID: settlement.BuyerUserID, currency: settlement.BaseCurrency},
+		}
+		balances, err := lockTradeBalances(ctx, tx, keys)
+		if err != nil {
+			return err
+		}
+		buyerQuote := balances[assetKey{userID: settlement.BuyerUserID, currency: settlement.QuoteCurrency}]
+		sellerQuote := balances[assetKey{userID: settlement.SellerUserID, currency: settlement.QuoteCurrency}]
+		sellerBase := balances[assetKey{userID: settlement.SellerUserID, currency: settlement.BaseCurrency}]
+		buyerBase := balances[assetKey{userID: settlement.BuyerUserID, currency: settlement.BaseCurrency}]
+
+		if settlement.BuyerUserID == settlement.SellerUserID {
+			if buyerQuote.Frozen < settlement.QuoteAmount || sellerBase.Frozen < settlement.BaseAmount {
+				return account.ErrInsufficientFrozen
+			}
+			if buyerQuote.Available > math.MaxInt64-settlement.QuoteAmount ||
+				buyerBase.Available > math.MaxInt64-settlement.BaseAmount {
+				return account.ErrAmountOverflow
+			}
+			buyerQuote.Frozen -= settlement.QuoteAmount
+			buyerQuote.Available += settlement.QuoteAmount
+			buyerQuote.UpdatedAt = createdAt
+			sellerBase.Frozen -= settlement.BaseAmount
+			sellerBase.Available += settlement.BaseAmount
+			sellerBase.UpdatedAt = createdAt
+			if err := updateBalance(ctx, tx, buyerQuote); err != nil {
+				return err
+			}
+			if err := updateBalance(ctx, tx, sellerBase); err != nil {
+				return err
+			}
+		} else {
+			if buyerQuote.Frozen < settlement.QuoteAmount {
+				return account.ErrInsufficientFrozen
+			}
+			if sellerBase.Frozen < settlement.BaseAmount {
+				return account.ErrInsufficientFrozen
+			}
+			if sellerQuote.Available > math.MaxInt64-settlement.QuoteAmount ||
+				buyerBase.Available > math.MaxInt64-settlement.BaseAmount {
+				return account.ErrAmountOverflow
+			}
+			buyerQuote.Frozen -= settlement.QuoteAmount
+			buyerQuote.UpdatedAt = createdAt
+			sellerQuote.Available += settlement.QuoteAmount
+			sellerQuote.UpdatedAt = createdAt
+			sellerBase.Frozen -= settlement.BaseAmount
+			sellerBase.UpdatedAt = createdAt
+			buyerBase.Available += settlement.BaseAmount
+			buyerBase.UpdatedAt = createdAt
+			for _, balance := range []account.BalanceSnapshot{
+				buyerQuote,
+				sellerQuote,
+				sellerBase,
+				buyerBase,
+			} {
+				if err := updateBalance(ctx, tx, balance); err != nil {
+					return err
+				}
+			}
+		}
+
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE account_reservations SET remaining = remaining - ?, updated_at = ? WHERE reservation_id = ?`,
+			settlement.QuoteAmount, createdAt, settlement.BuyerQuoteReservationID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE account_reservations SET remaining = remaining - ?, updated_at = ? WHERE reservation_id = ?`,
+			settlement.BaseAmount, createdAt, settlement.SellerBaseReservationID,
+		); err != nil {
+			return err
+		}
+
+		const insertTradeSettlement = `
+			INSERT INTO trade_settlements (
+				reference, buyer_user_id, seller_user_id,
+				buyer_quote_reservation_id, seller_base_reservation_id,
+				base_currency, quote_currency, base_amount, quote_amount, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, insertTradeSettlement,
+			settlement.Reference,
+			settlement.BuyerUserID,
+			settlement.SellerUserID,
+			settlement.BuyerQuoteReservationID,
+			settlement.SellerBaseReservationID,
+			settlement.BaseCurrency,
+			settlement.QuoteCurrency,
+			settlement.BaseAmount,
+			settlement.QuoteAmount,
+			createdAt,
+		); err != nil {
+			return err
+		}
+
+		entries := []account.LedgerEntry{
+			{
+				Reference:     settlement.Reference,
+				ReservationID: settlement.BuyerQuoteReservationID,
+				Kind:          account.EntrySettlementDebit,
+				UserID:        settlement.BuyerUserID,
+				Currency:      settlement.QuoteCurrency,
+				FrozenDelta:   -settlement.QuoteAmount,
+			},
+			{
+				Reference:      settlement.Reference,
+				ReservationID:  settlement.BuyerQuoteReservationID,
+				Kind:           account.EntrySettlementCredit,
+				UserID:         settlement.SellerUserID,
+				Currency:       settlement.QuoteCurrency,
+				AvailableDelta: settlement.QuoteAmount,
+			},
+			{
+				Reference:     settlement.Reference,
+				ReservationID: settlement.SellerBaseReservationID,
+				Kind:          account.EntrySettlementDebit,
+				UserID:        settlement.SellerUserID,
+				Currency:      settlement.BaseCurrency,
+				FrozenDelta:   -settlement.BaseAmount,
+			},
+			{
+				Reference:      settlement.Reference,
+				ReservationID:  settlement.SellerBaseReservationID,
+				Kind:           account.EntrySettlementCredit,
+				UserID:         settlement.BuyerUserID,
+				Currency:       settlement.BaseCurrency,
+				AvailableDelta: settlement.BaseAmount,
+			},
+		}
+		for _, entry := range entries {
+			entry.CreatedAt = createdAt
+			if err := insertLedgerEntry(ctx, tx, entry); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (d *AccountDAO) Ledger(ctx context.Context) ([]account.LedgerEntry, error) {
+	const query = `
+		SELECT id, reference, reservation_id, kind, user_id, currency,
+		       available_delta, frozen_delta, created_at
+		FROM ledger_entries
+		ORDER BY id`
+	var rows []ledgerRow
+	if err := d.db.SelectContext(ctx, &rows, query); err != nil {
+		return nil, fmt.Errorf("list ledger entries: %w", err)
+	}
+	entries := make([]account.LedgerEntry, len(rows))
+	for i, row := range rows {
+		entries[i] = account.LedgerEntry{
+			ID:             row.ID,
+			Reference:      row.Reference,
+			ReservationID:  row.ReservationID,
+			Kind:           account.EntryKind(row.Kind),
+			UserID:         row.UserID,
+			Currency:       row.Currency,
+			AvailableDelta: account.Amount(row.AvailableDelta),
+			FrozenDelta:    account.Amount(row.FrozenDelta),
+			CreatedAt:      row.CreatedAt,
+		}
+	}
+	return entries, nil
+}
+
+func (d *AccountDAO) reservation(ctx context.Context, reservationID string) (reservationRow, error) {
+	const query = `
+		SELECT user_id, currency, amount, remaining
+		FROM account_reservations
+		WHERE reservation_id = ?`
+	var row reservationRow
+	if err := d.db.GetContext(ctx, &row, query, reservationID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return reservationRow{}, account.ErrReservationNotFound
+		}
+		return reservationRow{}, err
+	}
+	return row, nil
+}
+
+func (r balanceRow) balance() account.BalanceSnapshot {
+	return account.BalanceSnapshot{
+		UserID:    r.UserID,
+		Currency:  r.Currency,
+		Available: account.Amount(r.Available),
+		Frozen:    account.Amount(r.Frozen),
+		UpdatedAt: r.UpdatedAt,
+	}
+}
+
+func getBalanceForUpdate(ctx context.Context, tx *sqlx.Tx, userID int64, currency string) (account.BalanceSnapshot, error) {
+	const query = `
+		SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = ? AND currency = ?
+		FOR UPDATE`
+	var row balanceRow
+	if err := tx.GetContext(ctx, &row, query, userID, currency); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return account.BalanceSnapshot{}, account.ErrAccountNotFound
+		}
+		return account.BalanceSnapshot{}, err
+	}
+	return row.balance(), nil
+}
+
+func getReservationForUpdate(ctx context.Context, tx *sqlx.Tx, reservationID string) (reservationRow, error) {
+	const query = `
+		SELECT user_id, currency, amount, remaining
+		FROM account_reservations
+		WHERE reservation_id = ?
+		FOR UPDATE`
+	var row reservationRow
+	if err := tx.GetContext(ctx, &row, query, reservationID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return reservationRow{}, account.ErrReservationNotFound
+		}
+		return reservationRow{}, err
+	}
+	return row, nil
+}
+
+func updateBalance(ctx context.Context, tx *sqlx.Tx, balance account.BalanceSnapshot) error {
+	const query = `
+		UPDATE user_assets
+		SET available = ?, frozen = ?, updated_at = ?
+		WHERE user_id = ? AND currency = ?`
+	if _, err := tx.ExecContext(ctx, query,
+		balance.Available, balance.Frozen, balance.UpdatedAt, balance.UserID, balance.Currency,
+	); err != nil {
+		return fmt.Errorf("update account balance: %w", err)
+	}
+	return nil
+}
+
+func insertLedgerEntry(ctx context.Context, tx *sqlx.Tx, entry account.LedgerEntry) error {
+	const query = `
+		INSERT INTO ledger_entries (
+			reference, reservation_id, kind, user_id, currency,
+			available_delta, frozen_delta, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	if _, err := tx.ExecContext(ctx, query,
+		entry.Reference,
+		entry.ReservationID,
+		entry.Kind,
+		entry.UserID,
+		entry.Currency,
+		entry.AvailableDelta,
+		entry.FrozenDelta,
+		entry.CreatedAt,
+	); err != nil {
+		return fmt.Errorf("insert ledger entry: %w", err)
+	}
+	return nil
+}
+
+func lockSettlementBalances(ctx context.Context, tx *sqlx.Tx, reservation reservationRow, toUserID int64) (account.BalanceSnapshot, account.BalanceSnapshot, error) {
+	if reservation.UserID == toUserID {
+		balance, err := getBalanceForUpdate(ctx, tx, toUserID, reservation.Currency)
+		return balance, balance, err
+	}
+
+	var fromBalance account.BalanceSnapshot
+	var toBalance account.BalanceSnapshot
+	var err error
+	if reservation.UserID < toUserID {
+		fromBalance, err = getBalanceForUpdate(ctx, tx, reservation.UserID, reservation.Currency)
+		if err != nil {
+			return account.BalanceSnapshot{}, account.BalanceSnapshot{}, err
+		}
+		toBalance, err = getBalanceForUpdate(ctx, tx, toUserID, reservation.Currency)
+	} else {
+		toBalance, err = getBalanceForUpdate(ctx, tx, toUserID, reservation.Currency)
+		if err != nil {
+			return account.BalanceSnapshot{}, account.BalanceSnapshot{}, err
+		}
+		fromBalance, err = getBalanceForUpdate(ctx, tx, reservation.UserID, reservation.Currency)
+	}
+	return fromBalance, toBalance, err
+}
+
+func getTradeSettlementForUpdate(ctx context.Context, tx *sqlx.Tx, reference string) (tradeSettlementRow, error) {
+	const query = `
+		SELECT reference, buyer_user_id, seller_user_id,
+		       buyer_quote_reservation_id, seller_base_reservation_id,
+		       base_currency, quote_currency, base_amount, quote_amount
+		FROM trade_settlements
+		WHERE reference = ?
+		FOR UPDATE`
+	var row tradeSettlementRow
+	if err := tx.GetContext(ctx, &row, query, reference); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return tradeSettlementRow{}, account.ErrSettlementNotFound
+		}
+		return tradeSettlementRow{}, err
+	}
+	return row, nil
+}
+
+func lockTradeReservations(ctx context.Context, tx *sqlx.Tx, reservationIDs ...string) (map[string]reservationRow, error) {
+	sortedIDs := append([]string(nil), reservationIDs...)
+	sort.Strings(sortedIDs)
+	reservations := make(map[string]reservationRow, len(sortedIDs))
+	for _, reservationID := range sortedIDs {
+		if _, ok := reservations[reservationID]; ok {
+			continue
+		}
+		reservation, err := getReservationForUpdate(ctx, tx, reservationID)
+		if err != nil {
+			return nil, err
+		}
+		reservations[reservationID] = reservation
+	}
+	return reservations, nil
+}
+
+func lockTradeBalances(ctx context.Context, tx *sqlx.Tx, keys []assetKey) (map[assetKey]account.BalanceSnapshot, error) {
+	sortedKeys := append([]assetKey(nil), keys...)
+	sort.Slice(sortedKeys, func(i, j int) bool {
+		if sortedKeys[i].userID == sortedKeys[j].userID {
+			return sortedKeys[i].currency < sortedKeys[j].currency
+		}
+		return sortedKeys[i].userID < sortedKeys[j].userID
+	})
+
+	balances := make(map[assetKey]account.BalanceSnapshot, len(sortedKeys))
+	for _, key := range sortedKeys {
+		if _, ok := balances[key]; ok {
+			continue
+		}
+		balance, err := getBalanceForUpdate(ctx, tx, key.userID, key.currency)
+		if err != nil {
+			return nil, err
+		}
+		balances[key] = balance
+	}
+	return balances, nil
+}
+
+func (r tradeSettlementRow) matches(settlement account.TradeSettlement) bool {
+	return r.BuyerUserID == settlement.BuyerUserID &&
+		r.SellerUserID == settlement.SellerUserID &&
+		r.BuyerQuoteReservationID == settlement.BuyerQuoteReservationID &&
+		r.SellerBaseReservationID == settlement.SellerBaseReservationID &&
+		r.BaseCurrency == settlement.BaseCurrency &&
+		r.QuoteCurrency == settlement.QuoteCurrency &&
+		r.BaseAmount == int64(settlement.BaseAmount) &&
+		r.QuoteAmount == int64(settlement.QuoteAmount)
+}

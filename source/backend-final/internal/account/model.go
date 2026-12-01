@@ -205,5 +205,6 @@ var (
 	ErrInvalidReference    = errors.New("settlement reference is required")
 	ErrReservationNotFound = errors.New("reservation not found")
 	ErrReservationConflict = errors.New("reservation already exists with different terms")
+	ErrSettlementNotFound  = errors.New("settlement not found")
 	ErrSettlementConflict  = errors.New("settlement reference already exists with different terms")
 )

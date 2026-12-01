@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/big"
@@ -52,6 +53,7 @@ func tradeSettlementReference(market Market, trade engine.TradeEvent) string {
 }
 
 func (ex *Exchange) reserveOrderFunds(
+	ctx context.Context,
 	market Market,
 	orderType OrderType,
 	price float64,
@@ -94,45 +96,49 @@ func (ex *Exchange) reserveOrderFunds(
 		return "", err
 	}
 
-	if _, err := ex.accounts.EnsureAccount(order.UserID, assets.Base); err != nil {
+	if _, err := ex.accounts.EnsureAccount(ctx, order.UserID, assets.Base); err != nil {
 		return "", err
 	}
-	if _, err := ex.accounts.EnsureAccount(order.UserID, assets.Quote); err != nil {
+	if _, err := ex.accounts.EnsureAccount(ctx, order.UserID, assets.Quote); err != nil {
 		return "", err
 	}
 
 	reservationID := orderReservationID(order.ID)
-	if err := ex.accounts.Reserve(reservationID, order.UserID, currency, amount); err != nil {
+	if err := ex.accounts.Reserve(ctx, reservationID, order.UserID, currency, amount); err != nil {
 		return "", err
 	}
 	return reservationID, nil
 }
 
-func (ex *Exchange) releaseOrderReservation(reservationID string) (account.Amount, error) {
+func (ex *Exchange) releaseOrderReservation(ctx context.Context, reservationID string) (account.Amount, error) {
 	if strings.TrimSpace(reservationID) == "" {
 		return 0, nil
 	}
-	return ex.accounts.ReleaseReservation(reservationID)
+	return ex.accounts.ReleaseReservation(ctx, reservationID)
 }
 
-func (ex *Exchange) releaseReservationAfterFailure(reservationID string) {
-	if _, err := ex.releaseOrderReservation(reservationID); err != nil {
+func (ex *Exchange) releaseReservationAfterFailure(ctx context.Context, reservationID string) {
+	if _, err := ex.releaseOrderReservation(ctx, reservationID); err != nil {
 		logrus.WithError(err).WithField("reservationID", reservationID).Error("failed to release rejected order reservation")
 	}
 }
 
-func (ex *Exchange) seedDemoAccounts() {
+func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
 	const demoAmount = account.Amount(1_000_000_000_000_000)
 	for _, userID := range []int64{7, 8, 666} {
 		for _, currency := range []string{assetETH, assetUSDT} {
-			if _, err := ex.accounts.EnsureAccount(userID, currency); err != nil {
+			balance, err := ex.accounts.EnsureAccount(ctx, userID, currency)
+			if err != nil {
 				logrus.WithError(err).WithFields(logrus.Fields{
 					"userID":   userID,
 					"currency": currency,
 				}).Error("failed to create demo account")
 				continue
 			}
-			if _, err := ex.accounts.Deposit(userID, currency, demoAmount); err != nil {
+			if balance.Total() > 0 {
+				continue
+			}
+			if _, err := ex.accounts.Deposit(ctx, userID, currency, demoAmount); err != nil {
 				logrus.WithError(err).WithFields(logrus.Fields{
 					"userID":   userID,
 					"currency": currency,

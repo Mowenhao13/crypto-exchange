@@ -25,10 +25,10 @@ func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.EnsureAccount(user.ID, assetUSDT); err != nil {
+	if _, err := ex.accounts.EnsureAccount(context.Background(), user.ID, assetUSDT); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.Deposit(user.ID, assetUSDT, 1_000_000_000); err != nil {
+	if _, err := ex.accounts.Deposit(context.Background(), user.ID, assetUSDT, 1_000_000_000); err != nil {
 		t.Fatal(err)
 	}
 
@@ -82,10 +82,10 @@ func TestLimitOrderRejectsInsufficientFrozenFunds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.EnsureAccount(user.ID, assetUSDT); err != nil {
+	if _, err := ex.accounts.EnsureAccount(context.Background(), user.ID, assetUSDT); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.Deposit(user.ID, assetUSDT, 100); err != nil {
+	if _, err := ex.accounts.Deposit(context.Background(), user.ID, assetUSDT, 100); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,16 +126,16 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.EnsureAccount(seller.ID, assetETH); err != nil {
+	if _, err := ex.accounts.EnsureAccount(context.Background(), seller.ID, assetETH); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.Deposit(seller.ID, assetETH, 200_000_000); err != nil {
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 200_000_000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.EnsureAccount(buyer.ID, assetUSDT); err != nil {
+	if _, err := ex.accounts.EnsureAccount(context.Background(), buyer.ID, assetUSDT); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.Deposit(buyer.ID, assetUSDT, 200_000_000); err != nil {
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 200_000_000); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,16 +199,16 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.EnsureAccount(seller.ID, assetETH); err != nil {
+	if _, err := ex.accounts.EnsureAccount(context.Background(), seller.ID, assetETH); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.Deposit(seller.ID, assetETH, 200_000_000); err != nil {
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 200_000_000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.EnsureAccount(buyer.ID, assetUSDT); err != nil {
+	if _, err := ex.accounts.EnsureAccount(context.Background(), buyer.ID, assetUSDT); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ex.accounts.Deposit(buyer.ID, assetUSDT, 200_000_000); err != nil {
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 200_000_000); err != nil {
 		t.Fatal(err)
 	}
 
@@ -271,7 +271,7 @@ func newOrderTestExchange(t *testing.T) *Exchange {
 
 func mustHTTPBalance(t *testing.T, ex *Exchange, userID int64, currency string) account.BalanceSnapshot {
 	t.Helper()
-	balance, err := ex.accounts.Balance(userID, currency)
+	balance, err := ex.accounts.Balance(context.Background(), userID, currency)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS trade_settlements (
+    reference VARCHAR(128) PRIMARY KEY,
+    buyer_user_id BIGINT NOT NULL,
+    seller_user_id BIGINT NOT NULL,
+    buyer_quote_reservation_id VARCHAR(128) NOT NULL,
+    seller_base_reservation_id VARCHAR(128) NOT NULL,
+    base_currency VARCHAR(16) NOT NULL,
+    quote_currency VARCHAR(16) NOT NULL,
+    base_amount DECIMAL(36, 0) NOT NULL,
+    quote_amount DECIMAL(36, 0) NOT NULL,
+    created_at BIGINT NOT NULL,
+    KEY idx_trade_settlements_buyer (buyer_user_id),
+    KEY idx_trade_settlements_seller (seller_user_id),
+    KEY idx_trade_settlements_buyer_reservation (buyer_quote_reservation_id),
+    KEY idx_trade_settlements_seller_reservation (seller_base_reservation_id),
+    CONSTRAINT fk_trade_settlements_buyer FOREIGN KEY (buyer_user_id) REFERENCES users (user_id),
+    CONSTRAINT fk_trade_settlements_seller FOREIGN KEY (seller_user_id) REFERENCES users (user_id),
+    CONSTRAINT chk_trade_settlements_base_amount CHECK (base_amount > 0),
+    CONSTRAINT chk_trade_settlements_quote_amount CHECK (quote_amount > 0)
+) ENGINE=InnoDB;

@@ -1,0 +1,5 @@
+=== RUN   TestUserAndAccountDAOs
+--- PASS: TestUserAndAccountDAOs (2.60s)
+=== RUN   TestConcurrentReservationsNeverOverdrawInMySQL
+--- PASS: TestConcurrentReservationsNeverOverdrawInMySQL (1.50s)
+PASS

@@ -75,7 +75,7 @@ type (
 	}
 )
 
-func StartServer() {
+func StartServer(users *userservice.Service, accounts *account.Service) {
 	e := echo.New()
 	e.HTTPErrorHandler = httpErrorHandler
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
@@ -94,7 +94,7 @@ func StartServer() {
 		log.Fatal(err)
 	}
 
-	ex, err := NewExchange(exchangePrivateKey, client)
+	ex, err := NewExchange(exchangePrivateKey, client, users, accounts)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func StartServer() {
 	ex.registerUser("829e924fdf021ba3dbbc4225edfece9aca04b929d6e75613329ca6f1d31c0bb4", 8)
 	ex.registerUser("a453611d9419d0e56f499079478fd72c37b251a94bfde4d19872c44cf65386e3", 7)
 	ex.registerUser("e485d098507f54e7733a205420dfddbe58db035fa577fc294ebd14db90767a52", 666)
-	ex.seedDemoAccounts()
+	ex.seedDemoAccounts(context.Background())
 
 	e.POST("/order", ex.handlePlaceOrder)
 	e.POST("/users", ex.handleCreateUser)
@@ -173,7 +173,7 @@ type Exchange struct {
 	accounts   *account.Service
 }
 
-func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error) {
+func NewExchange(privateKey string, client *ethclient.Client, users *userservice.Service, accounts *account.Service) (*Exchange, error) {
 	orderbooks := make(map[Market]*engine.Orderbook)
 	orderbooks[MarketETH] = engine.NewOrderbook()
 
@@ -198,8 +198,8 @@ func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error)
 		PrivateKey: pk,
 		orderbooks: orderbooks,
 		orderIDs:   orderIDs,
-		users:      userservice.NewService(userservice.NewMemoryStore()),
-		accounts:   account.NewService(),
+		users:      users,
+		accounts:   accounts,
 	}, nil
 }
 
@@ -402,7 +402,7 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
 	}
 
-	released, err := ex.releaseOrderReservation(orderReservationID(id))
+	released, err := ex.releaseOrderReservation(c.Request().Context(), orderReservationID(id))
 	if err != nil {
 		logrus.WithError(err).WithField("orderID", id).Error("order canceled but reservation release failed")
 		return c.JSON(http.StatusInternalServerError, APIError{Error: "order canceled but reservation release failed"})
@@ -532,6 +532,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	)
 
 	reservationID, err := ex.reserveOrderFunds(
+		c.Request().Context(),
 		market,
 		placeOrderData.Type,
 		placeOrderData.Price,
@@ -546,10 +547,10 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if placeOrderData.Type == LimitOrder {
 		matches, err := ex.handlePlaceLimitOrder(market, placeOrderData.Price, order)
 		if err != nil {
-			ex.releaseReservationAfterFailure(reservationID)
+			ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
 			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 		}
-		if err := ex.handleMatches(market, matches); err != nil {
+		if err := ex.handleMatches(c.Request().Context(), market, matches); err != nil {
 			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
 		}
 	}
@@ -558,10 +559,10 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if placeOrderData.Type == MarketOrder {
 		matches, _, err := ex.handlePlaceMarketOrder(market, order)
 		if err != nil {
-			ex.releaseReservationAfterFailure(reservationID)
+			ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
 			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 		}
-		if err := ex.handleMatches(market, matches); err != nil {
+		if err := ex.handleMatches(c.Request().Context(), market, matches); err != nil {
 			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
 		}
 	}
@@ -573,7 +574,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	return c.JSON(200, resp)
 }
 
-func (ex *Exchange) handleMatches(market Market, trades []engine.TradeEvent) error {
+func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []engine.TradeEvent) error {
 	for _, trade := range trades {
 		assets, err := assetsForMarket(market)
 		if err != nil {
@@ -587,7 +588,7 @@ func (ex *Exchange) handleMatches(market Market, trades []engine.TradeEvent) err
 		if err != nil {
 			return err
 		}
-		if err := ex.accounts.SettleTrade(account.TradeSettlement{
+		if err := ex.accounts.SettleTrade(ctx, account.TradeSettlement{
 			Reference:               tradeSettlementReference(market, trade),
 			BuyerUserID:             trade.BidOrder.UserID,
 			SellerUserID:            trade.AskOrder.UserID,
@@ -602,12 +603,12 @@ func (ex *Exchange) handleMatches(market Market, trades []engine.TradeEvent) err
 		}
 
 		if trade.AskOrder.Status == engine.OrderStatusFilled {
-			if _, err := ex.releaseOrderReservation(orderReservationID(trade.AskOrder.ID)); err != nil {
+			if _, err := ex.releaseOrderReservation(ctx, orderReservationID(trade.AskOrder.ID)); err != nil {
 				return fmt.Errorf("release filled ask reservation: %w", err)
 			}
 		}
 		if trade.BidOrder.Status == engine.OrderStatusFilled {
-			if _, err := ex.releaseOrderReservation(orderReservationID(trade.BidOrder.ID)); err != nil {
+			if _, err := ex.releaseOrderReservation(ctx, orderReservationID(trade.BidOrder.ID)); err != nil {
 				return fmt.Errorf("release filled bid reservation: %w", err)
 			}
 		}

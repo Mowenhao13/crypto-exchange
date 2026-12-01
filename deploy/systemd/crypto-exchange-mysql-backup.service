@@ -1,0 +1,13 @@
+[Unit]
+Description=Back up the crypto-exchange MySQL database
+After=mysql.service
+Requires=mysql.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/sbin/crypto-exchange-mysql-backup
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
