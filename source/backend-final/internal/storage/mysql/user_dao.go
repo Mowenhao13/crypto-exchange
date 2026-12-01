@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/anthdm/crypto-exchange/internal/user"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 )

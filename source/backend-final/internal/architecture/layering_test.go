@@ -29,7 +29,7 @@ func assertNoForbiddenDependencies(t *testing.T, pkg string) {
 	forbiddenPrefixes := []string{
 		"github.com/go-sql-driver/mysql",
 		"github.com/jmoiron/sqlx",
-		"github.com/anthdm/crypto-exchange/internal/storage/",
+		"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/",
 	}
 	for _, dependency := range strings.Fields(string(output)) {
 		for _, exact := range forbiddenExact {
