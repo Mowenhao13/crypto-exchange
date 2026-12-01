@@ -1,0 +1,18 @@
+mode=sequencer requests=50000 markets=2 gomaxprocs=32 gc_percent=100 gc_every=0s
+max_batch=4096 collect_batch=4096 max_in_flight=10000 queue_depth=64 max_delay=1ms commit_delay=1ms
+go_version=go1.26.11
+completed=10017 rejected_overload=39983 errors=0 first_error=""
+elapsed_seconds=0.097616 throughput_completed_s=102616.34 throughput_total_s=512210.96
+goroutines_at_start=50005
+latency_count=10017 latency_p50_us=92208.084 latency_p90_us=96873.645 latency_p99_us=97503.754 latency_p999_us=97600.530 latency_p9999_us=97610.278 latency_max_us=97612.027
+reject_latency_count=39983 reject_latency_p50_us=70230.676 reject_latency_p90_us=75151.400 reject_latency_p99_us=76279.868 reject_latency_p999_us=76536.729 reject_latency_p9999_us=76567.031 reject_latency_max_us=76619.089
+gc_count=3 forced_gc=0 gc_pause_total_ms=1.536 gc_pause_max_ms=0.844
+total_alloc_delta_mb=52.696 alloc_per_request_b=1105.11 mallocs_delta=240958 malloc_per_request=4.819
+heap_alloc_before_mb=0.565 heap_alloc_after_mb=50.161 heap_alloc_post_gc_mb=24.964
+heap_inuse_post_gc_mb=28.891 heap_sys_post_gc_mb=174.219 heap_idle_post_gc_mb=145.328 heap_released_post_gc_mb=3.961 heap_objects_post_gc=53890
+heap_fragmentation_proxy_pct=13.591
+rss_after_kb=179460 rss_hwm_kb=179460 maxrss_kb=175088
+minor_page_faults_delta=45577 major_page_faults_delta=0
+user_cpu_ms=1677.402 sys_cpu_ms=370.780 cpu_cores_used=20.982
+sequencer_accepted=10017 sequencer_sequenced=10017 sequencer_rejected_overload=39983 sequencer_in_flight=0
+sequencer_wal_batches=3 sequencer_wal_records=10017 sequencer_max_batch=6036

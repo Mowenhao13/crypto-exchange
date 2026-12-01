@@ -37,9 +37,15 @@ Each record has a fixed 32-byte header:
 The CRC covers the first 28 header bytes and the payload. Segment files use a
 20-digit first-index prefix and a `.wal` suffix.
 
-`AppendBatch` writes all records in index order, then syncs each touched
-segment. `GroupWriter` batches concurrent append requests by count or time
-window and performs one `AppendBatch` for the group.
+`AppendBatch` writes all records in index order. Frames belonging to the same
+segment are copied into a reusable contiguous buffer and written with a small
+number of file writes, then synced once per touched segment. `GroupWriter`
+batches concurrent append requests by count or time window and performs one
+`AppendBatch` for the group.
+
+On Linux, data commits for an existing WAL segment use `fdatasync`; segment
+creation, directory publication, rotation, truncation, and repair continue to
+use full `fsync`. Other platforms fall back to `File.Sync`.
 
 All local goroutines and UDS clients converge on the same `GroupWriter`:
 
@@ -110,11 +116,18 @@ HTTP / UDS -> command sequencer -> collect batch -> command WAL append/sync
 order. Replaying the same command sequence against empty books reconstructs the
 same live order snapshots.
 
-The live `sequencer.Sequencer` has one collector goroutine. Each market has its
-own worker goroutine and gate. A market command is acknowledged only after the
-WAL batch is durable and that market's worker returns the matching result.
-Different markets execute concurrently; commands for one market remain strictly
-ordered.
+The live `sequencer.Sequencer` is a bounded pipeline:
+
+```text
+Submit -> admission -> ordering -> ordered batch queue
+       -> WAL coalescing/write/sync -> per-market apply -> caller completion
+```
+
+The ordering stage assigns `AcceptedAt`; the WAL stage coalesces ordered batches
+and never applies before durability; market workers apply in WAL index order and
+complete callers directly. Each market has its own worker and gate. Different
+markets execute concurrently. Commands above `MaxInFlight` fail fast with
+`ErrOverloaded` instead of entering an unbounded waiter queue.
 
 ## Durable Outbox
 

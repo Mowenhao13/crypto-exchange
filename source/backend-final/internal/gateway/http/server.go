@@ -432,7 +432,7 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 		UserID:  ownerID,
 	})
 	if err != nil {
-		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
+		return c.JSON(sequencerHTTPStatus(err), APIError{Error: err.Error()})
 	}
 
 	released, err := ex.releaseOrderReservation(c.Request().Context(), orderReservationID(id))
@@ -604,7 +604,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	})
 	if err != nil {
 		ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
-		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+		return c.JSON(sequencerHTTPStatus(err), APIError{Error: err.Error()})
 	}
 	if kind == command.KindPlaceLimit {
 		if _, open := orderbook.OpenOrder(orderID); open {
