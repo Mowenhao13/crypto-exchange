@@ -8,6 +8,77 @@ import (
 	"testing"
 )
 
+func TestBalanceLifecycleOperations(t *testing.T) {
+	balance := NewBalance(1, "USDT")
+	if err := balance.Credit(1_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := balance.Freeze(400); err != nil {
+		t.Fatal(err)
+	}
+	if err := balance.Unfreeze(100); err != nil {
+		t.Fatal(err)
+	}
+	if err := balance.DeductFrozen(150); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot := balance.Snapshot()
+	assertBalance(t, snapshot.Available, 700)
+	assertBalance(t, snapshot.Frozen, 150)
+	assertBalance(t, snapshot.Total(), 850)
+}
+
+func TestBalanceRejectsInvalidFreezeAndDeductTransitions(t *testing.T) {
+	balance := NewBalance(1, "USDT")
+	if err := balance.Credit(100); err != nil {
+		t.Fatal(err)
+	}
+	if err := balance.Freeze(101); !errors.Is(err, ErrInsufficientFunds) {
+		t.Fatalf("expected insufficient available balance, got %v", err)
+	}
+	if err := balance.DeductFrozen(1); !errors.Is(err, ErrInsufficientFrozen) {
+		t.Fatalf("expected insufficient frozen balance, got %v", err)
+	}
+	if err := balance.Freeze(0); !errors.Is(err, ErrInvalidAmount) {
+		t.Fatalf("expected invalid amount, got %v", err)
+	}
+
+	snapshot := balance.Snapshot()
+	assertBalance(t, snapshot.Available, 100)
+	assertBalance(t, snapshot.Frozen, 0)
+}
+
+func TestBalanceConcurrentFreezeNeverOverdraws(t *testing.T) {
+	balance := NewBalance(1, "USDT")
+	if err := balance.Credit(50); err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 200
+	var (
+		wg      sync.WaitGroup
+		success int64
+	)
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			if err := balance.Freeze(1); err == nil {
+				atomic.AddInt64(&success, 1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if success != 50 {
+		t.Fatalf("expected 50 successful freezes, got %d", success)
+	}
+	snapshot := balance.Snapshot()
+	assertBalance(t, snapshot.Available, 0)
+	assertBalance(t, snapshot.Frozen, 50)
+}
+
 func TestReserveAndRelease(t *testing.T) {
 	service := NewService()
 	mustEnsureAccount(t, service, 1, "usdt")
@@ -96,6 +167,86 @@ func TestSettleReservationToSameUserMovesFrozenToAvailable(t *testing.T) {
 	assertBalance(t, balance.Frozen, 15)
 }
 
+func TestSettleTradeConsumesBothReservationsAtomically(t *testing.T) {
+	service := NewService()
+	mustEnsureAccount(t, service, 1, "usdt")
+	mustEnsureAccount(t, service, 1, "eth")
+	mustEnsureAccount(t, service, 2, "usdt")
+	mustEnsureAccount(t, service, 2, "eth")
+	mustDeposit(t, service, 1, "usdt", 1_000)
+	mustDeposit(t, service, 2, "eth", 10)
+
+	if err := service.Reserve("buy-order", 1, "usdt", 400); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve("sell-order", 2, "eth", 5); err != nil {
+		t.Fatal(err)
+	}
+	settlement := TradeSettlement{
+		Reference:               "trade-1",
+		BuyerUserID:             1,
+		SellerUserID:            2,
+		BuyerQuoteReservationID: "buy-order",
+		SellerBaseReservationID: "sell-order",
+		BaseCurrency:            "eth",
+		QuoteCurrency:           "usdt",
+		BaseAmount:              2,
+		QuoteAmount:             250,
+	}
+	if err := service.SettleTrade(settlement); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SettleTrade(settlement); err != nil {
+		t.Fatalf("idempotent trade settlement failed: %v", err)
+	}
+
+	buyerQuote := mustBalance(t, service, 1, "usdt")
+	buyerBase := mustBalance(t, service, 1, "eth")
+	sellerQuote := mustBalance(t, service, 2, "usdt")
+	sellerBase := mustBalance(t, service, 2, "eth")
+	assertBalance(t, buyerQuote.Available, 600)
+	assertBalance(t, buyerQuote.Frozen, 150)
+	assertBalance(t, buyerBase.Available, 2)
+	assertBalance(t, sellerQuote.Available, 250)
+	assertBalance(t, sellerBase.Available, 5)
+	assertBalance(t, sellerBase.Frozen, 3)
+}
+
+func TestSettleTradeRejectsMissingReceivingAccountWithoutMutation(t *testing.T) {
+	service := NewService()
+	mustEnsureAccount(t, service, 1, "usdt")
+	mustEnsureAccount(t, service, 2, "eth")
+	mustDeposit(t, service, 1, "usdt", 1_000)
+	mustDeposit(t, service, 2, "eth", 10)
+	if err := service.Reserve("buy-order", 1, "usdt", 400); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve("sell-order", 2, "eth", 5); err != nil {
+		t.Fatal(err)
+	}
+
+	err := service.SettleTrade(TradeSettlement{
+		Reference:               "trade-1",
+		BuyerUserID:             1,
+		SellerUserID:            2,
+		BuyerQuoteReservationID: "buy-order",
+		SellerBaseReservationID: "sell-order",
+		BaseCurrency:            "eth",
+		QuoteCurrency:           "usdt",
+		BaseAmount:              2,
+		QuoteAmount:             250,
+	})
+	if !errors.Is(err, ErrAccountNotFound) {
+		t.Fatalf("expected missing account error, got %v", err)
+	}
+	buyerQuote := mustBalance(t, service, 1, "usdt")
+	sellerBase := mustBalance(t, service, 2, "eth")
+	assertBalance(t, buyerQuote.Available, 600)
+	assertBalance(t, buyerQuote.Frozen, 400)
+	assertBalance(t, sellerBase.Available, 5)
+	assertBalance(t, sellerBase.Frozen, 5)
+}
+
 func TestConcurrentReservationsNeverOverdraw(t *testing.T) {
 	service := NewService()
 	mustEnsureAccount(t, service, 1, "usdt")
@@ -159,7 +310,7 @@ func mustDeposit(t *testing.T, service *Service, userID int64, currency string, 
 	}
 }
 
-func mustBalance(t *testing.T, service *Service, userID int64, currency string) Balance {
+func mustBalance(t *testing.T, service *Service, userID int64, currency string) BalanceSnapshot {
 	t.Helper()
 	balance, err := service.Balance(userID, currency)
 	if err != nil {

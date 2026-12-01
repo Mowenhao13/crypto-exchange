@@ -24,7 +24,8 @@ internal/user          # registration, password hashing, and user status
 User and account domains are implemented in-process first so their state
 invariants can be tested before service boundaries are introduced. Account
 balances use integer minor units; reservation and settlement references make
-balance mutations retry-safe.
+balance mutations retry-safe. Each `Balance` owns its mutex and exposes atomic
+`Freeze`, `Unfreeze`, and `DeductFrozen` transitions.
 
 ## User and account API
 
@@ -38,12 +39,16 @@ curl -X POST http://localhost:3002/users/1/accounts/usdt/deposit \
   -d '{"amount":"1000000"}'
 
 curl http://localhost:3002/users/1/accounts
+
+curl -X DELETE 'http://localhost:3002/order/123?userID=1'
 ```
 
 `amount` is a string expressed in the asset's smallest unit. HTTP amounts are
 encoded as strings so clients do not lose precision. The deposit endpoint is a
 demo funding path and has no authentication yet; it must not be exposed to an
-untrusted network.
+untrusted network. Limit and market orders freeze the required base or quote
+asset before matching. Canceling an order verifies `userID`, removes the order
+from the book, and unfreezes its remaining reservation.
 
 The matching core now uses intrusive FIFO order lists, a price treap, cached
 side volumes, crossing limit-order matching, and fixed-slot order pools. See

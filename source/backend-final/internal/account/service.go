@@ -1,7 +1,6 @@
 package account
 
 import (
-	"math"
 	"strings"
 	"sync"
 	"time"
@@ -30,32 +29,38 @@ type settlementState struct {
 	amount   Amount
 }
 
-// Service serializes all balance mutations through one lock. This is the
-// linearizable baseline; account sharding can replace it once the write path is
-// measured under production load.
+type tradeSettlementState struct {
+	settlement TradeSettlement
+}
+
+// Service holds the transaction/map lock, while each Balance also guards its
+// own state. This is the linearizable baseline; account sharding can replace the
+// service-wide lock once the write path is measured under production load.
 type Service struct {
-	mu           sync.RWMutex
-	accounts     map[accountKey]Balance
-	reservations map[string]reservationState
-	settlements  map[settlementKey]settlementState
-	ledger       []LedgerEntry
-	nextLedgerID int64
-	now          func() time.Time
+	mu               sync.RWMutex
+	accounts         map[accountKey]*Balance
+	reservations     map[string]reservationState
+	settlements      map[settlementKey]settlementState
+	tradeSettlements map[string]tradeSettlementState
+	ledger           []LedgerEntry
+	nextLedgerID     int64
+	now              func() time.Time
 }
 
 func NewService() *Service {
 	return &Service{
-		accounts:     make(map[accountKey]Balance),
-		reservations: make(map[string]reservationState),
-		settlements:  make(map[settlementKey]settlementState),
-		now:          time.Now,
+		accounts:         make(map[accountKey]*Balance),
+		reservations:     make(map[string]reservationState),
+		settlements:      make(map[settlementKey]settlementState),
+		tradeSettlements: make(map[string]tradeSettlementState),
+		now:              time.Now,
 	}
 }
 
-func (s *Service) EnsureAccount(userID int64, currency string) (Balance, error) {
+func (s *Service) EnsureAccount(userID int64, currency string) (BalanceSnapshot, error) {
 	currency, err := validateAccount(userID, currency)
 	if err != nil {
-		return Balance{}, err
+		return BalanceSnapshot{}, err
 	}
 
 	s.mu.Lock()
@@ -63,24 +68,20 @@ func (s *Service) EnsureAccount(userID int64, currency string) (Balance, error) 
 
 	key := accountKey{userID: userID, currency: currency}
 	if balance, ok := s.accounts[key]; ok {
-		return balance, nil
+		return balance.Snapshot(), nil
 	}
-	balance := Balance{
-		UserID:    userID,
-		Currency:  currency,
-		UpdatedAt: s.now().UnixMilli(),
-	}
+	balance := NewBalance(userID, currency)
 	s.accounts[key] = balance
-	return balance, nil
+	return balance.Snapshot(), nil
 }
 
-func (s *Service) Deposit(userID int64, currency string, amount Amount) (Balance, error) {
+func (s *Service) Deposit(userID int64, currency string, amount Amount) (BalanceSnapshot, error) {
 	currency, err := validateAccount(userID, currency)
 	if err != nil {
-		return Balance{}, err
+		return BalanceSnapshot{}, err
 	}
 	if amount <= 0 {
-		return Balance{}, ErrInvalidAmount
+		return BalanceSnapshot{}, ErrInvalidAmount
 	}
 
 	s.mu.Lock()
@@ -89,15 +90,11 @@ func (s *Service) Deposit(userID int64, currency string, amount Amount) (Balance
 	key := accountKey{userID: userID, currency: currency}
 	balance, ok := s.accounts[key]
 	if !ok {
-		return Balance{}, ErrAccountNotFound
+		return BalanceSnapshot{}, ErrAccountNotFound
 	}
-	if balance.Available > math.MaxInt64-amount {
-		return Balance{}, ErrAmountOverflow
+	if err := balance.Credit(amount); err != nil {
+		return BalanceSnapshot{}, err
 	}
-
-	balance.Available += amount
-	balance.UpdatedAt = s.now().UnixMilli()
-	s.accounts[key] = balance
 	s.appendEntry(LedgerEntry{
 		Reference:      "deposit",
 		Kind:           EntryDeposit,
@@ -105,13 +102,13 @@ func (s *Service) Deposit(userID int64, currency string, amount Amount) (Balance
 		Currency:       currency,
 		AvailableDelta: amount,
 	})
-	return balance, nil
+	return balance.Snapshot(), nil
 }
 
-func (s *Service) Balance(userID int64, currency string) (Balance, error) {
+func (s *Service) Balance(userID int64, currency string) (BalanceSnapshot, error) {
 	currency, err := validateAccount(userID, currency)
 	if err != nil {
-		return Balance{}, err
+		return BalanceSnapshot{}, err
 	}
 
 	s.mu.RLock()
@@ -119,19 +116,19 @@ func (s *Service) Balance(userID int64, currency string) (Balance, error) {
 
 	balance, ok := s.accounts[accountKey{userID: userID, currency: currency}]
 	if !ok {
-		return Balance{}, ErrAccountNotFound
+		return BalanceSnapshot{}, ErrAccountNotFound
 	}
-	return balance, nil
+	return balance.Snapshot(), nil
 }
 
-func (s *Service) ListBalances(userID int64) []Balance {
+func (s *Service) ListBalances(userID int64) []BalanceSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	balances := make([]Balance, 0)
+	balances := make([]BalanceSnapshot, 0)
 	for key, balance := range s.accounts {
 		if key.userID == userID {
-			balances = append(balances, balance)
+			balances = append(balances, balance.Snapshot())
 		}
 	}
 	return balances
@@ -165,17 +162,9 @@ func (s *Service) Reserve(reservationID string, userID int64, currency string, a
 	if !ok {
 		return ErrAccountNotFound
 	}
-	if balance.Available < amount {
-		return ErrInsufficientFunds
+	if err := balance.Freeze(amount); err != nil {
+		return err
 	}
-	if balance.Frozen > math.MaxInt64-amount {
-		return ErrAmountOverflow
-	}
-
-	balance.Available -= amount
-	balance.Frozen += amount
-	balance.UpdatedAt = s.now().UnixMilli()
-	s.accounts[key] = balance
 	s.reservations[reservationID] = reservationState{
 		userID:    userID,
 		currency:  currency,
@@ -211,13 +200,11 @@ func (s *Service) ReleaseReservation(reservationID string) (Amount, error) {
 	balance := s.accounts[key]
 	released := reservation.remaining
 
-	balance.Frozen -= released
-	if balance.Available > math.MaxInt64-released {
-		return 0, ErrAmountOverflow
+	if released > 0 {
+		if err := balance.Unfreeze(released); err != nil {
+			return 0, err
+		}
 	}
-	balance.Available += released
-	balance.UpdatedAt = s.now().UnixMilli()
-	s.accounts[key] = balance
 	delete(s.reservations, reservationID)
 
 	if released > 0 {
@@ -275,24 +262,23 @@ func (s *Service) SettleReservation(reference, reservationID string, toUserID in
 	if !ok {
 		return ErrAccountNotFound
 	}
-	if toBalance.Available > math.MaxInt64-amount {
-		return ErrAmountOverflow
-	}
-
-	now := s.now().UnixMilli()
 	if fromKey == toKey {
-		toBalance.Frozen -= amount
-		toBalance.Available += amount
-		toBalance.UpdatedAt = now
-		s.accounts[toKey] = toBalance
+		if err := toBalance.Unfreeze(amount); err != nil {
+			return err
+		}
 	} else {
 		fromBalance := s.accounts[fromKey]
-		fromBalance.Frozen -= amount
-		fromBalance.UpdatedAt = now
-		toBalance.Available += amount
-		toBalance.UpdatedAt = now
-		s.accounts[fromKey] = fromBalance
-		s.accounts[toKey] = toBalance
+		if err := fromBalance.DeductFrozen(amount); err != nil {
+			return err
+		}
+		if !toBalance.canCredit(amount) {
+			fromBalance.restoreFrozen(amount)
+			return ErrAmountOverflow
+		}
+		if err := toBalance.Credit(amount); err != nil {
+			fromBalance.restoreFrozen(amount)
+			return err
+		}
 	}
 	reservation.remaining -= amount
 
@@ -317,6 +303,161 @@ func (s *Service) SettleReservation(reference, reservationID string, toUserID in
 		UserID:         toUserID,
 		Currency:       reservation.currency,
 		AvailableDelta: amount,
+	})
+	return nil
+}
+
+// SettleTrade consumes the buyer's quote reservation and the seller's base
+// reservation as one account transaction. Either both asset legs are applied or
+// neither is.
+func (s *Service) SettleTrade(settlement TradeSettlement) error {
+	settlement.Reference = strings.TrimSpace(settlement.Reference)
+	settlement.BuyerQuoteReservationID = strings.TrimSpace(settlement.BuyerQuoteReservationID)
+	settlement.SellerBaseReservationID = strings.TrimSpace(settlement.SellerBaseReservationID)
+	if settlement.Reference == "" {
+		return ErrInvalidReference
+	}
+	if settlement.BuyerQuoteReservationID == "" || settlement.SellerBaseReservationID == "" {
+		return ErrInvalidReservation
+	}
+	if settlement.BuyerUserID <= 0 || settlement.SellerUserID <= 0 {
+		return ErrInvalidUserID
+	}
+	if settlement.BaseAmount <= 0 || settlement.QuoteAmount <= 0 {
+		return ErrInvalidAmount
+	}
+	baseCurrency, err := validateAccount(settlement.BuyerUserID, settlement.BaseCurrency)
+	if err != nil {
+		return err
+	}
+	quoteCurrency, err := validateAccount(settlement.SellerUserID, settlement.QuoteCurrency)
+	if err != nil {
+		return err
+	}
+	if baseCurrency == quoteCurrency {
+		return ErrInvalidCurrency
+	}
+	settlement.BaseCurrency = baseCurrency
+	settlement.QuoteCurrency = quoteCurrency
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if existing, ok := s.tradeSettlements[settlement.Reference]; ok {
+		if existing.settlement == settlement {
+			return nil
+		}
+		return ErrSettlementConflict
+	}
+
+	buyerQuoteReservation, ok := s.reservations[settlement.BuyerQuoteReservationID]
+	if !ok {
+		return ErrReservationNotFound
+	}
+	sellerBaseReservation, ok := s.reservations[settlement.SellerBaseReservationID]
+	if !ok {
+		return ErrReservationNotFound
+	}
+	if buyerQuoteReservation.userID != settlement.BuyerUserID ||
+		buyerQuoteReservation.currency != settlement.QuoteCurrency ||
+		buyerQuoteReservation.remaining < settlement.QuoteAmount {
+		return ErrReservationConflict
+	}
+	if sellerBaseReservation.userID != settlement.SellerUserID ||
+		sellerBaseReservation.currency != settlement.BaseCurrency ||
+		sellerBaseReservation.remaining < settlement.BaseAmount {
+		return ErrReservationConflict
+	}
+
+	buyerQuoteBalance := s.accounts[accountKey{userID: settlement.BuyerUserID, currency: settlement.QuoteCurrency}]
+	sellerQuoteBalance := s.accounts[accountKey{userID: settlement.SellerUserID, currency: settlement.QuoteCurrency}]
+	sellerBaseBalance := s.accounts[accountKey{userID: settlement.SellerUserID, currency: settlement.BaseCurrency}]
+	buyerBaseBalance := s.accounts[accountKey{userID: settlement.BuyerUserID, currency: settlement.BaseCurrency}]
+	if buyerQuoteBalance == nil || sellerQuoteBalance == nil || sellerBaseBalance == nil || buyerBaseBalance == nil {
+		return ErrAccountNotFound
+	}
+
+	sameAccount := settlement.BuyerUserID == settlement.SellerUserID
+	if !sameAccount {
+		if !buyerQuoteBalance.canDeductFrozen(settlement.QuoteAmount) ||
+			!sellerQuoteBalance.canCredit(settlement.QuoteAmount) {
+			return ErrInsufficientFunds
+		}
+		if !sellerBaseBalance.canDeductFrozen(settlement.BaseAmount) ||
+			!buyerBaseBalance.canCredit(settlement.BaseAmount) {
+			return ErrInsufficientFunds
+		}
+	}
+
+	if sameAccount {
+		if err := buyerQuoteBalance.Unfreeze(settlement.QuoteAmount); err != nil {
+			return err
+		}
+	} else {
+		if err := buyerQuoteBalance.DeductFrozen(settlement.QuoteAmount); err != nil {
+			return err
+		}
+		if err := sellerQuoteBalance.Credit(settlement.QuoteAmount); err != nil {
+			buyerQuoteBalance.restoreFrozen(settlement.QuoteAmount)
+			return err
+		}
+	}
+
+	if sameAccount {
+		if err := sellerBaseBalance.Unfreeze(settlement.BaseAmount); err != nil {
+			_ = buyerQuoteBalance.Freeze(settlement.QuoteAmount)
+			return err
+		}
+	} else {
+		if err := sellerBaseBalance.DeductFrozen(settlement.BaseAmount); err != nil {
+			sellerQuoteBalance.revertCredit(settlement.QuoteAmount)
+			buyerQuoteBalance.restoreFrozen(settlement.QuoteAmount)
+			return err
+		}
+		if err := buyerBaseBalance.Credit(settlement.BaseAmount); err != nil {
+			sellerBaseBalance.restoreFrozen(settlement.BaseAmount)
+			sellerQuoteBalance.revertCredit(settlement.QuoteAmount)
+			buyerQuoteBalance.restoreFrozen(settlement.QuoteAmount)
+			return err
+		}
+	}
+
+	buyerQuoteReservation.remaining -= settlement.QuoteAmount
+	sellerBaseReservation.remaining -= settlement.BaseAmount
+	s.reservations[settlement.BuyerQuoteReservationID] = buyerQuoteReservation
+	s.reservations[settlement.SellerBaseReservationID] = sellerBaseReservation
+	s.tradeSettlements[settlement.Reference] = tradeSettlementState{settlement: settlement}
+	s.appendEntry(LedgerEntry{
+		Reference:     settlement.Reference,
+		ReservationID: settlement.BuyerQuoteReservationID,
+		Kind:          EntrySettlementDebit,
+		UserID:        settlement.BuyerUserID,
+		Currency:      settlement.QuoteCurrency,
+		FrozenDelta:   -settlement.QuoteAmount,
+	})
+	s.appendEntry(LedgerEntry{
+		Reference:      settlement.Reference,
+		ReservationID:  settlement.BuyerQuoteReservationID,
+		Kind:           EntrySettlementCredit,
+		UserID:         settlement.SellerUserID,
+		Currency:       settlement.QuoteCurrency,
+		AvailableDelta: settlement.QuoteAmount,
+	})
+	s.appendEntry(LedgerEntry{
+		Reference:     settlement.Reference,
+		ReservationID: settlement.SellerBaseReservationID,
+		Kind:          EntrySettlementDebit,
+		UserID:        settlement.SellerUserID,
+		Currency:      settlement.BaseCurrency,
+		FrozenDelta:   -settlement.BaseAmount,
+	})
+	s.appendEntry(LedgerEntry{
+		Reference:      settlement.Reference,
+		ReservationID:  settlement.SellerBaseReservationID,
+		Kind:           EntrySettlementCredit,
+		UserID:         settlement.BuyerUserID,
+		Currency:       settlement.BaseCurrency,
+		AvailableDelta: settlement.BaseAmount,
 	})
 	return nil
 }
