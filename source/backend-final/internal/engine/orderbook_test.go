@@ -13,7 +13,7 @@ func assert(t *testing.T, got, want any) {
 	}
 }
 
-func placeLimit(t *testing.T, ob *Orderbook, price float64, o *Order) []Match {
+func placeLimit(t *testing.T, ob *Orderbook, price float64, o *Order) []TradeEvent {
 	t.Helper()
 	matches, err := ob.PlaceLimitOrder(price, o)
 	if err != nil {
@@ -37,8 +37,8 @@ func TestLastMarketTrade(t *testing.T) {
 	trades := ob.TradesSnapshot()
 	assert(t, len(trades), 1)
 	assert(t, trades[0].Price, 10_000.0)
-	assert(t, trades[0].Bid, true)
-	assert(t, trades[0].Size, matches[0].SizeFilled)
+	assert(t, trades[0].AggressorBid, true)
+	assert(t, trades[0].Size, matches[0].Size)
 	assert(t, marketOrder.Status, OrderStatusFilled)
 	assert(t, sellOrder.Status, OrderStatusFilled)
 }
@@ -55,7 +55,7 @@ func TestMarketAskTradeRecordsAggressorSide(t *testing.T) {
 
 	trades := ob.TradesSnapshot()
 	assert(t, len(trades), 1)
-	assert(t, trades[0].Bid, false)
+	assert(t, trades[0].AggressorBid, false)
 }
 
 func TestLimitAddsOrdersInFIFOOrder(t *testing.T) {
@@ -120,9 +120,9 @@ func TestPlaceMarketOrderMultiFillUsesPriceThenTimePriority(t *testing.T) {
 	assert(t, len(matches), 2)
 	assert(t, matches[0].Price, 10_000.0)
 	assert(t, matches[1].Price, 9_000.0)
-	assert(t, matches[0].Bid, buyOrderA)
-	assert(t, matches[0].SizeFilled, 5.0)
-	assert(t, matches[1].SizeFilled, 5.0)
+	assert(t, matches[0].BidOrder.ID, buyOrderA.ID)
+	assert(t, matches[0].Size, 5.0)
+	assert(t, matches[1].Size, 5.0)
 }
 
 func TestCrossingLimitOrderRestsResidual(t *testing.T) {
@@ -138,7 +138,7 @@ func TestCrossingLimitOrderRestsResidual(t *testing.T) {
 
 	assert(t, len(matches), 1)
 	assert(t, matches[0].Price, 10_000.0)
-	assert(t, matches[0].SizeFilled, 4.0)
+	assert(t, matches[0].Size, 4.0)
 	assert(t, bid.Size, 4.0)
 	assert(t, bid.Status, OrderStatusPartiallyFilled)
 	assert(t, ob.BidTotalVolume(), 4.0)
@@ -163,8 +163,8 @@ func TestFIFOWithinPriceLevel(t *testing.T) {
 	}
 
 	assert(t, len(matches), 2)
-	assert(t, matches[0].Ask, askA)
-	assert(t, matches[1].Ask, askB)
+	assert(t, matches[0].AskOrder.ID, askA.ID)
+	assert(t, matches[1].AskOrder.ID, askB.ID)
 	assert(t, askA.Status, OrderStatusFilled)
 	assert(t, askB.Status, OrderStatusPartiallyFilled)
 	assert(t, askB.Size, 1.0)
@@ -180,7 +180,7 @@ func TestPlaceMarketOrderInsufficientVolumeDoesNotMutate(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected insufficient volume error")
 	}
-	assert(t, matches, []Match(nil))
+	assert(t, matches, []TradeEvent(nil))
 	assert(t, ob.AskTotalVolume(), 1.0)
 	assert(t, buyOrder.Size, 2.0)
 }

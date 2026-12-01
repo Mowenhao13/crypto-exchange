@@ -38,7 +38,7 @@ func NewClient() *Client {
 	}
 }
 
-func (c *Client) GetTrades(market string) ([]*engine.Trade, error) {
+func (c *Client) GetTrades(market string) ([]*engine.TradeEvent, error) {
 	e := fmt.Sprintf("%s/trades/%s", Endpoint, market)
 	req, err := http.NewRequest(http.MethodGet, e, nil)
 	if err != nil {
@@ -50,7 +50,7 @@ func (c *Client) GetTrades(market string) ([]*engine.Trade, error) {
 		return nil, err
 	}
 
-	trades := []*engine.Trade{}
+	trades := []*engine.TradeEvent{}
 	if err := json.NewDecoder(resp.Body).Decode(&trades); err != nil {
 		return nil, err
 	}

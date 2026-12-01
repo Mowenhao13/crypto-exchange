@@ -1,0 +1,12 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/anthdm/crypto-exchange/internal/engine
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkOrderbookPriceLevelIndex/levels-100-32         	 1315143	       911.8 ns/op	     160 B/op	       2 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-1000-32        	 1000000	      1049 ns/op	     160 B/op	       2 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-10000-32       	  890466	      1321 ns/op	     160 B/op	       2 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-65536-32       	  737769	      1542 ns/op	     160 B/op	       2 allocs/op
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/engine	5.853s

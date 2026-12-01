@@ -164,7 +164,7 @@ type Exchange struct {
 	mu     sync.RWMutex
 	Users  map[int64]*User
 	// Orders maps a user to his orders.
-	Orders     map[int64][]*engine.Order
+	Orders     map[int64][]engine.OrderID
 	PrivateKey *ecdsa.PrivateKey
 	orderbooks map[Market]*engine.Orderbook
 	orderIDs   *engine.OrderIDSequencer
@@ -193,7 +193,7 @@ func NewExchange(privateKey string, client *ethclient.Client) (*Exchange, error)
 	return &Exchange{
 		Client:     client,
 		Users:      make(map[int64]*User),
-		Orders:     make(map[int64][]*engine.Order),
+		Orders:     make(map[int64][]engine.OrderID),
 		PrivateKey: pk,
 		orderbooks: orderbooks,
 		orderIDs:   orderIDs,
@@ -249,26 +249,31 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 	}
 
 	ex.mu.RLock()
-	orderbookOrders := ex.Orders[int64(userID)]
+	orderIDs := append([]engine.OrderID(nil), ex.Orders[int64(userID)]...)
+	ex.mu.RUnlock()
+
+	ob, ok := ex.orderbooks[MarketETH]
+	if !ok {
+		return c.JSON(http.StatusInternalServerError, APIError{Error: "orderbook not found"})
+	}
 	ordersResp := &GetOrdersResponse{
 		Asks: []Order{},
 		Bids: []Order{},
 	}
 
-	for i := 0; i < len(orderbookOrders); i++ {
-		// It could be that the order is getting filled even though its included in this
-		// response. We must double check if the limit is not nil
-		if orderbookOrders[i].Limit == nil {
+	for _, orderID := range orderIDs {
+		orderSnapshot, ok := ob.OpenOrder(orderID)
+		if !ok {
 			continue
 		}
 
 		order := Order{
-			ID:        orderbookOrders[i].ID,
-			UserID:    orderbookOrders[i].UserID,
-			Price:     orderbookOrders[i].Limit.Price,
-			Size:      orderbookOrders[i].Size,
-			Timestamp: orderbookOrders[i].Timestamp,
-			Bid:       orderbookOrders[i].Bid,
+			ID:        orderSnapshot.ID,
+			UserID:    orderSnapshot.UserID,
+			Price:     orderSnapshot.Price,
+			Size:      orderSnapshot.Size,
+			Timestamp: orderSnapshot.Timestamp,
+			Bid:       orderSnapshot.Bid,
 		}
 
 		if order.Bid {
@@ -277,7 +282,6 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 			ordersResp.Asks = append(ordersResp.Asks, order)
 		}
 	}
-	ex.mu.RUnlock()
 
 	return c.JSON(http.StatusOK, ordersResp)
 }
@@ -388,7 +392,7 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	return c.JSON(200, map[string]any{"msg": "order deleted"})
 }
 
-func (ex *Exchange) handlePlaceMarketOrder(market Market, order *engine.Order) ([]engine.Match, []*MatchedOrder, error) {
+func (ex *Exchange) handlePlaceMarketOrder(market Market, order *engine.Order) ([]engine.TradeEvent, []*MatchedOrder, error) {
 	ob, ok := ex.orderbooks[market]
 	if !ok {
 		return nil, nil, fmt.Errorf("orderbook not found")
@@ -409,21 +413,21 @@ func (ex *Exchange) handlePlaceMarketOrder(market Market, order *engine.Order) (
 	totalSizeFilled := 0.0
 	sumPrice := 0.0
 	for i := 0; i < len(matchedOrders); i++ {
-		id := matches[i].Bid.ID
-		limitUserID := matches[i].Bid.UserID
+		id := matches[i].BidOrder.ID
+		limitUserID := matches[i].BidOrder.UserID
 		if isBid {
-			limitUserID = matches[i].Ask.UserID
-			id = matches[i].Ask.ID
+			limitUserID = matches[i].AskOrder.UserID
+			id = matches[i].AskOrder.ID
 		}
 
 		matchedOrders[i] = &MatchedOrder{
 			UserID: limitUserID,
 			ID:     id,
-			Size:   matches[i].SizeFilled,
+			Size:   matches[i].Size,
 			Price:  matches[i].Price,
 		}
 
-		totalSizeFilled += matches[i].SizeFilled
+		totalSizeFilled += matches[i].Size
 		sumPrice += matches[i].Price
 	}
 
@@ -435,25 +439,10 @@ func (ex *Exchange) handlePlaceMarketOrder(market Market, order *engine.Order) (
 		"avgPrice": avgPrice,
 	}).Info("filled market order")
 
-	newOrderMap := make(map[int64][]*engine.Order)
-
-	ex.mu.Lock()
-	for userID, orderbookOrders := range ex.Orders {
-		for i := 0; i < len(orderbookOrders); i++ {
-			// If the order is not filled we place it in the map copy.
-			// this means that size of the order = 0
-			if !orderbookOrders[i].IsFilled() {
-				newOrderMap[userID] = append(newOrderMap[userID], orderbookOrders[i])
-			}
-		}
-	}
-	ex.Orders = newOrderMap
-	ex.mu.Unlock()
-
 	return matches, matchedOrders, nil
 }
 
-func (ex *Exchange) handlePlaceLimitOrder(market Market, price float64, order *engine.Order) ([]engine.Match, error) {
+func (ex *Exchange) handlePlaceLimitOrder(market Market, price float64, order *engine.Order) ([]engine.TradeEvent, error) {
 	ob, ok := ex.orderbooks[market]
 	if !ok {
 		return nil, fmt.Errorf("orderbook not found")
@@ -472,7 +461,7 @@ func (ex *Exchange) handlePlaceLimitOrder(market Market, price float64, order *e
 
 	// keep track of the user orders
 	ex.mu.Lock()
-	ex.Orders[order.UserID] = append(ex.Orders[order.UserID], order)
+	ex.Orders[order.UserID] = append(ex.Orders[order.UserID], order.ID)
 	ex.mu.Unlock()
 
 	return matches, nil
@@ -530,16 +519,16 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	return c.JSON(200, resp)
 }
 
-func (ex *Exchange) handleMatches(matches []engine.Match) error {
-	for _, match := range matches {
-		fromUser, ok := ex.Users[match.Ask.UserID]
+func (ex *Exchange) handleMatches(trades []engine.TradeEvent) error {
+	for _, trade := range trades {
+		fromUser, ok := ex.Users[trade.AskOrder.UserID]
 		if !ok {
-			return fmt.Errorf("user not found: %d", match.Ask.UserID)
+			return fmt.Errorf("user not found: %d", trade.AskOrder.UserID)
 		}
 
-		toUser, ok := ex.Users[match.Bid.UserID]
+		toUser, ok := ex.Users[trade.BidOrder.UserID]
 		if !ok {
-			return fmt.Errorf("user not found: %d", match.Bid.UserID)
+			return fmt.Errorf("user not found: %d", trade.BidOrder.UserID)
 		}
 		toAddresss := crypto.PubkeyToAddress(toUser.PrivateKey.PublicKey)
 
@@ -550,7 +539,7 @@ func (ex *Exchange) handleMatches(matches []engine.Match) error {
 		// 	return fmt.Errorf("error casting public key to ECDSA")
 		// }
 
-		amount := big.NewInt(int64(match.SizeFilled))
+		amount := big.NewInt(int64(trade.Size))
 		transferETH(ex.Client, fromUser.PrivateKey, toAddresss, amount)
 	}
 
