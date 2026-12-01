@@ -128,7 +128,7 @@ func newUserResponse(u userservice.User) userResponse {
 	}
 }
 
-func newBalanceResponse(balance account.Balance) balanceResponse {
+func newBalanceResponse(balance account.BalanceSnapshot) balanceResponse {
 	return balanceResponse{
 		Currency:  balance.Currency,
 		Available: strconv.FormatInt(int64(balance.Available), 10),
@@ -161,7 +161,7 @@ func accountHTTPStatus(err error) int {
 	switch {
 	case errors.Is(err, account.ErrAccountNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, account.ErrInsufficientFunds):
+	case errors.Is(err, account.ErrInsufficientFunds), errors.Is(err, account.ErrInsufficientFrozen):
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest
