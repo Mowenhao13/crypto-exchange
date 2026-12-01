@@ -2,8 +2,10 @@ package outbox
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"sync"
@@ -22,13 +24,17 @@ func TestEventCodecRoundTrip(t *testing.T) {
 			Kind:     engine.EventKindOrderState,
 			Order: engine.OrderStateEvent{
 				Order: engine.OrderSnapshot{
-					ID:        10,
-					UserID:    20,
-					Price:     9_000,
-					Size:      2,
-					Bid:       true,
-					Timestamp: 100,
-					Status:    engine.OrderStatusAccepted,
+					ID:           10,
+					UserID:       20,
+					Price:        9_000,
+					Size:         2,
+					OriginalSize: 2,
+					Timestamp:    100,
+					Type:         engine.OrderTypeLimit,
+					QuantityUnit: engine.QuantityUnitBase,
+					TimeInForce:  engine.TimeInForceGTC,
+					Bid:          true,
+					Status:       engine.OrderStatusAccepted,
 				},
 				Timestamp: 101,
 			},
@@ -39,21 +45,29 @@ func TestEventCodecRoundTrip(t *testing.T) {
 			Kind:     engine.EventKindTrade,
 			Trade: engine.TradeEvent{
 				AskOrder: engine.OrderSnapshot{
-					ID:        11,
-					UserID:    30,
-					Price:     10_000,
-					Size:      0,
-					Timestamp: 102,
-					Status:    engine.OrderStatusFilled,
+					ID:           11,
+					UserID:       30,
+					Price:        10_000,
+					OriginalSize: 5,
+					FilledSize:   5,
+					Timestamp:    102,
+					Type:         engine.OrderTypeLimit,
+					QuantityUnit: engine.QuantityUnitBase,
+					TimeInForce:  engine.TimeInForceGTC,
+					Status:       engine.OrderStatusFilled,
 				},
 				BidOrder: engine.OrderSnapshot{
-					ID:        12,
-					UserID:    40,
-					Price:     10_000,
-					Size:      0,
-					Bid:       true,
-					Timestamp: 103,
-					Status:    engine.OrderStatusFilled,
+					ID:           12,
+					UserID:       40,
+					Price:        10_000,
+					OriginalSize: 5,
+					FilledSize:   5,
+					Timestamp:    103,
+					Type:         engine.OrderTypeMarket,
+					QuantityUnit: engine.QuantityUnitBase,
+					TimeInForce:  engine.TimeInForceIOC,
+					Bid:          true,
+					Status:       engine.OrderStatusFilled,
 				},
 				Size:         5,
 				Price:        10_000,
@@ -86,9 +100,42 @@ func TestEventCodecRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload[12+len(events[0].Market)+32] = 2
+	payload[12+len(events[0].Market)+59] = 2
 	if _, err := decodeEvent(payload); !errors.Is(err, ErrInvalidEventEncoding) {
 		t.Fatalf("expected invalid boolean rejection, got %v", err)
+	}
+}
+
+func TestEventDecodeV1AppliesDefaultOrderTerms(t *testing.T) {
+	market := "ETH-USDT"
+	payload := make([]byte, 12+len(market)+orderStatePayloadSizeV1)
+	payload[0] = eventEncodingVersionV1
+	payload[1] = byte(engine.EventKindOrderState)
+	binary.LittleEndian.PutUint16(payload[2:4], uint16(len(market)))
+	binary.LittleEndian.PutUint64(payload[4:12], 1)
+	copy(payload[12:12+len(market)], market)
+
+	orderOffset := 12 + len(market)
+	binary.LittleEndian.PutUint64(payload[orderOffset:orderOffset+8], 10)
+	binary.LittleEndian.PutUint64(payload[orderOffset+8:orderOffset+16], 20)
+	binary.LittleEndian.PutUint64(payload[orderOffset+16:orderOffset+24], math.Float64bits(9_000))
+	binary.LittleEndian.PutUint64(payload[orderOffset+24:orderOffset+32], math.Float64bits(2))
+	payload[orderOffset+33] = byte(engine.OrderStatusOpen)
+	binary.LittleEndian.PutUint64(payload[orderOffset+34:orderOffset+42], 100)
+	binary.LittleEndian.PutUint64(payload[orderOffset+42:orderOffset+50], 101)
+
+	decoded, err := decodeEvent(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := decoded.Order.Order
+	if order.OriginalSize != 2 || order.FilledSize != 0 || order.Size != 2 {
+		t.Fatalf("unexpected quantities: %+v", order)
+	}
+	if order.Type != engine.OrderTypeLimit ||
+		order.QuantityUnit != engine.QuantityUnitBase ||
+		order.TimeInForce != engine.TimeInForceGTC {
+		t.Fatalf("unexpected default terms: %+v", order)
 	}
 }
 
@@ -427,12 +474,17 @@ func limitEvent(sequence uint64, orderID engine.OrderID) engine.Event {
 		Kind:     engine.EventKindOrderState,
 		Order: engine.OrderStateEvent{
 			Order: engine.OrderSnapshot{
-				ID:     orderID,
-				UserID: int64(orderID),
-				Price:  9_000,
-				Size:   1,
-				Bid:    true,
-				Status: engine.OrderStatusOpen,
+				ID:           orderID,
+				UserID:       int64(orderID),
+				Price:        9_000,
+				Size:         1,
+				OriginalSize: 1,
+				Timestamp:    int64(sequence),
+				Type:         engine.OrderTypeLimit,
+				QuantityUnit: engine.QuantityUnitBase,
+				TimeInForce:  engine.TimeInForceGTC,
+				Bid:          true,
+				Status:       engine.OrderStatusOpen,
 			},
 			Timestamp: int64(sequence),
 		},
@@ -446,19 +498,29 @@ func tradeEvent(sequence uint64, askID, bidID engine.OrderID) engine.Event {
 		Kind:     engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			AskOrder: engine.OrderSnapshot{
-				ID:     askID,
-				UserID: 2,
-				Price:  9_000,
-				Size:   1,
-				Status: engine.OrderStatusFilled,
+				ID:           askID,
+				UserID:       2,
+				Price:        9_000,
+				OriginalSize: 1,
+				FilledSize:   1,
+				Timestamp:    int64(sequence),
+				Type:         engine.OrderTypeLimit,
+				QuantityUnit: engine.QuantityUnitBase,
+				TimeInForce:  engine.TimeInForceGTC,
+				Status:       engine.OrderStatusFilled,
 			},
 			BidOrder: engine.OrderSnapshot{
-				ID:     bidID,
-				UserID: 3,
-				Price:  9_000,
-				Size:   1,
-				Bid:    true,
-				Status: engine.OrderStatusFilled,
+				ID:           bidID,
+				UserID:       3,
+				Price:        9_000,
+				OriginalSize: 1,
+				FilledSize:   1,
+				Timestamp:    int64(sequence),
+				Type:         engine.OrderTypeMarket,
+				QuantityUnit: engine.QuantityUnitBase,
+				TimeInForce:  engine.TimeInForceIOC,
+				Bid:          true,
+				Status:       engine.OrderStatusFilled,
 			},
 			Size:         1,
 			Price:        9_000,

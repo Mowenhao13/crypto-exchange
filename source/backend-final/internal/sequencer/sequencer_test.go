@@ -263,10 +263,12 @@ func TestSequencerClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = sequencer.Submit(context.Background(), command.Command{
-		Kind:    command.KindPlaceMarket,
-		Market:  "ETH-USDT",
-		OrderID: engine.OrderID(1),
-		Size:    1,
+		Kind:      command.KindPlaceMarket,
+		Market:    "ETH-USDT",
+		OrderID:   engine.OrderID(1),
+		UserID:    1,
+		Size:      1,
+		Timestamp: 1,
 	})
 	if !errors.Is(err, ErrClosed) {
 		t.Fatalf("expected closed error, got %v", err)

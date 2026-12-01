@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -10,6 +11,13 @@ func assert(t *testing.T, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v != %+v", got, want)
+	}
+}
+
+func assertFloatNear(t *testing.T, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 1e-9 {
+		t.Fatalf("%v != %v", got, want)
 	}
 }
 
@@ -149,6 +157,160 @@ func TestCrossingLimitOrderRestsResidual(t *testing.T) {
 	assert(t, bids[0].Price, 10_500.0)
 }
 
+func TestLimitIOCExpiresResidualWithoutResting(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 10_000, NewOrderWithID(1, 1, 4, false, 1))
+
+	order := NewOrderWithSpec(OrderSpec{
+		ID:          2,
+		UserID:      2,
+		Size:        8,
+		Bid:         true,
+		Timestamp:   2,
+		TimeInForce: TimeInForceIOC,
+	})
+	matches, err := ob.PlaceLimitOrder(10_500, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, len(matches), 1)
+	assert(t, order.OriginalSize, 8.0)
+	assert(t, order.FilledSize, 4.0)
+	assert(t, order.Size, 4.0)
+	assert(t, order.Status, OrderStatusExpired)
+	assert(t, order.TerminationReason, TerminationReasonIOCExpired)
+	assert(t, ob.ActiveOrderCount(), 0)
+	assert(t, ob.BidTotalVolume(), 0.0)
+}
+
+func TestLimitFOKFillsAtomicallyAcrossLevels(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 100, NewOrderWithID(1, 1, 1, false, 1))
+	placeLimit(t, ob, 101, NewOrderWithID(2, 2, 1, false, 2))
+
+	order := NewOrderWithSpec(OrderSpec{
+		ID:          3,
+		UserID:      3,
+		Size:        2,
+		Bid:         true,
+		Timestamp:   3,
+		TimeInForce: TimeInForceFOK,
+	})
+	matches, err := ob.PlaceLimitOrder(101, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, len(matches), 2)
+	assert(t, matches[0].Size, 1.0)
+	assert(t, matches[1].Size, 1.0)
+	assert(t, order.Status, OrderStatusFilled)
+	assert(t, order.FilledSize, 2.0)
+	assert(t, ob.ActiveOrderCount(), 0)
+}
+
+func TestLimitFOKUnfillableLeavesBookUnchanged(t *testing.T) {
+	ob := NewOrderbook()
+	ask := NewOrderWithID(1, 1, 1, false, 1)
+	placeLimit(t, ob, 100, ask)
+
+	order := NewOrderWithSpec(OrderSpec{
+		ID:          2,
+		UserID:      2,
+		Size:        2,
+		Bid:         true,
+		Timestamp:   2,
+		TimeInForce: TimeInForceFOK,
+	})
+	matches, err := ob.PlaceLimitOrder(101, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, matches, []TradeEvent(nil))
+	assert(t, order.FilledSize, 0.0)
+	assert(t, order.Size, 2.0)
+	assert(t, order.Status, OrderStatusExpired)
+	assert(t, order.TerminationReason, TerminationReasonFOKUnfillable)
+	assert(t, ob.ActiveOrderCount(), 1)
+	assert(t, ob.AskTotalVolume(), 1.0)
+	assert(t, ask.FilledSize, 0.0)
+}
+
+func TestQuoteMarketBuyRespectsBudgetAndLotSize(t *testing.T) {
+	ob := NewOrderbook()
+	if err := ob.SetMarketRules(MarketRules{
+		PriceTick:   0.01,
+		BaseLotSize: 0.01,
+		QuoteStep:   0.01,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	placeLimit(t, ob, 100, NewOrderWithID(1, 1, 0.3, false, 1))
+	placeLimit(t, ob, 120, NewOrderWithID(2, 2, 2, false, 2))
+
+	order := NewOrderWithSpec(OrderSpec{
+		ID:           3,
+		UserID:       3,
+		Size:         50,
+		Bid:          true,
+		Timestamp:    3,
+		QuantityUnit: QuantityUnitQuote,
+	})
+	matches, err := ob.PlaceMarketOrder(order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, len(matches), 2)
+	assert(t, matches[0].Size, 0.3)
+	assert(t, matches[0].Price, 100.0)
+	assert(t, matches[1].Size, 0.16)
+	assert(t, matches[1].Price, 120.0)
+	assertFloatNear(t, order.FilledSize, 49.2)
+	assertFloatNear(t, order.Size, 0.8)
+	assert(t, order.Status, OrderStatusExpired)
+	assert(t, order.TerminationReason, TerminationReasonLotSizeRemainder)
+	assertFloatNear(t, ob.AskTotalVolume(), 1.84)
+}
+
+func TestMarketRulesRejectMisalignedPriceAndQuantity(t *testing.T) {
+	ob := NewOrderbook()
+	if err := ob.SetMarketRules(MarketRules{
+		PriceTick:   0.01,
+		BaseLotSize: 0.01,
+		QuoteStep:   0.01,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ob.PlaceLimitOrder(100.001, NewOrderWithID(1, 1, 1, false, 1)); err == nil {
+		t.Fatal("expected misaligned price rejection")
+	}
+	if _, err := ob.PlaceLimitOrder(100, NewOrderWithID(2, 1, 1.001, false, 2)); err == nil {
+		t.Fatal("expected misaligned base quantity rejection")
+	}
+	if _, err := ob.PlaceMarketOrder(NewOrderWithSpec(OrderSpec{
+		ID:           3,
+		UserID:       1,
+		Size:         10.001,
+		Bid:          true,
+		Timestamp:    3,
+		QuantityUnit: QuantityUnitQuote,
+	})); err == nil {
+		t.Fatal("expected misaligned quote quantity rejection")
+	}
+}
+
+func TestMarketTradeUsesOrderTimestamp(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 10_000, NewOrderWithID(1, 1, 4, false, 10))
+
+	order := NewOrderWithID(2, 2, 4, true, 123)
+	matches, err := ob.PlaceMarketOrder(order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, len(matches), 1)
+	assert(t, matches[0].Timestamp, int64(123))
+}
+
 func TestFIFOWithinPriceLevel(t *testing.T) {
 	ob := NewOrderbook()
 	askA := NewOrderWithID(1, 1, 2, false, 1)
@@ -170,19 +332,121 @@ func TestFIFOWithinPriceLevel(t *testing.T) {
 	assert(t, askB.Size, 1.0)
 }
 
-func TestPlaceMarketOrderInsufficientVolumeDoesNotMutate(t *testing.T) {
+func TestPlaceMarketOrderPartialFillExpiresResidual(t *testing.T) {
 	ob := NewOrderbook()
 	sellOrder := NewOrderWithID(1, 1, 1, false, 1)
 	placeLimit(t, ob, 10_000, sellOrder)
 
 	buyOrder := NewOrderWithID(2, 1, 2, true, 2)
 	matches, err := ob.PlaceMarketOrder(buyOrder)
-	if err == nil {
-		t.Fatal("expected insufficient volume error")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, len(matches), 1)
+	assert(t, matches[0].Size, 1.0)
+	assert(t, ob.AskTotalVolume(), 0.0)
+	assert(t, buyOrder.OriginalSize, 2.0)
+	assert(t, buyOrder.FilledSize, 1.0)
+	assert(t, buyOrder.Size, 1.0)
+	assert(t, buyOrder.Status, OrderStatusExpired)
+	assert(t, buyOrder.TerminationReason, TerminationReasonDepthExhausted)
+	assert(t, sellOrder.FilledSize, 1.0)
+}
+
+func TestPlaceMarketOrderOnEmptyBookExpiresWithoutMutation(t *testing.T) {
+	ob := NewOrderbook()
+	buyOrder := NewOrderWithID(1, 1, 2, true, 1)
+
+	matches, err := ob.PlaceMarketOrder(buyOrder)
+	if err != nil {
+		t.Fatal(err)
 	}
 	assert(t, matches, []TradeEvent(nil))
-	assert(t, ob.AskTotalVolume(), 1.0)
+	assert(t, buyOrder.OriginalSize, 2.0)
+	assert(t, buyOrder.FilledSize, 0.0)
 	assert(t, buyOrder.Size, 2.0)
+	assert(t, buyOrder.Status, OrderStatusExpired)
+	assert(t, buyOrder.TerminationReason, TerminationReasonDepthExhausted)
+	assert(t, ob.ActiveOrderCount(), 0)
+}
+
+func TestMarketBuyStopsAtProtectionPrice(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 100, NewOrderWithID(1, 1, 5, false, 1))
+	placeLimit(t, ob, 110, NewOrderWithID(2, 2, 5, false, 2))
+
+	buyOrder := NewOrderWithSpec(OrderSpec{
+		ID:              3,
+		UserID:          3,
+		Size:            10,
+		Bid:             true,
+		Timestamp:       3,
+		ProtectionPrice: 105,
+	})
+	matches, err := ob.PlaceMarketOrder(buyOrder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assert(t, len(matches), 1)
+	assert(t, matches[0].Price, 100.0)
+	assert(t, matches[0].Size, 5.0)
+	assert(t, buyOrder.FilledSize, 5.0)
+	assert(t, buyOrder.Size, 5.0)
+	assert(t, buyOrder.Status, OrderStatusExpired)
+	assert(t, buyOrder.TerminationReason, TerminationReasonProtectionTriggered)
+	assert(t, ob.AskTotalVolume(), 5.0)
+}
+
+func TestMarketSellStopsAtProtectionPrice(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 110, NewOrderWithID(1, 1, 4, true, 1))
+	placeLimit(t, ob, 100, NewOrderWithID(2, 2, 4, true, 2))
+
+	sellOrder := NewOrderWithSpec(OrderSpec{
+		ID:              3,
+		UserID:          3,
+		Size:            8,
+		Bid:             false,
+		Timestamp:       3,
+		ProtectionPrice: 105,
+	})
+	matches, err := ob.PlaceMarketOrder(sellOrder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assert(t, len(matches), 1)
+	assert(t, matches[0].Price, 110.0)
+	assert(t, matches[0].Size, 4.0)
+	assert(t, sellOrder.FilledSize, 4.0)
+	assert(t, sellOrder.Size, 4.0)
+	assert(t, sellOrder.Status, OrderStatusExpired)
+	assert(t, sellOrder.TerminationReason, TerminationReasonProtectionTriggered)
+	assert(t, ob.BidTotalVolume(), 4.0)
+}
+
+func TestMarketOrderExpiresWhenFirstPriceExceedsProtection(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 110, NewOrderWithID(1, 1, 4, false, 1))
+
+	buyOrder := NewOrderWithSpec(OrderSpec{
+		ID:              2,
+		UserID:          2,
+		Size:            4,
+		Bid:             true,
+		Timestamp:       2,
+		ProtectionPrice: 105,
+	})
+	matches, err := ob.PlaceMarketOrder(buyOrder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, matches, []TradeEvent(nil))
+	assert(t, buyOrder.FilledSize, 0.0)
+	assert(t, buyOrder.Size, 4.0)
+	assert(t, buyOrder.Status, OrderStatusExpired)
+	assert(t, buyOrder.TerminationReason, TerminationReasonProtectionTriggered)
 }
 
 func TestCancelOrderAsk(t *testing.T) {
@@ -237,7 +501,7 @@ func TestOrderbookRandomizedInvariants(t *testing.T) {
 			nextID++
 			price := float64(9_000 + rng.Intn(2_001))
 			size := float64(1 + rng.Intn(20))
-			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step))
+			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step+1))
 			if _, err := ob.PlaceLimitOrder(price, order); err != nil {
 				t.Fatal(err)
 			}
@@ -252,13 +516,13 @@ func TestOrderbookRandomizedInvariants(t *testing.T) {
 			nextID++
 			bid := rng.Intn(2) == 0
 			size := float64(1 + rng.Intn(10))
-			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, bid, int64(step))
+			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, bid, int64(step+1))
 			_, _ = ob.PlaceMarketOrder(order)
 		case 9:
 			nextID++
 			price := float64(9_000 + rng.Intn(2_001))
 			size := float64(1 + rng.Intn(20))
-			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step))
+			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step+1))
 			if _, err := ob.PlaceLimitOrder(price, order); err != nil {
 				t.Fatal(err)
 			}

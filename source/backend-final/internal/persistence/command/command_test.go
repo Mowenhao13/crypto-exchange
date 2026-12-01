@@ -1,7 +1,9 @@
 package command
 
 import (
+	"encoding/binary"
 	"errors"
+	"math"
 	"reflect"
 	"testing"
 
@@ -52,6 +54,25 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 			t.Fatalf("decoded %+v, want %+v", decoded, command)
 		}
 	}
+}
+
+func TestCommandDecodeV1AppliesDefaultOrderTerms(t *testing.T) {
+	market := "ETH-USDT"
+	payload := make([]byte, commandFixedSizeV1+len(market))
+	payload[0] = commandVersionV1
+	payload[1] = byte(KindPlaceMarket)
+	binary.LittleEndian.PutUint16(payload[2:4], uint16(len(market)))
+	binary.LittleEndian.PutUint64(payload[4:12], 100)
+	binary.LittleEndian.PutUint64(payload[12:20], 7)
+	binary.LittleEndian.PutUint64(payload[20:28], math.Float64bits(2))
+	binary.LittleEndian.PutUint64(payload[37:45], 123)
+	copy(payload[45:], market)
+
+	decoded, err := Decode(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCommandTerms(t, decoded)
 }
 
 func TestJournalDurableReplay(t *testing.T) {
@@ -214,6 +235,121 @@ func TestJournalReplaysOrderbookState(t *testing.T) {
 	}
 }
 
+func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	journal, err := Open(dir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalQueue := engine.NewEventQueue(256)
+	original := engine.NewOrderbookWithEventQueue("ETH-USDT", originalQueue)
+	commands := []Command{
+		{
+			Kind:      KindPlaceLimit,
+			Market:    "ETH-USDT",
+			OrderID:   1,
+			UserID:    10,
+			Size:      1,
+			Price:     100,
+			Bid:       false,
+			Timestamp: 100,
+		},
+		{
+			Kind:      KindPlaceLimit,
+			Market:    "ETH-USDT",
+			OrderID:   2,
+			UserID:    11,
+			Size:      2,
+			Price:     110,
+			Bid:       false,
+			Timestamp: 101,
+		},
+		{
+			Kind:        KindPlaceLimit,
+			Market:      "ETH-USDT",
+			OrderID:     3,
+			UserID:      20,
+			Size:        1,
+			Price:       100,
+			Bid:         true,
+			Timestamp:   102,
+			TimeInForce: engine.TimeInForceIOC,
+		},
+		{
+			Kind:        KindPlaceLimit,
+			Market:      "ETH-USDT",
+			OrderID:     4,
+			UserID:      21,
+			Size:        2,
+			Price:       109,
+			Bid:         true,
+			Timestamp:   103,
+			TimeInForce: engine.TimeInForceFOK,
+		},
+		{
+			Kind:            KindPlaceMarket,
+			Market:          "ETH-USDT",
+			OrderID:         5,
+			UserID:          22,
+			Size:            150,
+			Bid:             true,
+			Timestamp:       104,
+			QuantityUnit:    engine.QuantityUnitQuote,
+			TimeInForce:     engine.TimeInForceIOC,
+			ProtectionPrice: 115,
+		},
+		{
+			Kind:      KindPlaceLimit,
+			Market:    "ETH-USDT",
+			OrderID:   6,
+			UserID:    30,
+			Size:      1,
+			Price:     120,
+			Bid:       false,
+			Timestamp: 105,
+		},
+		{
+			Kind:      KindCancel,
+			Market:    "ETH-USDT",
+			OrderID:   6,
+			UserID:    30,
+			Timestamp: 106,
+		},
+	}
+	for _, cmd := range commands {
+		if _, err := journal.Append(cmd); err != nil {
+			t.Fatal(err)
+		}
+		applyCommand(t, original, cmd)
+	}
+	originalEvents := drainEngineEvents(originalQueue)
+	if len(originalEvents) == 0 {
+		t.Fatal("expected original matching events")
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	replayQueue := engine.NewEventQueue(256)
+	replayed := engine.NewOrderbookWithEventQueue("ETH-USDT", replayQueue)
+	if err := reopened.ReplayMarketFrom(1, "ETH-USDT", replayed, nil); err != nil {
+		t.Fatal(err)
+	}
+	replayedEvents := drainEngineEvents(replayQueue)
+
+	if !reflect.DeepEqual(replayed.Snapshot(), original.Snapshot()) {
+		t.Fatalf("replayed snapshot mismatch")
+	}
+	if !reflect.DeepEqual(replayedEvents, originalEvents) {
+		t.Fatalf("replayed events mismatch")
+	}
+}
+
 func TestJournalRejectsInvalidCommandBeforeWrite(t *testing.T) {
 	journal, err := Open(t.TempDir(), wal.Options{})
 	if err != nil {
@@ -237,6 +373,68 @@ func TestJournalRejectsInvalidCommandBeforeWrite(t *testing.T) {
 	}
 	if last != 0 {
 		t.Fatalf("invalid command advanced WAL index to %d", last)
+	}
+}
+
+func TestCommandRejectsUnsupportedOrderTerms(t *testing.T) {
+	tests := []Command{
+		{
+			Kind:         KindPlaceMarket,
+			Market:       "ETH-USDT",
+			OrderID:      1,
+			Size:         1,
+			Timestamp:    1,
+			QuantityUnit: engine.QuantityUnitQuote,
+		},
+		{
+			Kind:         KindPlaceLimit,
+			Market:       "ETH-USDT",
+			OrderID:      2,
+			Size:         1,
+			Price:        100,
+			Timestamp:    1,
+			QuantityUnit: engine.QuantityUnitQuote,
+		},
+		{
+			Kind:        KindPlaceMarket,
+			Market:      "ETH-USDT",
+			OrderID:     3,
+			Size:        1,
+			Timestamp:   1,
+			TimeInForce: engine.TimeInForceGTC,
+		},
+	}
+	for _, command := range tests {
+		if err := command.Validate(); !errors.Is(err, ErrInvalidCommand) {
+			t.Fatalf("expected unsupported terms rejection for %+v, got %v", command, err)
+		}
+	}
+
+	valid := []Command{
+		{
+			Kind:         KindPlaceMarket,
+			Market:       "ETH-USDT",
+			OrderID:      4,
+			Size:         100,
+			Bid:          true,
+			Timestamp:    1,
+			QuantityUnit: engine.QuantityUnitQuote,
+			TimeInForce:  engine.TimeInForceIOC,
+		},
+		{
+			Kind:        KindPlaceLimit,
+			Market:      "ETH-USDT",
+			OrderID:     5,
+			Size:        1,
+			Price:       100,
+			Timestamp:   1,
+			TimeInForce: engine.TimeInForceFOK,
+		},
+	}
+	for _, command := range valid {
+		if err := command.Validate(); err != nil {
+			t.Fatalf("expected valid terms for %+v: %v", command, err)
+		}
 	}
 }
 
@@ -275,10 +473,12 @@ func TestJournalBatchValidationWritesNothing(t *testing.T) {
 
 func TestCommandDecodeRejectsMalformedPayload(t *testing.T) {
 	payload, err := Encode(Command{
-		Kind:    KindPlaceMarket,
-		Market:  "ETH-USDT",
-		OrderID: engine.OrderID(1),
-		Size:    1,
+		Kind:      KindPlaceMarket,
+		Market:    "ETH-USDT",
+		OrderID:   engine.OrderID(1),
+		UserID:    1,
+		Size:      1,
+		Timestamp: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -296,21 +496,14 @@ func TestCommandDecodeRejectsMalformedPayload(t *testing.T) {
 
 func applyCommand(t *testing.T, book *engine.Orderbook, command Command) {
 	t.Helper()
-	order := engine.NewOrderWithID(
-		command.OrderID,
-		command.UserID,
-		command.Size,
-		command.Bid,
-		command.Timestamp,
-	)
 	var err error
 	switch command.Kind {
 	case KindPlaceLimit:
-		_, err = book.PlaceLimitOrder(command.Price, order)
+		_, err = book.PlaceLimitOrder(command.Price, command.Order())
 	case KindPlaceMarket:
-		_, err = book.PlaceMarketOrder(order)
+		_, err = book.PlaceMarketOrder(command.Order())
 	case KindCancel:
-		err = book.CancelOrderByID(command.OrderID)
+		err = book.CancelOrderByIDAt(command.OrderID, command.Timestamp)
 	default:
 		t.Fatalf("unknown command kind %d", command.Kind)
 	}
@@ -323,5 +516,27 @@ func assertCommandIndexes(t *testing.T, got, want []uint64) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("indexes %v, want %v", got, want)
+	}
+}
+
+func assertCommandTerms(t *testing.T, command Command) {
+	t.Helper()
+	if command.QuantityUnit != engine.QuantityUnitBase {
+		t.Fatalf("quantity unit = %s", command.QuantityUnit)
+	}
+	if command.TimeInForce != engine.TimeInForceIOC {
+		t.Fatalf("time in force = %s", command.TimeInForce)
+	}
+}
+
+func drainEngineEvents(queue *engine.EventQueue) []engine.Event {
+	events := make([]engine.Event, 0)
+	for {
+		select {
+		case event := <-queue.Events():
+			events = append(events, event)
+		default:
+			return events
+		}
 	}
 }

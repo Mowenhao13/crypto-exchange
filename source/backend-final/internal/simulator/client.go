@@ -21,8 +21,11 @@ func exchangeEndpoint() string {
 }
 
 type PlaceOrderParams struct {
-	UserID int64
-	Bid    bool
+	UserID          int64
+	Bid             bool
+	ProtectionPrice float64
+	QuantityUnit    string
+	TimeInForce     string
 	// Price only needed for placing LIMIT orders.
 	Price float64
 	Size  float64
@@ -80,11 +83,14 @@ func (c *Client) GetOrders(userID int64) (*httpapi.GetOrdersResponse, error) {
 
 func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderResponse, error) {
 	params := &httpapi.PlaceOrderRequest{
-		UserID: p.UserID,
-		Type:   httpapi.MarketOrder,
-		Bid:    p.Bid,
-		Size:   p.Size,
-		Market: httpapi.MarketETH,
+		UserID:          p.UserID,
+		Type:            httpapi.MarketOrder,
+		Bid:             p.Bid,
+		Size:            p.Size,
+		Market:          httpapi.MarketETH,
+		ProtectionPrice: p.ProtectionPrice,
+		QuantityUnit:    p.QuantityUnit,
+		TimeInForce:     p.TimeInForce,
 	}
 
 	body, err := json.Marshal(params)
@@ -172,12 +178,14 @@ func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderRespon
 	}
 
 	params := &httpapi.PlaceOrderRequest{
-		UserID: p.UserID,
-		Type:   httpapi.LimitOrder,
-		Bid:    p.Bid,
-		Size:   p.Size,
-		Price:  p.Price,
-		Market: httpapi.MarketETH,
+		UserID:       p.UserID,
+		Type:         httpapi.LimitOrder,
+		Bid:          p.Bid,
+		Size:         p.Size,
+		Price:        p.Price,
+		Market:       httpapi.MarketETH,
+		QuantityUnit: p.QuantityUnit,
+		TimeInForce:  p.TimeInForce,
 	}
 
 	body, err := json.Marshal(params)

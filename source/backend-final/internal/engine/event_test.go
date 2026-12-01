@@ -16,8 +16,18 @@ func TestEventDTOTypesContainOnlyValues(t *testing.T) {
 }
 
 func TestEventDTOValueSizeBudget(t *testing.T) {
-	if size := unsafe.Sizeof(Event{}); size > 256 {
-		t.Fatalf("event envelope is %d bytes, want at most 256", size)
+	t.Logf(
+		"Order=%d OrderSnapshot=%d Event=%d TradeEvent=%d OrderStateEvent=%d",
+		unsafe.Sizeof(Order{}),
+		unsafe.Sizeof(OrderSnapshot{}),
+		unsafe.Sizeof(Event{}),
+		unsafe.Sizeof(TradeEvent{}),
+		unsafe.Sizeof(OrderStateEvent{}),
+	)
+	// The envelope carries both union members by value. Full quantity fields add
+	// eight bytes while preserving pointer-free asynchronous delivery.
+	if size := unsafe.Sizeof(Event{}); size > 272 {
+		t.Fatalf("event envelope is %d bytes, want at most 272", size)
 	}
 	if size := unsafe.Sizeof(TradeEvent{}); size > 160 {
 		t.Fatalf("trade event is %d bytes, want at most 160", size)
@@ -134,6 +144,36 @@ func TestCancelOrderEmitsCanceledState(t *testing.T) {
 	assert(t, event.Order.Order.ID, order.ID)
 	assert(t, event.Order.Order.Price, 9_000.0)
 	assert(t, event.Order.Order.Status, OrderStatusCanceled)
+}
+
+func TestMarketOrderEmitsExpiredFinalState(t *testing.T) {
+	queue := NewEventQueue(8)
+	ob := NewOrderbookWithEventQueue("ETH-USDT", queue)
+
+	placeLimit(t, ob, 10_000, NewOrderWithID(1, 10, 1, false, 100))
+	<-queue.Events()
+	<-queue.Events()
+
+	market := NewOrderWithID(2, 20, 3, true, 200)
+	_, err := ob.PlaceMarketOrder(market)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var final OrderStateEvent
+	for i := 0; i < 4; i++ {
+		event := <-queue.Events()
+		if event.Kind == EventKindOrderState && event.Order.Order.ID == market.ID && event.Order.Order.Status == OrderStatusExpired {
+			final = event.Order
+		}
+	}
+
+	assert(t, final.Order.Status, OrderStatusExpired)
+	assert(t, final.Order.OriginalSize, 3.0)
+	assert(t, final.Order.FilledSize, 1.0)
+	assert(t, final.Order.Size, 2.0)
+	assert(t, final.Order.TerminationReason, TerminationReasonDepthExhausted)
+	assert(t, final.Timestamp, int64(200))
 }
 
 func TestPublishedEventsSurviveOrderPoolReuse(t *testing.T) {

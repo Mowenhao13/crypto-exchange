@@ -95,6 +95,54 @@ func TestConsumerIgnoresOrderStateEvents(t *testing.T) {
 	}
 }
 
+func TestConsumerReleasesExpiredOrderReservation(t *testing.T) {
+	ctx := context.Background()
+	accounts := account.NewService()
+	userID := int64(1)
+	currency := "USDT"
+	if _, err := accounts.EnsureAccount(ctx, userID, currency); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Deposit(ctx, userID, currency, account.Amount(100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Reserve(ctx, "order:7", userID, currency, account.Amount(60)); err != nil {
+		t.Fatal(err)
+	}
+
+	consumer, err := NewConsumer(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := engine.Event{
+		Sequence: 1,
+		Market:   "ETH",
+		Kind:     engine.EventKindOrderState,
+		Order: engine.OrderStateEvent{
+			Order: engine.OrderSnapshot{
+				ID:                7,
+				UserID:            userID,
+				Size:              1,
+				OriginalSize:      2,
+				FilledSize:        1,
+				Status:            engine.OrderStatusExpired,
+				TerminationReason: engine.TerminationReasonDepthExhausted,
+			},
+		},
+	}
+	for i := 0; i < 2; i++ {
+		if err := consumer.Handle(ctx, outbox.Record{Index: uint64(i + 1), Event: event}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	balance, err := accounts.Balance(ctx, userID, currency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBalance(t, balance, 100, 0)
+}
+
 func tradeEvent(sequence uint64) engine.Event {
 	return engine.Event{
 		Sequence: sequence,

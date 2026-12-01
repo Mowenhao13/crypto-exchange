@@ -3,6 +3,7 @@ module github.com/anthdm/crypto-exchange
 go 1.18
 
 require (
+	github.com/anishathalye/porcupine v1.3.1
 	github.com/ethereum/go-ethereum v1.10.25
 	github.com/go-sql-driver/mysql v1.7.1
 	github.com/jmoiron/sqlx v1.3.5

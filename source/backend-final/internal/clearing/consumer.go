@@ -49,6 +49,9 @@ func (c *Consumer) Run(ctx context.Context, outbox *outbox.Outbox) error {
 }
 
 func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
+	if record.Event.Kind == engine.EventKindOrderState {
+		return c.handleOrderState(ctx, record)
+	}
 	if record.Event.Kind != engine.EventKindTrade {
 		return nil
 	}
@@ -91,6 +94,30 @@ func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
 		}
 	}
 	return nil
+}
+
+func (c *Consumer) handleOrderState(ctx context.Context, record outbox.Record) error {
+	order := record.Event.Order.Order
+	if !terminalOrderStatus(order.Status) {
+		return nil
+	}
+	if _, err := c.accounts.ReleaseReservation(ctx, OrderReservationID(order.ID)); err != nil &&
+		!errors.Is(err, account.ErrReservationNotFound) {
+		return fmt.Errorf("clearing: release terminal order reservation for order %d: %w", order.ID, err)
+	}
+	return nil
+}
+
+func terminalOrderStatus(status engine.OrderStatus) bool {
+	switch status {
+	case engine.OrderStatusFilled,
+		engine.OrderStatusCanceled,
+		engine.OrderStatusExpired,
+		engine.OrderStatusRejected:
+		return true
+	default:
+		return false
+	}
 }
 
 func OrderReservationID(id engine.OrderID) string {

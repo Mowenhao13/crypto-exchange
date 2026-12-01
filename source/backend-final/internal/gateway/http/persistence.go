@@ -498,7 +498,7 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if cmd.Kind == command.KindPlaceMarket {
 		orderType = MarketOrder
 	}
-	order := engine.NewOrderWithID(cmd.OrderID, cmd.UserID, cmd.Size, cmd.Bid, cmd.Timestamp)
+	order := cmd.Order()
 	reservationID, err := ex.reserveOrderFunds(
 		ctx,
 		Market(cmd.Market),
@@ -516,16 +516,24 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 		return result.Index, err
 	}
 	if cmd.Kind == command.KindPlaceLimit {
-		ex.mu.Lock()
-		ex.Orders[cmd.UserID] = append(ex.Orders[cmd.UserID], UserOrder{
-			Market: Market(cmd.Market),
-			ID:     cmd.OrderID,
-		})
-		ex.orderMarkets[cmd.OrderID] = Market(cmd.Market)
-		ex.mu.Unlock()
+		if _, open := book.OpenOrder(cmd.OrderID); open {
+			ex.mu.Lock()
+			ex.Orders[cmd.UserID] = append(ex.Orders[cmd.UserID], UserOrder{
+				Market: Market(cmd.Market),
+				ID:     cmd.OrderID,
+			})
+			ex.orderMarkets[cmd.OrderID] = Market(cmd.Market)
+			ex.mu.Unlock()
+		}
 	}
 	if err := ex.handleMatches(ctx, Market(cmd.Market), result.Trades); err != nil {
 		return result.Index, err
+	}
+	if cmd.Kind == command.KindPlaceMarket {
+		if _, err := ex.releaseOrderReservation(ctx, reservationID); err != nil &&
+			!errors.Is(err, account.ErrReservationNotFound) {
+			return result.Index, err
+		}
 	}
 	return result.Index, nil
 }

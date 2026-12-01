@@ -246,10 +246,12 @@ func TestSnapshotTruncatorUsesMinimumMarketIndex(t *testing.T) {
 	defer journal.Close()
 	for i := 0; i < 3; i++ {
 		if _, err := journal.Append(command.Command{
-			Kind:    command.KindPlaceMarket,
-			Market:  string(MarketETH),
-			OrderID: engine.OrderID(i + 1),
-			Size:    1,
+			Kind:      command.KindPlaceMarket,
+			Market:    string(MarketETH),
+			OrderID:   engine.OrderID(i + 1),
+			UserID:    int64(i + 1),
+			Size:      1,
+			Timestamp: int64(i + 1),
 		}); err != nil {
 			t.Fatal(err)
 		}

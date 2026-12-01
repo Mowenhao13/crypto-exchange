@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/anthdm/crypto-exchange/internal/account"
+	"github.com/anthdm/crypto-exchange/internal/engine"
 	userservice "github.com/anthdm/crypto-exchange/internal/user"
 	"github.com/labstack/echo/v4"
 )
@@ -174,6 +175,9 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
 		t.Fatal("fully matched orders are still active")
 	}
+	if len(ex.Orders[seller.ID]) != 0 || len(ex.Orders[buyer.ID]) != 0 {
+		t.Fatal("fully matched orders remain in the user order index")
+	}
 }
 
 func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
@@ -249,6 +253,235 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 	assertHTTPBalance(t, sellerUSDT.Available, 100_000_000)
 	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
 		t.Fatal("partially filled order was not removed")
+	}
+}
+
+func TestMarketOrderPartialFillChargesOnlyFilledAmount(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+
+	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "seller",
+		Email:    "seller@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyer, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "buyer",
+		Email:    "buyer@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), seller.ID, assetETH); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), buyer.ID, assetUSDT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": false,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
+	}
+	response = performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 2,
+		"Type": "MARKET",
+		"Bid": true,
+		"Size": 2,
+		"ProtectionPrice": 200,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place market order status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	sellerETH := mustHTTPBalance(t, ex, seller.ID, assetETH)
+	sellerUSDT := mustHTTPBalance(t, ex, seller.ID, assetUSDT)
+	buyerETH := mustHTTPBalance(t, ex, buyer.ID, assetETH)
+	buyerUSDT := mustHTTPBalance(t, ex, buyer.ID, assetUSDT)
+	assertHTTPBalance(t, sellerETH.Available, 100_000_000)
+	assertHTTPBalance(t, sellerETH.Frozen, 0)
+	assertHTTPBalance(t, sellerUSDT.Available, 100_000_000)
+	assertHTTPBalance(t, buyerETH.Available, 100_000_000)
+	assertHTTPBalance(t, buyerUSDT.Available, 900_000_000)
+	assertHTTPBalance(t, buyerUSDT.Frozen, 0)
+	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
+		t.Fatal("partially filled market order rested or left maker active")
+	}
+}
+
+func TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+
+	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "seller",
+		Email:    "seller@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyer, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "buyer",
+		Email:    "buyer@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), seller.ID, assetETH); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 100_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), buyer.ID, assetUSDT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": false,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
+	}
+	response = performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 2,
+		"Type": "MARKET",
+		"Bid": true,
+		"Size": 250,
+		"QuantityUnit": "QUOTE",
+		"ProtectionPrice": 105,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place quote market order status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	buyerETH := mustHTTPBalance(t, ex, buyer.ID, assetETH)
+	buyerUSDT := mustHTTPBalance(t, ex, buyer.ID, assetUSDT)
+	assertHTTPBalance(t, buyerETH.Available, 100_000_000)
+	assertHTTPBalance(t, buyerUSDT.Available, 900_000_000)
+	assertHTTPBalance(t, buyerUSDT.Frozen, 0)
+}
+
+func TestLimitFOKUnfillableReleasesReservation(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.handlePlaceOrder)
+
+	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "seller",
+		Email:    "seller@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyer, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "buyer",
+		Email:    "buyer@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), seller.ID, assetETH); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 100_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccount(context.Background(), buyer.ID, assetUSDT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": false,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
+	}
+	response = performRequest(e, http.MethodPost, "/order", `{
+		"UserID": 2,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 2,
+		"Price": 101,
+		"TimeInForce": "FOK",
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place FOK status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	waitFor(t, func() bool {
+		balance, err := ex.accounts.Balance(context.Background(), buyer.ID, assetUSDT)
+		return err == nil && balance.Frozen == 0
+	})
+	buyerUSDT := mustHTTPBalance(t, ex, buyer.ID, assetUSDT)
+	assertHTTPBalance(t, buyerUSDT.Available, 1_000_000_000)
+	if ex.orderbooks[MarketETH].ActiveOrderCount() != 1 {
+		t.Fatal("unfillable FOK mutated the orderbook")
+	}
+	if len(ex.Orders[buyer.ID]) != 0 {
+		t.Fatal("expired FOK remained in user order index")
+	}
+}
+
+func TestResolvedMarketProtectionDefaultsToFivePercent(t *testing.T) {
+	book := engine.NewOrderbook()
+	if _, err := book.PlaceLimitOrder(100, engine.NewOrderWithID(1, 1, 1, false, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.PlaceLimitOrder(90, engine.NewOrderWithID(2, 2, 1, true, 2)); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := resolvedMarketProtection(book, true, 0); got != 105 {
+		t.Fatalf("buy protection = %v, want 105", got)
+	}
+	if got := resolvedMarketProtection(book, false, 0); got != 85.5 {
+		t.Fatalf("sell protection = %v, want 85.5", got)
+	}
+	if got := resolvedMarketProtection(book, true, 110); got != 110 {
+		t.Fatalf("explicit protection = %v, want 110", got)
 	}
 }
 

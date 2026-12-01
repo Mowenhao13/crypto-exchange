@@ -50,6 +50,67 @@ func orderReservationID(id engine.OrderID) string {
 	return "order:" + id.String()
 }
 
+func engineOrderType(orderType OrderType) engine.OrderType {
+	if orderType == MarketOrder {
+		return engine.OrderTypeMarket
+	}
+	return engine.OrderTypeLimit
+}
+
+func engineOrderQuantityUnit(raw string) (engine.QuantityUnit, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "BASE":
+		return engine.QuantityUnitBase, nil
+	case "QUOTE":
+		return engine.QuantityUnitQuote, nil
+	default:
+		return 0, fmt.Errorf("quantityUnit must be BASE or QUOTE")
+	}
+}
+
+func engineOrderTimeInForce(orderType OrderType, raw string) (engine.TimeInForce, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "":
+		if orderType == MarketOrder {
+			return engine.TimeInForceIOC, nil
+		}
+		return engine.TimeInForceGTC, nil
+	case "GTC":
+		if orderType == MarketOrder {
+			return 0, fmt.Errorf("market orders require IOC")
+		}
+		return engine.TimeInForceGTC, nil
+	case "IOC":
+		return engine.TimeInForceIOC, nil
+	case "FOK":
+		if orderType == MarketOrder {
+			return 0, fmt.Errorf("market orders require IOC")
+		}
+		return engine.TimeInForceFOK, nil
+	default:
+		return 0, fmt.Errorf("timeInForce must be GTC, IOC, or FOK")
+	}
+}
+
+func resolvedMarketProtection(orderbook *engine.Orderbook, bid bool, requested float64) float64 {
+	if requested > 0 {
+		return requested
+	}
+	multiplier := 1 + float64(defaultMarketProtectionBPS)/10_000
+	if bid {
+		asks := orderbook.Asks()
+		if len(asks) == 0 {
+			return 0
+		}
+		return asks[0].Price * multiplier
+	}
+	bids := orderbook.Bids()
+	if len(bids) == 0 {
+		return 0
+	}
+	return bids[0].Price * (2 - multiplier)
+}
+
 func tradeSettlementReference(market Market, trade engine.TradeEvent) string {
 	return fmt.Sprintf(
 		"trade:%s:%d:%s:%s",
@@ -86,6 +147,9 @@ func (ex *Exchange) reserveOrderFunds(
 	var amount account.Amount
 	switch orderType {
 	case LimitOrder:
+		if order.QuantityUnit != engine.QuantityUnitBase {
+			return "", fmt.Errorf("quote quantity limit orders are not supported")
+		}
 		if order.Bid {
 			amount, err = scaledProduct(price, order.Size, scale)
 		} else {
@@ -93,7 +157,13 @@ func (ex *Exchange) reserveOrderFunds(
 		}
 	case MarketOrder:
 		if order.Bid {
-			amount, err = marketBuyQuoteAmount(orderbook, order.Size, scale)
+			if order.QuantityUnit == engine.QuantityUnitQuote {
+				amount, err = scaledValue(order.OriginalSize, scale)
+			} else if order.ProtectionPrice > 0 {
+				amount, err = scaledProduct(order.ProtectionPrice, order.OriginalSize, scale)
+			} else {
+				amount, err = marketBuyQuoteAmount(orderbook, order.Size, scale)
+			}
 		} else {
 			amount, err = scaledValue(order.Size, scale)
 		}
@@ -109,6 +179,9 @@ func (ex *Exchange) reserveOrderFunds(
 	}
 	if _, err := ex.accounts.EnsureAccount(ctx, order.UserID, assets.Quote); err != nil {
 		return "", err
+	}
+	if amount == 0 {
+		return "", nil
 	}
 
 	reservationID := orderReservationID(order.ID)
@@ -184,8 +257,8 @@ func marketBuyQuoteAmount(orderbook *engine.Orderbook, size float64, scale int64
 		total.Add(total, notional)
 		remaining.Sub(remaining, take)
 	}
-	if remaining.Sign() > 0 {
-		return 0, fmt.Errorf("not enough volume to reserve market order")
+	if total.Sign() == 0 {
+		return 0, nil
 	}
 	return scaledRat(total, scale)
 }

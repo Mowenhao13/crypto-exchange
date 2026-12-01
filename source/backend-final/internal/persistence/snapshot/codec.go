@@ -11,12 +11,14 @@ import (
 )
 
 const (
-	snapshotMagic      uint32 = 0x53535843
-	snapshotVersion    uint16 = 1
-	snapshotHeaderSize uint16 = 32
-	orderSnapshotSize         = 42
-	levelHeaderSize           = 21
-	maxSnapshotPayload        = 512 << 20
+	snapshotMagic       uint32 = 0x53535843
+	snapshotVersionV1   uint16 = 1
+	snapshotVersionV2   uint16 = 2
+	snapshotHeaderSize  uint16 = 32
+	orderSnapshotSizeV1        = 42
+	orderSnapshotSizeV2        = 62
+	levelHeaderSize            = 21
+	maxSnapshotPayload         = 512 << 20
 )
 
 var ErrCorruptSnapshot = errors.New("snapshot: corrupt file")
@@ -28,14 +30,14 @@ func encodeSnapshot(snapshot Snapshot) ([]byte, error) {
 
 	levelCount := len(snapshot.Book.Asks) + len(snapshot.Book.Bids)
 	orderCount := countOrders(snapshot.Book)
-	payloadSize := 6 + len(snapshot.Market) + levelCount*levelHeaderSize + orderCount*orderSnapshotSize
+	payloadSize := 6 + len(snapshot.Market) + levelCount*levelHeaderSize + orderCount*orderSnapshotSizeV2
 	if payloadSize > maxSnapshotPayload {
 		return nil, fmt.Errorf("snapshot: payload too large")
 	}
 
 	frame := make([]byte, int(snapshotHeaderSize)+payloadSize)
 	binary.LittleEndian.PutUint32(frame[0:4], snapshotMagic)
-	binary.LittleEndian.PutUint16(frame[4:6], snapshotVersion)
+	binary.LittleEndian.PutUint16(frame[4:6], snapshotVersionV2)
 	binary.LittleEndian.PutUint16(frame[6:8], snapshotHeaderSize)
 	binary.LittleEndian.PutUint32(frame[8:12], uint32(payloadSize))
 	binary.LittleEndian.PutUint64(frame[12:20], snapshot.WALIndex)
@@ -68,7 +70,10 @@ func decodeSnapshot(frame []byte) (Snapshot, error) {
 	if binary.LittleEndian.Uint32(frame[0:4]) != snapshotMagic {
 		return Snapshot{}, fmt.Errorf("%w: magic mismatch", ErrCorruptSnapshot)
 	}
-	if binary.LittleEndian.Uint16(frame[4:6]) != snapshotVersion {
+	version := binary.LittleEndian.Uint16(frame[4:6])
+	switch version {
+	case snapshotVersionV1, snapshotVersionV2:
+	default:
 		return Snapshot{}, fmt.Errorf("%w: unsupported version", ErrCorruptSnapshot)
 	}
 	if binary.LittleEndian.Uint16(frame[6:8]) != snapshotHeaderSize {
@@ -107,7 +112,7 @@ func decodeSnapshot(frame []byte) (Snapshot, error) {
 	snapshot.Book.Asks = make([]engine.BookLevel, 0, levelCount)
 	snapshot.Book.Bids = make([]engine.BookLevel, 0, levelCount)
 	for i := 0; i < levelCount; i++ {
-		level, side, next, err := decodeLevel(payload, offset)
+		level, side, next, err := decodeLevel(payload, offset, version)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -136,13 +141,13 @@ func encodeLevel(dst []byte, offset int, level engine.BookLevel, bid bool) int {
 	binary.LittleEndian.PutUint32(dst[offset+17:offset+21], uint32(len(level.Orders)))
 	offset += levelHeaderSize
 	for _, order := range level.Orders {
-		encodeOrderSnapshot(dst[offset:offset+orderSnapshotSize], order)
-		offset += orderSnapshotSize
+		encodeOrderSnapshotV2(dst[offset:offset+orderSnapshotSizeV2], order)
+		offset += orderSnapshotSizeV2
 	}
 	return offset
 }
 
-func decodeLevel(payload []byte, offset int) (engine.BookLevel, byte, int, error) {
+func decodeLevel(payload []byte, offset int, version uint16) (engine.BookLevel, byte, int, error) {
 	if len(payload)-offset < levelHeaderSize {
 		return engine.BookLevel{}, 0, offset, ErrCorruptSnapshot
 	}
@@ -156,12 +161,16 @@ func decodeLevel(payload []byte, offset int) (engine.BookLevel, byte, int, error
 	}
 	orderCount := int(binary.LittleEndian.Uint32(payload[offset+17 : offset+21]))
 	offset += levelHeaderSize
+	orderSnapshotSize := orderSnapshotSizeV1
+	if version == snapshotVersionV2 {
+		orderSnapshotSize = orderSnapshotSizeV2
+	}
 	if orderCount < 1 || orderCount > (len(payload)-offset)/orderSnapshotSize {
 		return engine.BookLevel{}, 0, offset, fmt.Errorf("%w: invalid order count", ErrCorruptSnapshot)
 	}
 	level.Orders = make([]engine.OrderSnapshot, orderCount)
 	for i := 0; i < orderCount; i++ {
-		order, err := decodeOrderSnapshot(payload[offset : offset+orderSnapshotSize])
+		order, err := decodeOrderSnapshot(payload[offset:offset+orderSnapshotSize], version)
 		if err != nil {
 			return engine.BookLevel{}, 0, offset, err
 		}
@@ -174,35 +183,100 @@ func decodeLevel(payload []byte, offset int) (engine.BookLevel, byte, int, error
 	return level, side, offset, nil
 }
 
-func encodeOrderSnapshot(dst []byte, order engine.OrderSnapshot) {
+func encodeOrderSnapshotV2(dst []byte, order engine.OrderSnapshot) {
 	binary.LittleEndian.PutUint64(dst[0:8], order.ID.Uint64())
 	binary.LittleEndian.PutUint64(dst[8:16], uint64(order.UserID))
 	binary.LittleEndian.PutUint64(dst[16:24], math.Float64bits(order.Price))
 	binary.LittleEndian.PutUint64(dst[24:32], math.Float64bits(order.Size))
+	binary.LittleEndian.PutUint64(dst[32:40], math.Float64bits(order.OriginalSize))
+	binary.LittleEndian.PutUint64(dst[40:48], math.Float64bits(order.FilledSize))
+	binary.LittleEndian.PutUint64(dst[48:56], uint64(order.Timestamp))
+	dst[56] = byte(order.Type)
+	dst[57] = byte(order.QuantityUnit)
+	dst[58] = byte(order.TimeInForce)
 	if order.Bid {
-		dst[32] = 1
+		dst[59] = 1
 	}
-	dst[33] = byte(order.Status)
-	binary.LittleEndian.PutUint64(dst[34:42], uint64(order.Timestamp))
+	dst[60] = byte(order.Status)
+	dst[61] = byte(order.TerminationReason)
 }
 
-func decodeOrderSnapshot(payload []byte) (engine.OrderSnapshot, error) {
-	if payload[32] > 1 {
+func decodeOrderSnapshot(payload []byte, version uint16) (engine.OrderSnapshot, error) {
+	if version == snapshotVersionV1 {
+		return decodeOrderSnapshotV1(payload)
+	}
+	return decodeOrderSnapshotV2(payload)
+}
+
+func decodeOrderSnapshotV1(payload []byte) (engine.OrderSnapshot, error) {
+	if len(payload) != orderSnapshotSizeV1 || payload[32] > 1 {
 		return engine.OrderSnapshot{}, ErrCorruptSnapshot
 	}
 	status := engine.OrderStatus(payload[33])
 	if status != engine.OrderStatusOpen && status != engine.OrderStatusPartiallyFilled {
 		return engine.OrderSnapshot{}, fmt.Errorf("%w: invalid order status", ErrCorruptSnapshot)
 	}
+	size := math.Float64frombits(binary.LittleEndian.Uint64(payload[24:32]))
 	return engine.OrderSnapshot{
-		ID:        engine.OrderID(binary.LittleEndian.Uint64(payload[0:8])),
-		UserID:    int64(binary.LittleEndian.Uint64(payload[8:16])),
-		Price:     math.Float64frombits(binary.LittleEndian.Uint64(payload[16:24])),
-		Size:      math.Float64frombits(binary.LittleEndian.Uint64(payload[24:32])),
-		Bid:       payload[32] == 1,
-		Status:    status,
-		Timestamp: int64(binary.LittleEndian.Uint64(payload[34:42])),
+		ID:                engine.OrderID(binary.LittleEndian.Uint64(payload[0:8])),
+		UserID:            int64(binary.LittleEndian.Uint64(payload[8:16])),
+		Price:             math.Float64frombits(binary.LittleEndian.Uint64(payload[16:24])),
+		Size:              size,
+		OriginalSize:      size,
+		FilledSize:        0,
+		Timestamp:         int64(binary.LittleEndian.Uint64(payload[34:42])),
+		Type:              engine.OrderTypeLimit,
+		QuantityUnit:      engine.QuantityUnitBase,
+		TimeInForce:       engine.TimeInForceGTC,
+		Bid:               payload[32] == 1,
+		Status:            status,
+		TerminationReason: engine.TerminationReasonNone,
 	}, nil
+}
+
+func decodeOrderSnapshotV2(payload []byte) (engine.OrderSnapshot, error) {
+	if len(payload) != orderSnapshotSizeV2 || payload[59] > 1 {
+		return engine.OrderSnapshot{}, ErrCorruptSnapshot
+	}
+	status := engine.OrderStatus(payload[60])
+	if status != engine.OrderStatusOpen && status != engine.OrderStatusPartiallyFilled {
+		return engine.OrderSnapshot{}, fmt.Errorf("%w: invalid order status", ErrCorruptSnapshot)
+	}
+	orderType := engine.OrderType(payload[56])
+	if orderType != engine.OrderTypeLimit {
+		return engine.OrderSnapshot{}, fmt.Errorf("%w: invalid active order type", ErrCorruptSnapshot)
+	}
+	quantityUnit := engine.QuantityUnit(payload[57])
+	if quantityUnit != engine.QuantityUnitBase {
+		return engine.OrderSnapshot{}, fmt.Errorf("%w: invalid active quantity unit", ErrCorruptSnapshot)
+	}
+	timeInForce := engine.TimeInForce(payload[58])
+	if timeInForce != engine.TimeInForceGTC {
+		return engine.OrderSnapshot{}, fmt.Errorf("%w: invalid active time in force", ErrCorruptSnapshot)
+	}
+	terminationReason := engine.TerminationReason(payload[61])
+	if terminationReason != engine.TerminationReasonNone {
+		return engine.OrderSnapshot{}, fmt.Errorf("%w: active order has termination reason", ErrCorruptSnapshot)
+	}
+	order := engine.OrderSnapshot{
+		ID:                engine.OrderID(binary.LittleEndian.Uint64(payload[0:8])),
+		UserID:            int64(binary.LittleEndian.Uint64(payload[8:16])),
+		Price:             math.Float64frombits(binary.LittleEndian.Uint64(payload[16:24])),
+		Size:              math.Float64frombits(binary.LittleEndian.Uint64(payload[24:32])),
+		OriginalSize:      math.Float64frombits(binary.LittleEndian.Uint64(payload[32:40])),
+		FilledSize:        math.Float64frombits(binary.LittleEndian.Uint64(payload[40:48])),
+		Timestamp:         int64(binary.LittleEndian.Uint64(payload[48:56])),
+		Type:              orderType,
+		QuantityUnit:      quantityUnit,
+		TimeInForce:       timeInForce,
+		Bid:               payload[59] == 1,
+		Status:            status,
+		TerminationReason: terminationReason,
+	}
+	if err := validateOrderSnapshot(order); err != nil {
+		return engine.OrderSnapshot{}, err
+	}
+	return order, nil
 }
 
 func validateSnapshot(snapshot Snapshot) error {
@@ -221,8 +295,42 @@ func validateSnapshot(snapshot Snapshot) error {
 				if order.ID == 0 {
 					return fmt.Errorf("snapshot: zero order ID")
 				}
+				if err := validateOrderSnapshot(order); err != nil {
+					return err
+				}
 			}
 		}
+	}
+	return nil
+}
+
+func validateOrderSnapshot(order engine.OrderSnapshot) error {
+	if order.Status != engine.OrderStatusOpen && order.Status != engine.OrderStatusPartiallyFilled {
+		return fmt.Errorf("snapshot: invalid active order status")
+	}
+	if order.Type != engine.OrderTypeLimit {
+		return fmt.Errorf("snapshot: active order is not a limit order")
+	}
+	if order.QuantityUnit != engine.QuantityUnitBase {
+		return fmt.Errorf("snapshot: active order has invalid quantity unit")
+	}
+	if order.TimeInForce != engine.TimeInForceGTC {
+		return fmt.Errorf("snapshot: active order has invalid time in force")
+	}
+	if order.TerminationReason != engine.TerminationReasonNone {
+		return fmt.Errorf("snapshot: active order has termination reason")
+	}
+	if order.Size <= 0 || math.IsNaN(order.Size) || math.IsInf(order.Size, 0) {
+		return fmt.Errorf("snapshot: invalid active order size")
+	}
+	if order.OriginalSize <= 0 || math.IsNaN(order.OriginalSize) || math.IsInf(order.OriginalSize, 0) {
+		return fmt.Errorf("snapshot: invalid active order original size")
+	}
+	if order.FilledSize < 0 || math.IsNaN(order.FilledSize) || math.IsInf(order.FilledSize, 0) {
+		return fmt.Errorf("snapshot: invalid active order filled size")
+	}
+	if math.Abs(order.OriginalSize-order.FilledSize-order.Size) > 1e-9 {
+		return fmt.Errorf("snapshot: invalid active order quantity invariant")
 	}
 	return nil
 }
