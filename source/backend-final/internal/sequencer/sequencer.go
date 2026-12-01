@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -16,12 +17,17 @@ const (
 	defaultMaxDelay = 2 * time.Millisecond
 )
 
-var ErrClosed = errors.New("sequencer: closed")
+var (
+	ErrClosed             = errors.New("sequencer: closed")
+	ErrInvalidTimestamp   = errors.New("sequencer: invalid accepted timestamp")
+	ErrTimestampExhausted = errors.New("sequencer: accepted timestamp exhausted")
+)
 
 type Options struct {
 	MaxBatch       int
 	MaxDelay       time.Duration
 	InitialIndexes map[string]uint64
+	Now            func() time.Time // accepted-time source; tests may inject a clock
 }
 
 func (o Options) normalized() Options {
@@ -30,6 +36,9 @@ func (o Options) normalized() Options {
 	}
 	if o.MaxDelay <= 0 {
 		o.MaxDelay = defaultMaxDelay
+	}
+	if o.Now == nil {
+		o.Now = time.Now
 	}
 	return o
 }
@@ -70,6 +79,8 @@ type Sequencer struct {
 
 	requests chan sequenceRequest
 	done     chan struct{}
+
+	lastAcceptedTimestamp int64
 }
 
 func New(journal *command.Journal, books map[string]*engine.Orderbook, options Options) (*Sequencer, error) {
@@ -79,6 +90,7 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	if len(books) == 0 {
 		return nil, fmt.Errorf("sequencer: at least one market is required")
 	}
+	options = options.normalized()
 	for name, book := range books {
 		if name == "" || book == nil {
 			return nil, fmt.Errorf("sequencer: invalid market %q", name)
@@ -88,8 +100,6 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	for name, book := range books {
 		markets[name] = newMarket(name, book, options.InitialIndexes[name])
 	}
-	options = options.normalized()
-
 	sequencer := &Sequencer{
 		journal:  journal,
 		options:  options,
@@ -105,7 +115,7 @@ func (s *Sequencer) Submit(ctx context.Context, cmd command.Command) (Result, er
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := cmd.Validate(); err != nil {
+	if err := cmd.ValidateIngress(); err != nil {
 		return Result{}, err
 	}
 	if _, ok := s.markets[cmd.Market]; !ok {
@@ -142,7 +152,7 @@ func (s *Sequencer) Submit(ctx context.Context, cmd command.Command) (Result, er
 
 // Append accepts command-encoded bytes from the UDS collector.
 func (s *Sequencer) Append(ctx context.Context, payload []byte) (uint64, error) {
-	cmd, err := command.Decode(payload)
+	cmd, err := command.DecodeIngress(payload)
 	if err != nil {
 		return 0, err
 	}
@@ -211,6 +221,12 @@ func (s *Sequencer) commit(batch []submitRequest) {
 			request.response <- submitResponse{err: err}
 			continue
 		}
+		timestamp, err := s.nextAcceptedTimestamp()
+		if err != nil {
+			request.response <- submitResponse{err: err}
+			continue
+		}
+		request.command.Timestamp = timestamp
 		active = append(active, request)
 		commands = append(commands, request.command)
 	}
@@ -266,6 +282,21 @@ func (s *Sequencer) commit(batch []submitRequest) {
 	for i, apply := range pending {
 		apply.request.response <- responses[i]
 	}
+}
+
+func (s *Sequencer) nextAcceptedTimestamp() (int64, error) {
+	timestamp := s.options.Now().UnixNano()
+	if timestamp <= 0 {
+		return 0, fmt.Errorf("%w: now=%d", ErrInvalidTimestamp, timestamp)
+	}
+	if timestamp <= s.lastAcceptedTimestamp {
+		if s.lastAcceptedTimestamp == math.MaxInt64 {
+			return 0, ErrTimestampExhausted
+		}
+		timestamp = s.lastAcceptedTimestamp + 1
+	}
+	s.lastAcceptedTimestamp = timestamp
+	return timestamp, nil
 }
 
 func (s *Sequencer) closeMarkets() {

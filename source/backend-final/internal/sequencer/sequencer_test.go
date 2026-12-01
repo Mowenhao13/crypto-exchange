@@ -116,6 +116,92 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 	}
 }
 
+func TestSequencerAssignsMonotonicAuthoritativeTimestamps(t *testing.T) {
+	journalDir := t.TempDir()
+	journal, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	clockValues := []int64{2_000, 1_500}
+	var clockIndex int
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{
+			Now: func() time.Time {
+				value := clockValues[clockIndex%len(clockValues)]
+				clockIndex++
+				return time.Unix(0, value)
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, order := range []command.Command{
+		{
+			Kind:      command.KindPlaceLimit,
+			Market:    "ETH-USDT",
+			OrderID:   1,
+			UserID:    10,
+			Size:      1,
+			Price:     100,
+			Bid:       false,
+			Timestamp: 9_999,
+		},
+		{
+			Kind:    command.KindPlaceLimit,
+			Market:  "ETH-USDT",
+			OrderID: 2,
+			UserID:  11,
+			Size:    1,
+			Price:   100,
+			Bid:     false,
+		},
+	} {
+		if _, err := sequencer.Submit(context.Background(), order); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	levels := book.Asks()
+	if len(levels) != 1 || len(levels[0].Orders) != 2 {
+		t.Fatalf("unexpected ask book: %+v", levels)
+	}
+	if levels[0].Orders[0].ID != 1 || levels[0].Orders[1].ID != 2 {
+		t.Fatalf("FIFO order = %d,%d, want 1,2", levels[0].Orders[0].ID, levels[0].Orders[1].ID)
+	}
+	if levels[0].Orders[0].Timestamp != 2_000 || levels[0].Orders[1].Timestamp != 2_001 {
+		t.Fatalf(
+			"sequencer timestamps = %d,%d, want 2000,2001",
+			levels[0].Orders[0].Timestamp,
+			levels[0].Orders[1].Timestamp,
+		)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	replayed := engine.NewOrderbook()
+	if err := reopened.ReplayMarketFrom(1, "ETH-USDT", replayed, nil); err != nil {
+		t.Fatal(err)
+	}
+	replayedOrders := replayed.Asks()[0].Orders
+	if replayedOrders[0].ID != 1 || replayedOrders[1].ID != 2 {
+		t.Fatalf("replayed FIFO order = %+v", replayedOrders)
+	}
+	if replayedOrders[0].Timestamp != 2_000 || replayedOrders[1].Timestamp != 2_001 {
+		t.Fatalf("replayed timestamps = %+v", replayedOrders)
+	}
+}
+
 func TestSequencerUDSIngressUsesCommandWAL(t *testing.T) {
 	journal, err := command.Open(t.TempDir(), wal.Options{})
 	if err != nil {
@@ -138,15 +224,14 @@ func TestSequencerUDSIngressUsesCommandWAL(t *testing.T) {
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- server.Serve() }()
 
-	payload, err := command.Encode(command.Command{
-		Kind:      command.KindPlaceLimit,
-		Market:    "ETH-USDT",
-		OrderID:   engine.OrderID(1),
-		UserID:    7,
-		Size:      2,
-		Price:     10_000,
-		Bid:       false,
-		Timestamp: 100,
+	payload, err := command.EncodeIngress(command.Command{
+		Kind:    command.KindPlaceLimit,
+		Market:  "ETH-USDT",
+		OrderID: engine.OrderID(1),
+		UserID:  7,
+		Size:    2,
+		Price:   10_000,
+		Bid:     false,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +246,10 @@ func TestSequencerUDSIngressUsesCommandWAL(t *testing.T) {
 	}
 	if book.ActiveOrderCount() != 1 {
 		t.Fatalf("active orders = %d", book.ActiveOrderCount())
+	}
+	applied, ok := book.OpenOrder(1)
+	if !ok || applied.Timestamp <= 0 {
+		t.Fatalf("sequencer did not assign an ingress timestamp: %+v", applied)
 	}
 	_ = client.Close()
 	if err := server.Close(); err != nil {

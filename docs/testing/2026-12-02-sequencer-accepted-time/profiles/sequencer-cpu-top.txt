@@ -1,0 +1,38 @@
+File: sequencer.test
+Build ID: 651e90cfcc81852463296c89663d54d507612770
+Type: cpu
+Time: 2026-12-02 01:05:53 CST
+Duration: 5.33s, Total samples = 1.09s (20.44%)
+Showing nodes accounting for 0.88s, 80.73% of 1.09s total
+Showing top 30 nodes out of 189
+      flat  flat%   sum%        cum   cum%
+     0.40s 36.70% 36.70%      0.40s 36.70%  internal/runtime/syscall/linux.Syscall6
+     0.05s  4.59% 41.28%      0.05s  4.59%  runtime.futex
+     0.05s  4.59% 45.87%      0.11s 10.09%  runtime.selectgo
+     0.04s  3.67% 49.54%      0.05s  4.59%  runtime.pcvalue
+     0.03s  2.75% 52.29%      0.03s  2.75%  aeshashbody
+     0.03s  2.75% 55.05%      0.04s  3.67%  runtime.lock2
+     0.02s  1.83% 56.88%      0.02s  1.83%  internal/runtime/atomic.(*Uint32).Load
+     0.02s  1.83% 58.72%      0.02s  1.83%  runtime.(*lfstack).pop
+     0.02s  1.83% 60.55%      0.02s  1.83%  runtime.nanotime
+     0.02s  1.83% 62.39%      0.04s  3.67%  runtime.sellock
+     0.01s  0.92% 63.30%      0.05s  4.59%  github.com/anthdm/crypto-exchange/internal/engine.(*Orderbook).PlaceLimitOrder
+     0.01s  0.92% 64.22%      0.01s  0.92%  github.com/anthdm/crypto-exchange/internal/persistence/command.Command.Order
+     0.01s  0.92% 65.14%      0.02s  1.83%  github.com/anthdm/crypto-exchange/internal/persistence/command.Encode
+     0.01s  0.92% 66.06%      0.37s 33.94%  github.com/anthdm/crypto-exchange/internal/persistence/wal.writeFull
+     0.01s  0.92% 66.97%      0.12s 11.01%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Sequencer).Submit
+     0.01s  0.92% 67.89%      0.01s  0.92%  hash/crc32.simpleUpdate
+     0.01s  0.92% 68.81%      0.01s  0.92%  internal/runtime/atomic.(*Bool).Load (inline)
+     0.01s  0.92% 69.72%      0.01s  0.92%  internal/runtime/maps.ctrlGroup.matchH2 (inline)
+     0.01s  0.92% 70.64%      0.01s  0.92%  runtime.(*gcBitsArena).tryAlloc
+     0.01s  0.92% 71.56%      0.02s  1.83%  runtime.(*mheap).allocSpan
+     0.01s  0.92% 72.48%      0.01s  0.92%  runtime.(*moduledata).textAddr
+     0.01s  0.92% 73.39%      0.01s  0.92%  runtime.(*mspan).writeHeapBitsSmall
+     0.01s  0.92% 74.31%      0.01s  0.92%  runtime.(*pallocBits).summarize
+     0.01s  0.92% 75.23%      0.01s  0.92%  runtime.(*spanInlineMarkBits).tryAcquire
+     0.01s  0.92% 76.15%      0.01s  0.92%  runtime.(*spanSet).push
+     0.01s  0.92% 77.06%      0.01s  0.92%  runtime.(*unwinder).initAt
+     0.01s  0.92% 77.98%      0.01s  0.92%  runtime.chanparkcommit
+     0.01s  0.92% 78.90%      0.05s  4.59%  runtime.chanrecv
+     0.01s  0.92% 79.82%      0.01s  0.92%  runtime.cheaprand (inline)
+     0.01s  0.92% 80.73%      0.02s  1.83%  runtime.f64hash

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"sync"
-	"time"
 )
 
 var ErrEventQueueAlreadySet = errors.New("engine: event queue already set")
@@ -1027,8 +1026,10 @@ func (ob *Orderbook) CancelOrder(o *Order) error {
 	return ob.cancelLocked(o, o.Timestamp)
 }
 
+// Deprecated: sequencer-owned callers must provide the authoritative event
+// timestamp through CancelOrderByIDAt.
 func (ob *Orderbook) CancelOrderByID(id OrderID) error {
-	return ob.CancelOrderByIDAt(id, time.Now().UnixNano())
+	return ob.CancelOrderByIDAt(id, 0)
 }
 
 func (ob *Orderbook) CancelOrderByIDAt(id OrderID, timestamp int64) error {

@@ -13,7 +13,6 @@ import (
 	"os"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/anthdm/crypto-exchange/internal/account"
 	"github.com/anthdm/crypto-exchange/internal/engine"
@@ -427,11 +426,10 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	}
 
 	_, err = ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
-		Kind:      command.KindCancel,
-		Market:    string(market),
-		OrderID:   id,
-		UserID:    ownerID,
-		Timestamp: time.Now().UnixNano(),
+		Kind:    command.KindCancel,
+		Market:  string(market),
+		OrderID: id,
+		UserID:  ownerID,
 	})
 	if err != nil {
 		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
@@ -570,7 +568,6 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		UserID:          placeOrderData.UserID,
 		Size:            placeOrderData.Size,
 		Bid:             placeOrderData.Bid,
-		Timestamp:       time.Now().UnixNano(),
 		Type:            engineOrderType(placeOrderData.Type),
 		QuantityUnit:    quantityUnit,
 		TimeInForce:     timeInForce,
@@ -602,7 +599,6 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		Price:           placeOrderData.Price,
 		ProtectionPrice: protectionPrice,
 		Bid:             placeOrderData.Bid,
-		Timestamp:       order.Timestamp,
 		QuantityUnit:    quantityUnit,
 		TimeInForce:     timeInForce,
 	})

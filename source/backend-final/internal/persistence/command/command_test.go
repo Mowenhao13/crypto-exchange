@@ -56,6 +56,43 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 	}
 }
 
+func TestIngressCommandMayDeferTimestampAssignment(t *testing.T) {
+	command := Command{
+		Kind:      KindPlaceLimit,
+		Market:    "ETH-USDT",
+		OrderID:   engine.OrderID(1),
+		UserID:    7,
+		Size:      1,
+		Price:     10_000,
+		Bid:       true,
+		Timestamp: 0,
+	}
+	if err := command.ValidateIngress(); err != nil {
+		t.Fatalf("ingress validation failed: %v", err)
+	}
+	if err := command.Validate(); !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("durable validation should require timestamp, got %v", err)
+	}
+	if _, err := Encode(command); !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("durable encoding should require timestamp, got %v", err)
+	}
+
+	payload, err := EncodeIngress(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeIngress(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Timestamp != 0 {
+		t.Fatalf("ingress timestamp = %d, want 0", decoded.Timestamp)
+	}
+	if _, err := Decode(payload); !errors.Is(err, ErrInvalidEncoding) {
+		t.Fatalf("durable decoding should reject an unassigned timestamp, got %v", err)
+	}
+}
+
 func TestCommandDecodeV1AppliesDefaultOrderTerms(t *testing.T) {
 	market := "ETH-USDT"
 	payload := make([]byte, commandFixedSizeV1+len(market))

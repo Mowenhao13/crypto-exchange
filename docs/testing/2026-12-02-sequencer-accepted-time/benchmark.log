@@ -1,0 +1,11 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/anthdm/crypto-exchange/internal/sequencer
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkSequencerSubmit-8   	    1009	    719872 ns/op	    2361 B/op	      17 allocs/op
+BenchmarkSequencerSubmit-8   	    1024	    532950 ns/op	    2361 B/op	      17 allocs/op
+BenchmarkSequencerSubmit-8   	    1041	    537314 ns/op	    2360 B/op	      17 allocs/op
+PASS
+ok  	github.com/anthdm/crypto-exchange/internal/sequencer	2.059s

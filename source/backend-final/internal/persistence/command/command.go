@@ -54,7 +54,7 @@ type Command struct {
 	Price           float64
 	ProtectionPrice float64
 	Bid             bool
-	Timestamp       int64
+	Timestamp       int64 // sequencer-assigned accepted time; zero only at ingress
 	QuantityUnit    engine.QuantityUnit
 	TimeInForce     engine.TimeInForce
 }
@@ -196,7 +196,19 @@ func Encode(cmd Command) ([]byte, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	return encode(cmd)
+}
 
+// EncodeIngress encodes a command before the sequencer assigns its authoritative
+// timestamp. Stored WAL records must use Encode instead.
+func EncodeIngress(cmd Command) ([]byte, error) {
+	if err := cmd.ValidateIngress(); err != nil {
+		return nil, err
+	}
+	return encode(cmd)
+}
+
+func encode(cmd Command) ([]byte, error) {
 	marketLen := len(cmd.Market)
 	size := commandFixedSizeV2 + marketLen
 	payload := make([]byte, size)
@@ -219,6 +231,16 @@ func Encode(cmd Command) ([]byte, error) {
 }
 
 func Decode(payload []byte) (Command, error) {
+	return decode(payload, false)
+}
+
+// DecodeIngress accepts commands whose timestamp will be assigned by the
+// sequencer. Journal replay must use Decode so stored timestamps are mandatory.
+func DecodeIngress(payload []byte) (Command, error) {
+	return decode(payload, true)
+}
+
+func decode(payload []byte, allowUnassignedTimestamp bool) (Command, error) {
 	if len(payload) < commandFixedSizeV1 {
 		return Command{}, ErrInvalidEncoding
 	}
@@ -258,13 +280,29 @@ func Decode(payload []byte) (Command, error) {
 	if payload[36] > 1 {
 		return Command{}, ErrInvalidEncoding
 	}
-	if err := cmd.Validate(); err != nil {
+	var err error
+	if allowUnassignedTimestamp {
+		err = cmd.ValidateIngress()
+	} else {
+		err = cmd.Validate()
+	}
+	if err != nil {
 		return Command{}, fmt.Errorf("%w: %v", ErrInvalidEncoding, err)
 	}
 	return cmd, nil
 }
 
 func (c Command) Validate() error {
+	return c.validate(false)
+}
+
+// ValidateIngress permits a zero timestamp because the sequencer assigns that
+// timestamp before the command becomes durable.
+func (c Command) ValidateIngress() error {
+	return c.validate(true)
+}
+
+func (c Command) validate(allowUnassignedTimestamp bool) error {
 	if c.Market == "" {
 		return fmt.Errorf("%w: market is empty", ErrInvalidCommand)
 	}
@@ -274,7 +312,7 @@ func (c Command) Validate() error {
 	if c.OrderID == 0 {
 		return fmt.Errorf("%w: order ID must be positive", ErrInvalidCommand)
 	}
-	if c.Timestamp <= 0 {
+	if c.Timestamp < 0 || (!allowUnassignedTimestamp && c.Timestamp == 0) {
 		return fmt.Errorf("%w: timestamp must be positive", ErrInvalidCommand)
 	}
 

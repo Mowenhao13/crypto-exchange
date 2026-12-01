@@ -14,7 +14,7 @@
 - 每市场 `priceTick`、`baseLotSize` 和 `quoteStep` 校验及向下取整。
 - Gateway 默认 500 bps 市价保护，也允许显式传入 `ProtectionPrice`。
 - 订单终态事件驱动 reservation 释放。
-- 撮合事件改用订单携带的确定性时间戳。
+- 权威订单时间和成交事件时间改由 sequencer 在 WAL append 前统一分配。
 - command、outbox 和 snapshot 编码升级为 v2，并保留 v1 解码路径。
 - 完整生命周期 WAL 重放一致性测试。
 - Porcupine 并发 place/cancel 线性一致性检查。
@@ -108,7 +108,7 @@
 | 有效期 | 限价单只有 GTC，市价单隐含 IOC | 已支持 GTC/IOC/FOK 规则 |
 | 滑点保护 | 无 | 已加入绝对保护价格 |
 | 市价买资金预留 | 按下单瞬间逐档计算精确 quote | 已改为保护价或 quote 预算预留 |
-| 重放确定性 | 核心在成交时读取 `time.Now()` | 已改为命令时间并增加重放测试 |
+| 重放确定性 | 核心曾可能读取实时时钟 | sequencer 分配唯一命令时间，核心和重放只消费该值 |
 | 金额模型 | `float64` 价格和数量 | 已加入 tick/lot 校验，仍需整数化 |
 | 成交均价日志 | 对成交价求算术平均 | 已改为 VWAP |
 
@@ -544,7 +544,7 @@ type Command struct {
     LimitPrice     Price
     ProtectionPx   Price
     Bid             bool
-    ReceivedAt      int64
+    AcceptedAt      int64
 }
 ```
 
@@ -555,11 +555,13 @@ type Command struct {
 3. 命令格式需要 bump version，并保留旧版本解码路径或提供显式迁移工具。
 4. `walIndex` 是订单在同一市场中的最终顺序依据。
 5. FIFO 同价顺序由 sequencer 应用顺序决定，不依赖客户端时间戳比较。
-6. `ReceivedAt` 只用于审计和事件时间，不参与价格时间优先级的排序。
+6. Gateway 和 UDS ingress 不决定撮合时间；sequencer 在 WAL append 前分配
+   `AcceptedAt`，并保证同一 sequencer 内严格递增。
+7. `AcceptedAt` 用于订单显示和该命令产生的所有事件时间，不参与价格时间优先级的排序。
 
-当前实现中 `PlaceLimitOrder` 和 `PlaceMarketOrder` 内部调用 `time.Now()`，这会使
-WAL 重放后的 trade timestamp 和 order state event timestamp 与首次执行不同。
-实现阶段必须改为由命令携带确定时间，或由 sequencer 在 WAL append 前分配单调节点时间。
+当前实现中，Gateway 和 UDS ingress 可以提交零时间戳命令。唯一 sequencer 在
+WAL append 前根据可注入时钟分配严格递增时间，并写入持久化命令。因此首次执行和
+WAL 重放使用完全相同的订单、trade 和 order state 事件时间。
 
 ## 12. 并发与线性一致性
 
@@ -690,7 +692,7 @@ docs/testing/YYYY-MM-DD-limit-market-order-design/
 ### Phase 4：持久化与形式化验证（已完成）
 
 1. 升级 command codec 和 outbox event codec。
-2. 移除撮合路径中的 `time.Now()` 决策。
+2. 移除撮合路径中的 `time.Now()` 决策，由 sequencer 分配权威命令时间。
 3. 增加 WAL replay determinism test。
 4. 增加 Porcupine 并发历史检查。
 5. 评估用 TLA+ 或 Alloy 描述订单生命周期和 reservation 状态机。
@@ -711,3 +713,4 @@ Phase 1-4 完成后，至少满足：
 10. FOK 无法全成时不产生成交。
 11. Porcupine 检查通过。
 12. TLC 对订单生命周期模型报告无错误。
+13. Gateway/UDS 不再决定撮合时间，sequencer 分配的时间与 WAL 顺序一致。
