@@ -1,0 +1,34 @@
+File: engine.test
+Build ID: 137baf277a595c40c3b0a3fd278b5b96fae9112b
+Type: cpu
+Time: 2026-12-01 15:28:08 CST
+Duration: 3.47s, Total samples = 7.21s (207.70%)
+Showing nodes accounting for 4.83s, 66.99% of 7.21s total
+Dropped 143 nodes (cum <= 0.04s)
+Showing top 25 nodes out of 158
+      flat  flat%   sum%        cum   cum%
+     1.36s 18.86% 18.86%      2.97s 41.19%  github.com/anthdm/crypto-exchange/internal/engine.(*Limit).Orders (inline)
+     0.61s  8.46% 27.32%      0.61s  8.46%  runtime.futex
+     0.35s  4.85% 32.18%      0.54s  7.49%  runtime.tryDeferToSpanScan
+     0.29s  4.02% 36.20%      0.29s  4.02%  github.com/anthdm/crypto-exchange/internal/engine.snapshotOrder (inline)
+     0.26s  3.61% 39.81%      0.26s  3.61%  runtime.memclrNoHeapPointers
+     0.25s  3.47% 43.27%      0.25s  3.47%  runtime.madvise
+     0.23s  3.19% 46.46%      0.23s  3.19%  runtime.typePointers.next
+     0.17s  2.36% 48.82%      0.69s  9.57%  runtime.scanObject
+     0.15s  2.08% 50.90%      0.36s  4.99%  runtime.scanObjectsSmall
+     0.15s  2.08% 52.98%      0.35s  4.85%  runtime.scanblock
+     0.11s  1.53% 54.51%      0.11s  1.53%  runtime.tgkill
+     0.10s  1.39% 55.89%      3.40s 47.16%  github.com/anthdm/crypto-exchange/internal/engine.(*priceTree).levels.func1
+     0.10s  1.39% 57.28%      0.10s  1.39%  internal/runtime/atomic.(*Uint32).Add (inline)
+     0.08s  1.11% 58.39%      0.08s  1.11%  runtime.osyield
+     0.08s  1.11% 59.50%      0.08s  1.11%  runtime.spanClass.sizeclass (inline)
+     0.07s  0.97% 60.47%      0.37s  5.13%  runtime.(*sweepLocked).sweep
+     0.06s  0.83% 61.30%      0.14s  1.94%  runtime.(*spanSet).push
+     0.06s  0.83% 62.14%      0.06s  0.83%  runtime.(*sysMemStat).add
+     0.05s  0.69% 62.83%      0.05s  0.69%  internal/runtime/atomic.(*Uint32).CompareAndSwap (inline)
+     0.05s  0.69% 63.52%      0.05s  0.69%  runtime.(*lfstack).pop
+     0.05s  0.69% 64.22%      0.58s  8.04%  runtime.(*mcache).refill
+     0.05s  0.69% 64.91%      0.27s  3.74%  runtime.(*mheap).allocSpan
+     0.05s  0.69% 65.60%      0.05s  0.69%  runtime.(*pallocBits).summarize
+     0.05s  0.69% 66.30%      0.05s  0.69%  runtime.(*randomEnum).next
+     0.05s  0.69% 66.99%      0.08s  1.11%  runtime.findObject

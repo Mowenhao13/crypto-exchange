@@ -1,0 +1,38 @@
+File: sequencer.test
+Build ID: 72bbffd8009bf9e5ab2039bd88bf9fef829f3778
+Type: cpu
+Time: 2026-12-01 15:48:21 CST
+Duration: 3.18s, Total samples = 870ms (27.33%)
+Showing nodes accounting for 740ms, 85.06% of 870ms total
+Showing top 30 nodes out of 136
+      flat  flat%   sum%        cum   cum%
+     310ms 35.63% 35.63%      310ms 35.63%  internal/runtime/syscall/linux.Syscall6
+      40ms  4.60% 40.23%       40ms  4.60%  runtime.futex
+      40ms  4.60% 44.83%       40ms  4.60%  runtime.unlock2
+      20ms  2.30% 47.13%       20ms  2.30%  aeshashbody
+      20ms  2.30% 49.43%      450ms 51.72%  github.com/anthdm/crypto-exchange/internal/persistence/command.(*Journal).AppendBatch
+      20ms  2.30% 51.72%      410ms 47.13%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*Log).AppendBatch
+      20ms  2.30% 54.02%       20ms  2.30%  runtime.(*guintptr).cas
+      20ms  2.30% 56.32%       40ms  4.60%  runtime.chanrecv
+      20ms  2.30% 58.62%       30ms  3.45%  runtime.lock2
+      20ms  2.30% 60.92%       20ms  2.30%  sync/atomic.(*Int32).Add
+      20ms  2.30% 63.22%       20ms  2.30%  time.runtimeNow
+      10ms  1.15% 64.37%       10ms  1.15%  github.com/anthdm/crypto-exchange/internal/persistence/command.Command.Validate
+      10ms  1.15% 65.52%       20ms  2.30%  github.com/anthdm/crypto-exchange/internal/persistence/command.Encode
+      10ms  1.15% 66.67%       20ms  2.30%  github.com/anthdm/crypto-exchange/internal/persistence/wal.marshalRecord
+      10ms  1.15% 67.82%      530ms 60.92%  github.com/anthdm/crypto-exchange/internal/sequencer.(*Sequencer).commit
+      10ms  1.15% 68.97%       10ms  1.15%  hash/crc32.slicingUpdate
+      10ms  1.15% 70.11%       10ms  1.15%  internal/poll.(*fdMutex).decref (inline)
+      10ms  1.15% 71.26%       10ms  1.15%  internal/poll.(*fdMutex).rwlock
+      10ms  1.15% 72.41%       10ms  1.15%  internal/runtime/atomic.(*Uint32).CompareAndSwap
+      10ms  1.15% 73.56%       10ms  1.15%  internal/runtime/atomic.(*Uint32).Load
+      10ms  1.15% 74.71%       20ms  2.30%  internal/runtime/maps.(*Map).getWithoutKeySmallFastStr
+      10ms  1.15% 75.86%       10ms  1.15%  internal/runtime/maps.h1
+      10ms  1.15% 77.01%       10ms  1.15%  runtime.(*m).snapshotAllp
+      10ms  1.15% 78.16%       10ms  1.15%  runtime.(*randomEnum).next (inline)
+      10ms  1.15% 79.31%       10ms  1.15%  runtime.(*stkframe).getStackMap
+      10ms  1.15% 80.46%       10ms  1.15%  runtime.acquireSudog
+      10ms  1.15% 81.61%       10ms  1.15%  runtime.exitsyscall
+      10ms  1.15% 82.76%       70ms  8.05%  runtime.findRunnable
+      10ms  1.15% 83.91%       10ms  1.15%  runtime.getempty
+      10ms  1.15% 85.06%       10ms  1.15%  runtime.getfp

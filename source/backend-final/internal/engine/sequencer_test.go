@@ -109,6 +109,41 @@ func TestOrderIDSequencerRejectsClockRollback(t *testing.T) {
 	}
 }
 
+func TestOrderIDSequencerObserveAdvancesPastRecoveredID(t *testing.T) {
+	clock := time.UnixMilli(OrderIDEpochMillis + 10)
+	first, err := NewOrderIDSequencerWithConfig(OrderIDSequencerConfig{
+		NodeID: 7,
+		Now:    func() time.Time { return clock },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = first.NextOrderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := first.NextOrderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, err := NewOrderIDSequencerWithConfig(OrderIDSequencerConfig{
+		NodeID: 7,
+		Now:    func() time.Time { return clock },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Observe(observed); err != nil {
+		t.Fatal(err)
+	}
+	next, err := restarted.NextOrderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, next.Parts().Sequence, observed.Parts().Sequence+1)
+}
+
 func TestOrderIDSequencerConcurrentUniqueness(t *testing.T) {
 	const (
 		workers   = 128

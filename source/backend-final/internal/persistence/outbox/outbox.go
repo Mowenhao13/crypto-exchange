@@ -1,0 +1,364 @@
+package outbox
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/wal"
+)
+
+var (
+	ErrInvalidCursor    = errors.New("outbox: invalid cursor")
+	ErrNonSequentialAck = errors.New("outbox: non-sequential acknowledgement")
+	ErrInvalidLimit     = errors.New("outbox: invalid read limit")
+)
+
+const defaultPollInterval = 10 * time.Millisecond
+
+type Options struct {
+	WAL          wal.Options
+	PollInterval time.Duration
+}
+
+// Record is one durable event delivery candidate.
+type Record struct {
+	Index     uint64
+	Timestamp int64
+	Event     engine.Event
+}
+
+type Handler func(context.Context, Record) error
+
+// Outbox stores events until a single consumer acknowledges them. Delivery is
+// at least once: a crash after handler success and before cursor persistence
+// causes the same record to be delivered again.
+type Outbox struct {
+	dir    string
+	log    *wal.Log
+	poll   time.Duration
+	notify chan struct{}
+
+	cursorMu sync.Mutex
+	cursor   uint64
+
+	consumeMu sync.Mutex
+}
+
+func Open(dir string, options Options) (*Outbox, error) {
+	if dir == "" {
+		return nil, fmt.Errorf("outbox: directory must not be empty")
+	}
+	if options.PollInterval <= 0 {
+		options.PollInterval = defaultPollInterval
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("outbox: create directory: %w", err)
+	}
+
+	log, err := wal.Open(filepath.Join(dir, "events"), options.WAL)
+	if err != nil {
+		return nil, err
+	}
+	cursor, err := readCursor(cursorPath(dir))
+	if err != nil {
+		_ = log.Close()
+		return nil, err
+	}
+	lastIndex, err := log.LastIndex()
+	if err != nil {
+		_ = log.Close()
+		return nil, err
+	}
+	if cursor > lastIndex {
+		_ = log.Close()
+		return nil, fmt.Errorf("%w: cursor %d is beyond last index %d", ErrInvalidCursor, cursor, lastIndex)
+	}
+
+	return &Outbox{
+		dir:    dir,
+		log:    log,
+		poll:   options.PollInterval,
+		notify: make(chan struct{}, 1),
+		cursor: cursor,
+	}, nil
+}
+
+func (o *Outbox) Append(event engine.Event) (uint64, error) {
+	payload, err := encodeEvent(event)
+	if err != nil {
+		return 0, err
+	}
+	index, err := o.log.Append(payload)
+	if err != nil {
+		return 0, err
+	}
+	o.signal()
+	return index, nil
+}
+
+func (o *Outbox) AppendBatch(events []engine.Event) ([]uint64, error) {
+	payloads := make([][]byte, len(events))
+	for i, event := range events {
+		payload, err := encodeEvent(event)
+		if err != nil {
+			return nil, err
+		}
+		payloads[i] = payload
+	}
+	indexes, err := o.log.AppendBatch(payloads)
+	if err != nil {
+		return nil, err
+	}
+	if len(indexes) > 0 {
+		o.signal()
+	}
+	return indexes, nil
+}
+
+// ReadAfter returns at most limit records whose indexes are greater than after.
+func (o *Outbox) ReadAfter(after uint64, limit int) ([]Record, error) {
+	if limit < 1 {
+		return nil, ErrInvalidLimit
+	}
+
+	records := make([]Record, 0, limit)
+	err := o.log.IterateFrom(after+1, func(record wal.Record) error {
+		event, err := decodeEvent(record.Data)
+		if err != nil {
+			return fmt.Errorf("outbox: decode WAL index %d: %w", record.Index, err)
+		}
+		records = append(records, Record{
+			Index:     record.Index,
+			Timestamp: record.Timestamp,
+			Event:     event,
+		})
+		if len(records) == limit {
+			return wal.ErrStopIteration
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (o *Outbox) Drain(ctx context.Context, handler Handler) (int, error) {
+	o.consumeMu.Lock()
+	defer o.consumeMu.Unlock()
+
+	processed := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return processed, err
+		}
+		records, err := o.ReadAfter(o.Cursor(), 64)
+		if err != nil {
+			return processed, err
+		}
+		if len(records) == 0 {
+			return processed, nil
+		}
+		lastHandled := o.Cursor()
+		for _, record := range records {
+			if err := handler(ctx, record); err != nil {
+				if lastHandled > o.Cursor() {
+					if ackErr := o.AckThrough(lastHandled); ackErr != nil {
+						return processed, ackErr
+					}
+				}
+				return processed, err
+			}
+			lastHandled = record.Index
+			processed++
+		}
+		if err := o.AckThrough(lastHandled); err != nil {
+			return processed, err
+		}
+	}
+}
+
+// Run continuously drains records until the context is canceled. Handler
+// failures terminate Run without advancing the failed record's cursor.
+func (o *Outbox) Run(ctx context.Context, handler Handler) error {
+	timer := time.NewTimer(o.poll)
+	defer timer.Stop()
+
+	for {
+		processed, err := o.Drain(ctx, handler)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			return err
+		}
+		if processed > 0 {
+			continue
+		}
+
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(o.poll)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-o.notify:
+		case <-timer.C:
+		}
+	}
+}
+
+func (o *Outbox) Ack(index uint64) error {
+	o.cursorMu.Lock()
+	defer o.cursorMu.Unlock()
+
+	if index <= o.cursor {
+		return nil
+	}
+	if index != o.cursor+1 {
+		return fmt.Errorf("%w: cursor=%d index=%d", ErrNonSequentialAck, o.cursor, index)
+	}
+	return o.persistCursorLocked(index)
+}
+
+// AckThrough advances the cursor across a batch that was completely handled.
+func (o *Outbox) AckThrough(index uint64) error {
+	o.cursorMu.Lock()
+	defer o.cursorMu.Unlock()
+
+	if index <= o.cursor {
+		return nil
+	}
+	return o.persistCursorLocked(index)
+}
+
+func (o *Outbox) Cursor() uint64 {
+	o.cursorMu.Lock()
+	defer o.cursorMu.Unlock()
+	return o.cursor
+}
+
+func (o *Outbox) LastIndex() (uint64, error) {
+	return o.log.LastIndex()
+}
+
+func (o *Outbox) Close() error {
+	return o.log.Close()
+}
+
+func (o *Outbox) signal() {
+	select {
+	case o.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (o *Outbox) persistCursorLocked(index uint64) error {
+	lastIndex, err := o.log.LastIndex()
+	if err != nil {
+		return err
+	}
+	if index > lastIndex {
+		return fmt.Errorf("%w: index %d is beyond last index %d", ErrInvalidCursor, index, lastIndex)
+	}
+	if err := writeCursor(cursorPath(o.dir), index); err != nil {
+		return err
+	}
+	o.cursor = index
+	return nil
+}
+
+func cursorPath(dir string) string {
+	return filepath.Join(dir, "cursor")
+}
+
+func readCursor(path string) (uint64, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("outbox: read cursor: %w", err)
+	}
+	if len(data) != 12 {
+		return 0, fmt.Errorf("%w: cursor file length %d", ErrInvalidCursor, len(data))
+	}
+	index := binary.LittleEndian.Uint64(data[:8])
+	if crc32.ChecksumIEEE(data[:8]) != binary.LittleEndian.Uint32(data[8:]) {
+		return 0, fmt.Errorf("%w: cursor checksum mismatch", ErrInvalidCursor)
+	}
+	return index, nil
+}
+
+func writeCursor(path string, index uint64) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("outbox: create cursor directory: %w", err)
+	}
+
+	data := make([]byte, 12)
+	binary.LittleEndian.PutUint64(data[:8], index)
+	binary.LittleEndian.PutUint32(data[8:], crc32.ChecksumIEEE(data[:8]))
+
+	tempPath := path + ".tmp"
+	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("outbox: create cursor temp: %w", err)
+	}
+	if err := writeFull(file, data); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("outbox: write cursor temp: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("outbox: sync cursor temp: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("outbox: close cursor temp: %w", err)
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return fmt.Errorf("outbox: replace cursor: %w", err)
+	}
+	if err := syncDirectory(dir); err != nil {
+		return err
+	}
+	return nil
+}
+
+func writeFull(file *os.File, data []byte) error {
+	for len(data) > 0 {
+		n, err := file.Write(data)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errors.New("short write")
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+func syncDirectory(dir string) error {
+	file, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("outbox: open directory for sync: %w", err)
+	}
+	defer file.Close()
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("outbox: sync directory: %w", err)
+	}
+	return nil
+}

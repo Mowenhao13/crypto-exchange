@@ -1,0 +1,38 @@
+File: wal.test
+Build ID: a4cca79838271b32dd730897ad1bbde212441952
+Type: cpu
+Time: 2026-12-01 14:45:01 CST
+Duration: 3.22s, Total samples = 660ms (20.47%)
+Showing nodes accounting for 650ms, 98.48% of 660ms total
+Showing top 30 nodes out of 112
+      flat  flat%   sum%        cum   cum%
+     240ms 36.36% 36.36%      240ms 36.36%  internal/runtime/syscall/linux.Syscall6
+      50ms  7.58% 43.94%       50ms  7.58%  runtime.futex
+      30ms  4.55% 48.48%       40ms  6.06%  runtime.lock2
+      20ms  3.03% 51.52%       20ms  3.03%  hash/crc32.slicingUpdate
+      20ms  3.03% 54.55%       20ms  3.03%  internal/runtime/atomic.(*Uint32).CompareAndSwap (inline)
+      20ms  3.03% 57.58%       20ms  3.03%  runtime.(*randomEnum).next (inline)
+      20ms  3.03% 60.61%       20ms  3.03%  runtime.exitsyscall
+      20ms  3.03% 63.64%       20ms  3.03%  runtime.typePointers.next
+      20ms  3.03% 66.67%       20ms  3.03%  sync/atomic.(*Int32).Add
+      10ms  1.52% 68.18%      370ms 56.06%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*GroupWriter).run
+      10ms  1.52% 69.70%      260ms 39.39%  github.com/anthdm/crypto-exchange/internal/persistence/wal.writeFull
+      10ms  1.52% 71.21%       10ms  1.52%  internal/poll.(*FD).writeUnlock
+      10ms  1.52% 72.73%       10ms  1.52%  internal/runtime/atomic.(*Uint64).Add (inline)
+      10ms  1.52% 74.24%       10ms  1.52%  runtime.(*lfstack).pop
+      10ms  1.52% 75.76%       10ms  1.52%  runtime.(*mheap).allocSpan
+      10ms  1.52% 77.27%       10ms  1.52%  runtime.(*unwinder).resolveInternal
+      10ms  1.52% 78.79%       10ms  1.52%  runtime.checkRunqsNoP
+      10ms  1.52% 80.30%       10ms  1.52%  runtime.checkdead
+      10ms  1.52% 81.82%       10ms  1.52%  runtime.gogo
+      10ms  1.52% 83.33%       30ms  4.55%  runtime.makechan
+      10ms  1.52% 84.85%       30ms  4.55%  runtime.mallocgcSmallScanNoHeader
+      10ms  1.52% 86.36%       10ms  1.52%  runtime.memclrNoHeapPointers
+      10ms  1.52% 87.88%       10ms  1.52%  runtime.memmove
+      10ms  1.52% 89.39%       10ms  1.52%  runtime.osyield
+      10ms  1.52% 90.91%       10ms  1.52%  runtime.pidleput
+      10ms  1.52% 92.42%       10ms  1.52%  runtime.releasem
+      10ms  1.52% 93.94%       20ms  3.03%  runtime.sellock
+      10ms  1.52% 95.45%       40ms  6.06%  runtime.stealWork
+      10ms  1.52% 96.97%       10ms  1.52%  runtime.usleep
+      10ms  1.52% 98.48%       10ms  1.52%  runtime.wirep

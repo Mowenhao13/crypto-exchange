@@ -1,0 +1,83 @@
+gc 1 @0.011s 4%: 0.27+1.0+0.53 ms clock, 8.9+0.22/3.5/0.073+17 ms cpu, 4->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.015s 7%: 0.31+1.4+0.64 ms clock, 10+0.64/2.7/0+20 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.018s 9%: 0.51+1.2+0.55 ms clock, 16+0.68/2.6/0.077+17 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.021s 9%: 0.31+1.1+0.16 ms clock, 9.9+0.11/2.5/0.27+5.1 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.029s 8%: 0.083+0.82+0.087 ms clock, 2.6+0/1.8/0+2.7 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.032s 8%: 0.083+0.96+0.058 ms clock, 2.6+0.069/2.8/0.16+1.8 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @0.035s 8%: 0.60+2.2+0.37 ms clock, 19+1.2/3.3/0+11 ms cpu, 3->6->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 8 @0.040s 8%: 0.28+0.92+0.073 ms clock, 9.0+0.39/3.5/0.36+2.3 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @0.046s 8%: 0.11+1.1+0.20 ms clock, 3.7+0.12/4.6/0.59+6.7 ms cpu, 4->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 10 @0.058s 7%: 0.099+1.4+0.086 ms clock, 3.1+0.097/4.5/1.0+2.7 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 11 @0.074s 6%: 0.38+1.7+0.085 ms clock, 12+0.67/6.4/0.013+2.7 ms cpu, 6->8->4 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 12 @0.078s 6%: 0.30+1.7+0.22 ms clock, 9.7+0.39/6.9/0.44+7.3 ms cpu, 7->10->5 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 13 @0.084s 7%: 0.34+1.7+0.23 ms clock, 10+1.3/6.7/0.81+7.4 ms cpu, 9->11->4 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 14 @0.092s 6%: 0.10+1.1+0.074 ms clock, 3.2+0.060/5.3/1.8+2.3 ms cpu, 8->8->3 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 15 @0.116s 5%: 0.082+1.2+0.029 ms clock, 2.6+0/6.3/1.8+0.93 ms cpu, 6->7->3 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 16 @0.126s 5%: 0.23+1.3+0.12 ms clock, 7.6+0.37/5.7/0.88+4.0 ms cpu, 6->7->4 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 17 @0.129s 5%: 0.39+1.7+0.066 ms clock, 12+0.92/6.8/0.62+2.1 ms cpu, 7->8->4 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 18 @0.133s 6%: 0.35+1.7+0.24 ms clock, 11+0.71/5.6/0.98+7.7 ms cpu, 8->10->5 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 19 @0.138s 6%: 0.089+1.8+0.17 ms clock, 2.8+0/6.9/0.62+5.5 ms cpu, 8->10->5 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 20 @0.146s 6%: 0.31+2.0+0.17 ms clock, 9.9+0.075/7.2/0.42+5.6 ms cpu, 9->10->5 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 21 @0.151s 6%: 0.30+2.0+0.23 ms clock, 9.6+0.43/6.4/0.89+7.4 ms cpu, 9->11->5 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 22 @0.158s 6%: 0.21+1.5+0.22 ms clock, 6.9+0.14/5.9/1.1+7.2 ms cpu, 9->10->4 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 23 @0.508s 2%: 0.25+1.6+0.13 ms clock, 8.0+0/5.9/3.2+4.2 ms cpu, 8->8->4 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/anthdm/crypto-exchange/internal/persistence/snapshot.test
+gc 1 @0.004s 5%: 0.86+0.76+0.084 ms clock, 27+0/2.5/0.26+2.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.10+1.5+0.033 ms clock, 3.3+0/2.6/0.59+1.0 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.029s 2%: 0.12+1.1+0.081 ms clock, 3.9+0.045/3.3/0.17+2.6 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.097s 0%: 0.12+0.86+0.068 ms clock, 4.1+0.11/4.0/0.69+2.2 ms cpu, 23->23->12 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/anthdm/crypto-exchange/internal/persistence/wal.test
+gc 1 @0.004s 4%: 1.0+0.64+0.034 ms clock, 34+0/2.4/0.30+1.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.010s 4%: 0.10+0.61+0.060 ms clock, 3.3+0.20/2.5/0.057+1.9 ms cpu, 6->6->5 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.030s 2%: 0.18+0.98+0.082 ms clock, 5.9+0/3.7/0.36+2.6 ms cpu, 11->11->10 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.090s 1%: 0.11+0.88+0.016 ms clock, 3.6+0.059/4.1/0.93+0.52 ms cpu, 21->21->14 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/anthdm/crypto-exchange/internal/persistence/outbox.test
+gc 1 @0.004s 4%: 0.88+0.57+0.035 ms clock, 28+0/2.4/0+1.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.086+0.72+0.043 ms clock, 2.7+0/2.6/0.38+1.4 ms cpu, 6->7->6 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.028s 2%: 0.10+1.1+0.081 ms clock, 3.2+0.086/4.4/0.17+2.6 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.106s 0%: 0.11+1.0+0.062 ms clock, 3.8+0.056/4.0/0.80+1.9 ms cpu, 22->22->12 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/anthdm/crypto-exchange/internal/persistence/command.test
+gc 1 @0.004s 4%: 0.94+0.95+0.065 ms clock, 30+0/2.3/0+2.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 3%: 0.10+0.83+0.031 ms clock, 3.3+0/3.6/0.32+0.99 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.028s 2%: 0.19+1.0+0.044 ms clock, 6.3+0/4.7/0.56+1.4 ms cpu, 12->12->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.119s 0%: 0.10+0.92+0.037 ms clock, 3.4+0.073/4.2/0.53+1.1 ms cpu, 22->22->12 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/anthdm/crypto-exchange/internal/sequencer.test
+gc 1 @0.005s 4%: 1.0+0.71+0.097 ms clock, 33+0/2.3/0.064+3.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 3%: 0.083+0.83+0.11 ms clock, 2.6+0.25/2.9/0.15+3.6 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.028s 2%: 0.10+0.98+0.055 ms clock, 3.3+0/3.4/0.18+1.7 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.099s 1%: 0.12+0.95+0.079 ms clock, 4.0+0.097/4.8/0.59+2.5 ms cpu, 22->22->15 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/anthdm/crypto-exchange/internal/persistence/ingest.test
+gc 1 @0.004s 4%: 0.86+0.61+0.093 ms clock, 27+0/2.5/0.068+2.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.010s 3%: 0.097+0.94+0.035 ms clock, 3.1+0.12/2.7/0.36+1.1 ms cpu, 6->6->5 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.028s 2%: 0.17+1.0+0.10 ms clock, 5.4+0/4.5/0.54+3.2 ms cpu, 11->11->10 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.106s 0%: 0.11+2.6+0.073 ms clock, 3.6+0/7.1/0.75+2.3 ms cpu, 20->20->14 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.349s 0%: 0.15+1.3+0.092 ms clock, 4.8+0/5.3/0.45+2.9 ms cpu, 28->28->16 MB, 28 MB goal, 0 MB stacks, 0 MB globals, 32 P
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/command	1.192s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/ingest	2.377s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/outbox	2.395s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/snapshot	1.378s
+ok  	github.com/anthdm/crypto-exchange/internal/persistence/wal	4.502s
+ok  	github.com/anthdm/crypto-exchange/internal/sequencer	1.340s
+	Command being timed: "go test -count=10 -race ./internal/persistence/... ./internal/sequencer"
+	User time (seconds): 4.45
+	System time (seconds): 1.84
+	Percent of CPU this job got: 123%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:05.12
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 103840
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 35
+	Minor (reclaiming a frame) page faults: 169825
+	Voluntary context switches: 34795
+	Involuntary context switches: 73
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 75824
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

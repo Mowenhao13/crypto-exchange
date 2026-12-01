@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/anthdm/crypto-exchange/internal/account"
-	"github.com/anthdm/crypto-exchange/internal/engine"
 	userservice "github.com/anthdm/crypto-exchange/internal/user"
 	"github.com/labstack/echo/v4"
 )
@@ -255,18 +254,21 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 
 func newOrderTestExchange(t *testing.T) *Exchange {
 	t.Helper()
-	orderIDs, err := engine.NewOrderIDSequencer(0)
+	t.Setenv("EXCHANGE_DATA_DIR", t.TempDir())
+	t.Setenv("EXCHANGE_INGEST_SOCKET", "off")
+	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "1h")
+	users := userservice.NewService(userservice.NewMemoryStore())
+	accounts := account.NewService()
+	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Exchange{
-		Users:      make(map[int64]*User),
-		Orders:     make(map[int64][]engine.OrderID),
-		orderbooks: map[Market]*engine.Orderbook{MarketETH: engine.NewOrderbook()},
-		orderIDs:   orderIDs,
-		users:      userservice.NewService(userservice.NewMemoryStore()),
-		accounts:   account.NewService(),
-	}
+	t.Cleanup(func() {
+		if err := ex.Close(); err != nil {
+			t.Errorf("close exchange: %v", err)
+		}
+	})
+	return ex
 }
 
 func mustHTTPBalance(t *testing.T, ex *Exchange, userID int64, currency string) account.BalanceSnapshot {

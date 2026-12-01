@@ -14,6 +14,7 @@ import (
 
 const (
 	assetETH  = "ETH"
+	assetBTC  = "BTC"
 	assetUSDT = "USDT"
 )
 
@@ -29,6 +30,13 @@ func assetsForMarket(market Market) (marketAssets, error) {
 	case MarketETH:
 		return marketAssets{
 			Base:       assetETH,
+			Quote:      assetUSDT,
+			BaseScale:  100_000_000,
+			QuoteScale: 1_000_000,
+		}, nil
+	case MarketBTC:
+		return marketAssets{
+			Base:       assetBTC,
 			Quote:      assetUSDT,
 			BaseScale:  100_000_000,
 			QuoteScale: 1_000_000,

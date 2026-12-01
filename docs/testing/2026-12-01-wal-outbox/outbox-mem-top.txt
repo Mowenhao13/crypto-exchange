@@ -1,0 +1,27 @@
+File: outbox.test
+Build ID: b74aee4424d006fe8b149d7af7d265133d31ae3d
+Type: alloc_space
+Time: 2026-12-01 14:45:10 CST
+Showing nodes accounting for 1391MB, 97.40% of 1428.09MB total
+Dropped 66 nodes (cum <= 7.14MB)
+      flat  flat%   sum%        cum   cum%
+  806.60MB 56.48% 56.48%   806.60MB 56.48%  github.com/anthdm/crypto-exchange/internal/persistence/wal.readRecord
+  520.54MB 36.45% 92.93%  1402.14MB 98.18%  github.com/anthdm/crypto-exchange/internal/persistence/outbox.(*Outbox).ReadAfter
+   24.44MB  1.71% 94.64%    24.44MB  1.71%  bufio.NewReaderSize (inline)
+      14MB  0.98% 95.62%       14MB  0.98%  github.com/anthdm/crypto-exchange/internal/persistence/outbox.decodeEvent
+   10.05MB   0.7% 96.33%    10.05MB   0.7%  sync.(*Pool).pinSlow
+    9.25MB  0.65% 96.97%  1422.56MB 99.61%  github.com/anthdm/crypto-exchange/internal/persistence/outbox.BenchmarkOutboxReadAfter
+    3.50MB  0.25% 97.22%    13.05MB  0.91%  os.(*File).readdir
+       2MB  0.14% 97.36%    27.05MB  1.89%  github.com/anthdm/crypto-exchange/internal/persistence/wal.segmentPaths
+    0.63MB 0.044% 97.40%    11.17MB  0.78%  github.com/anthdm/crypto-exchange/internal/persistence/outbox.(*Outbox).AppendBatch
+         0     0% 97.40%       14MB  0.98%  github.com/anthdm/crypto-exchange/internal/persistence/outbox.(*Outbox).ReadAfter.func1
+         0     0% 97.40%   881.60MB 61.73%  github.com/anthdm/crypto-exchange/internal/persistence/wal.(*Log).IterateFrom
+         0     0% 97.40%    26.44MB  1.85%  github.com/anthdm/crypto-exchange/internal/persistence/wal.acquireReader
+         0     0% 97.40%    24.44MB  1.71%  github.com/anthdm/crypto-exchange/internal/persistence/wal.init.func1
+         0     0% 97.40%   849.55MB 59.49%  github.com/anthdm/crypto-exchange/internal/persistence/wal.iterateFile
+         0     0% 97.40%    13.05MB  0.91%  os.(*File).ReadDir
+         0     0% 97.40%    19.05MB  1.33%  os.ReadDir
+         0     0% 97.40%    34.49MB  2.42%  sync.(*Pool).Get
+         0     0% 97.40%    10.05MB   0.7%  sync.(*Pool).pin
+         0     0% 97.40%  1417.62MB 99.27%  testing.(*B).launch
+         0     0% 97.40%  1423.06MB 99.65%  testing.(*B).runN

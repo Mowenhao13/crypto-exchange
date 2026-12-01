@@ -15,6 +15,7 @@ import (
 
 	"github.com/anthdm/crypto-exchange/internal/account"
 	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/command"
 	userservice "github.com/anthdm/crypto-exchange/internal/user"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -27,6 +28,7 @@ import (
 
 const (
 	MarketETH Market = "ETH"
+	MarketBTC Market = "BTC"
 
 	MarketOrder OrderType = "MARKET"
 	LimitOrder  OrderType = "LIMIT"
@@ -63,10 +65,8 @@ type (
 		Bids           []*Order
 	}
 
-	MatchedOrder struct {
-		UserID int64
-		Price  float64
-		Size   float64
+	UserOrder struct {
+		Market Market
 		ID     engine.OrderID
 	}
 
@@ -165,18 +165,17 @@ type Exchange struct {
 	mu     sync.RWMutex
 	Users  map[int64]*User
 	// Orders maps a user to his orders.
-	Orders     map[int64][]engine.OrderID
-	PrivateKey *ecdsa.PrivateKey
-	orderbooks map[Market]*engine.Orderbook
-	orderIDs   *engine.OrderIDSequencer
-	users      *userservice.Service
-	accounts   *account.Service
+	Orders       map[int64][]UserOrder
+	orderMarkets map[engine.OrderID]Market
+	PrivateKey   *ecdsa.PrivateKey
+	orderbooks   map[Market]*engine.Orderbook
+	orderIDs     *engine.OrderIDSequencer
+	users        *userservice.Service
+	accounts     *account.Service
+	runtime      *exchangeRuntime
 }
 
 func NewExchange(privateKey string, client *ethclient.Client, users *userservice.Service, accounts *account.Service) (*Exchange, error) {
-	orderbooks := make(map[Market]*engine.Orderbook)
-	orderbooks[MarketETH] = engine.NewOrderbook()
-
 	nodeID, err := sequencerNodeID()
 	if err != nil {
 		return nil, err
@@ -190,17 +189,35 @@ func NewExchange(privateKey string, client *ethclient.Client, users *userservice
 	if err != nil {
 		return nil, err
 	}
+	orderbooks, runtime, err := openExchangeRuntime(orderIDs)
+	if err != nil {
+		return nil, err
+	}
+	orders, orderMarkets := rebuildOrderIndexes(orderbooks)
 
 	return &Exchange{
-		Client:     client,
-		Users:      make(map[int64]*User),
-		Orders:     make(map[int64][]engine.OrderID),
-		PrivateKey: pk,
-		orderbooks: orderbooks,
-		orderIDs:   orderIDs,
-		users:      users,
-		accounts:   accounts,
+		Client:       client,
+		Users:        make(map[int64]*User),
+		Orders:       orders,
+		orderMarkets: orderMarkets,
+		PrivateKey:   pk,
+		orderbooks:   orderbooks,
+		orderIDs:     orderIDs,
+		users:        users,
+		accounts:     accounts,
+		runtime:      runtime,
 	}, nil
+}
+
+func (ex *Exchange) Close() error {
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	if ex.runtime == nil {
+		return nil
+	}
+	err := ex.runtime.close()
+	ex.runtime = nil
+	return err
 }
 
 func sequencerNodeID() (uint16, error) {
@@ -250,20 +267,20 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 	}
 
 	ex.mu.RLock()
-	orderIDs := append([]engine.OrderID(nil), ex.Orders[int64(userID)]...)
+	orderRefs := append([]UserOrder(nil), ex.Orders[int64(userID)]...)
 	ex.mu.RUnlock()
 
-	ob, ok := ex.orderbooks[MarketETH]
-	if !ok {
-		return c.JSON(http.StatusInternalServerError, APIError{Error: "orderbook not found"})
-	}
 	ordersResp := &GetOrdersResponse{
 		Asks: []Order{},
 		Bids: []Order{},
 	}
 
-	for _, orderID := range orderIDs {
-		orderSnapshot, ok := ob.OpenOrder(orderID)
+	for _, orderRef := range orderRefs {
+		ob, ok := ex.orderbooks[orderRef.Market]
+		if !ok {
+			continue
+		}
+		orderSnapshot, ok := ob.OpenOrder(orderRef.ID)
 		if !ok {
 			continue
 		}
@@ -386,19 +403,25 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "userID is required"})
 	}
-
-	ob, ok := ex.orderbooks[MarketETH]
-	if !ok {
-		return c.JSON(http.StatusBadRequest, APIError{Error: "orderbook not found"})
+	if ex.runtime == nil || ex.runtime.sequencer == nil {
+		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "matching sequencer unavailable"})
 	}
-	order, ok := ob.OpenOrder(id)
+	market, ownerID, ok := ex.orderMarket(id)
 	if !ok {
 		return c.JSON(http.StatusNotFound, APIError{Error: "order not found"})
 	}
-	if order.UserID != userID {
+	if ownerID != userID {
 		return c.JSON(http.StatusForbidden, APIError{Error: "order does not belong to user"})
 	}
-	if err := ob.CancelOrderByID(id); err != nil {
+
+	_, err = ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
+		Kind:      command.KindCancel,
+		Market:    string(market),
+		OrderID:   id,
+		UserID:    ownerID,
+		Timestamp: time.Now().UnixNano(),
+	})
+	if err != nil {
 		return c.JSON(http.StatusNotFound, APIError{Error: err.Error()})
 	}
 
@@ -407,6 +430,20 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 		logrus.WithError(err).WithField("orderID", id).Error("order canceled but reservation release failed")
 		return c.JSON(http.StatusInternalServerError, APIError{Error: "order canceled but reservation release failed"})
 	}
+
+	ex.mu.Lock()
+	delete(ex.orderMarkets, id)
+	if ownerID != 0 {
+		orders := ex.Orders[ownerID]
+		filtered := orders[:0]
+		for _, order := range orders {
+			if order.ID != id {
+				filtered = append(filtered, order)
+			}
+		}
+		ex.Orders[ownerID] = filtered
+	}
+	ex.mu.Unlock()
 
 	logrus.WithFields(logrus.Fields{
 		"orderID":  id,
@@ -420,79 +457,23 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	})
 }
 
-func (ex *Exchange) handlePlaceMarketOrder(market Market, order *engine.Order) ([]engine.TradeEvent, []*MatchedOrder, error) {
-	ob, ok := ex.orderbooks[market]
-	if !ok {
-		return nil, nil, fmt.Errorf("orderbook not found")
-	}
-
-	matches, err := ob.PlaceMarketOrder(order)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	matchedOrders := make([]*MatchedOrder, len(matches))
-
-	isBid := false
-	if order.Bid {
-		isBid = true
-	}
-
-	totalSizeFilled := 0.0
-	sumPrice := 0.0
-	for i := 0; i < len(matchedOrders); i++ {
-		id := matches[i].BidOrder.ID
-		limitUserID := matches[i].BidOrder.UserID
-		if isBid {
-			limitUserID = matches[i].AskOrder.UserID
-			id = matches[i].AskOrder.ID
+func (ex *Exchange) orderMarket(id engine.OrderID) (Market, int64, bool) {
+	ex.mu.RLock()
+	market, ok := ex.orderMarkets[id]
+	ex.mu.RUnlock()
+	if ok {
+		if book := ex.orderbooks[market]; book != nil {
+			if snapshot, found := book.OpenOrder(id); found {
+				return market, snapshot.UserID, true
+			}
 		}
-
-		matchedOrders[i] = &MatchedOrder{
-			UserID: limitUserID,
-			ID:     id,
-			Size:   matches[i].Size,
-			Price:  matches[i].Price,
+	}
+	for market, book := range ex.orderbooks {
+		if snapshot, found := book.OpenOrder(id); found {
+			return market, snapshot.UserID, true
 		}
-
-		totalSizeFilled += matches[i].Size
-		sumPrice += matches[i].Price
 	}
-
-	avgPrice := sumPrice / float64(len(matches))
-
-	logrus.WithFields(logrus.Fields{
-		"type":     order.Type(),
-		"size":     totalSizeFilled,
-		"avgPrice": avgPrice,
-	}).Info("filled market order")
-
-	return matches, matchedOrders, nil
-}
-
-func (ex *Exchange) handlePlaceLimitOrder(market Market, price float64, order *engine.Order) ([]engine.TradeEvent, error) {
-	ob, ok := ex.orderbooks[market]
-	if !ok {
-		return nil, fmt.Errorf("orderbook not found")
-	}
-	if order.Size <= 0 {
-		return nil, fmt.Errorf("limit order size must be positive")
-	}
-	if price <= 0 {
-		return nil, fmt.Errorf("limit order price must be positive")
-	}
-
-	matches, err := ob.PlaceLimitOrder(price, order)
-	if err != nil {
-		return nil, err
-	}
-
-	// keep track of the user orders
-	ex.mu.Lock()
-	ex.Orders[order.UserID] = append(ex.Orders[order.UserID], order.ID)
-	ex.mu.Unlock()
-
-	return matches, nil
+	return "", 0, false
 }
 
 type PlaceOrderResponse struct {
@@ -504,6 +485,10 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if err := json.NewDecoder(c.Request().Body).Decode(&placeOrderData); err != nil {
 		return err
 	}
+	if ex.runtime == nil || ex.runtime.sequencer == nil {
+		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "matching sequencer unavailable"})
+	}
+
 	if placeOrderData.Type != LimitOrder && placeOrderData.Type != MarketOrder {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid order type"})
 	}
@@ -543,32 +528,53 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
 	}
 
-	// Limit orders
+	kind := command.KindPlaceMarket
 	if placeOrderData.Type == LimitOrder {
-		matches, err := ex.handlePlaceLimitOrder(market, placeOrderData.Price, order)
-		if err != nil {
-			ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
-			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
-		}
-		if err := ex.handleMatches(c.Request().Context(), market, matches); err != nil {
-			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
-		}
+		kind = command.KindPlaceLimit
 	}
-
-	// market orders
-	if placeOrderData.Type == MarketOrder {
-		matches, _, err := ex.handlePlaceMarketOrder(market, order)
-		if err != nil {
-			ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
-			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+	result, err := ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
+		Kind:      kind,
+		Market:    string(market),
+		OrderID:   orderID,
+		UserID:    placeOrderData.UserID,
+		Size:      placeOrderData.Size,
+		Price:     placeOrderData.Price,
+		Bid:       placeOrderData.Bid,
+		Timestamp: order.Timestamp,
+	})
+	if err != nil {
+		ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
+		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+	}
+	if kind == command.KindPlaceLimit {
+		ex.mu.Lock()
+		ex.Orders[placeOrderData.UserID] = append(
+			ex.Orders[placeOrderData.UserID],
+			UserOrder{Market: market, ID: orderID},
+		)
+		ex.orderMarkets[orderID] = market
+		ex.mu.Unlock()
+	}
+	if err := ex.handleMatches(c.Request().Context(), market, result.Trades); err != nil {
+		return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
+	}
+	if len(result.Trades) > 0 {
+		totalSize := 0.0
+		sumPrice := 0.0
+		for _, trade := range result.Trades {
+			totalSize += trade.Size
+			sumPrice += trade.Price
 		}
-		if err := ex.handleMatches(c.Request().Context(), market, matches); err != nil {
-			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
-		}
+		logrus.WithFields(logrus.Fields{
+			"market":   market,
+			"walIndex": result.Index,
+			"size":     totalSize,
+			"avgPrice": sumPrice / float64(len(result.Trades)),
+		}).Info("order matched")
 	}
 
 	resp := &PlaceOrderResponse{
-		OrderID: order.ID,
+		OrderID: orderID,
 	}
 
 	return c.JSON(200, resp)

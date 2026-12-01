@@ -1,0 +1,295 @@
+package snapshot
+
+import (
+	"context"
+	"errors"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/anthdm/crypto-exchange/internal/engine"
+	"github.com/anthdm/crypto-exchange/internal/persistence/command"
+	"github.com/anthdm/crypto-exchange/internal/persistence/wal"
+)
+
+func TestStoreRoundTrip(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := newSnapshotTestBook(t)
+	snapshot := Snapshot{
+		Market:    "ETH-USDT",
+		WALIndex:  42,
+		Timestamp: 123,
+		Book:      book.Snapshot(),
+	}
+	if err := store.Write(snapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(loaded, snapshot) {
+		t.Fatalf("loaded %+v, want %+v", loaded, snapshot)
+	}
+}
+
+func TestStoreMissingAndCorruptSnapshot(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load(); !errors.Is(err, ErrNoSnapshot) {
+		t.Fatalf("expected no snapshot, got %v", err)
+	}
+
+	book := newSnapshotTestBook(t)
+	if err := store.Write(Snapshot{
+		Market:    "ETH-USDT",
+		WALIndex:  1,
+		Timestamp: 2,
+		Book:      book.Snapshot(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] ^= 0xff
+	if err := os.WriteFile(store.Path(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load(); !errors.Is(err, ErrCorruptSnapshot) {
+		t.Fatalf("expected corrupt snapshot, got %v", err)
+	}
+}
+
+func TestManagerPeriodicCapture(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := newSnapshotTestBook(t)
+	manager := Manager{
+		Market:   "ETH-USDT",
+		Book:     book,
+		Sequence: journal,
+		Store:    store,
+		Interval: 5 * time.Millisecond,
+		Now:      func() time.Time { return time.Unix(100, 200) },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- manager.Run(ctx)
+	}()
+
+	var loaded Snapshot
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		loaded, err = store.Load()
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrNoSnapshot) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for periodic snapshot")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("manager returned %v", err)
+	}
+	if loaded.Market != "ETH-USDT" || loaded.Timestamp != time.Unix(100, 200).UnixNano() {
+		t.Fatalf("unexpected snapshot metadata: %+v", loaded)
+	}
+	if !reflect.DeepEqual(loaded.Book, book.Snapshot()) {
+		t.Fatalf("snapshot book mismatch")
+	}
+}
+
+func TestRecoverSnapshotThenReplayRemainder(t *testing.T) {
+	journalDir := t.TempDir()
+	journal, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	firstCommands := []command.Command{
+		limitCommand(1, 10, 10, 10_000, false, 100),
+		limitCommand(2, 20, 4, 10_000, true, 101),
+		limitCommand(3, 30, 5, 9_900, true, 102),
+	}
+	for _, cmd := range firstCommands {
+		applyJournaledCommand(t, journal, book, cmd)
+	}
+
+	manager := Manager{
+		Market:   "ETH-USDT",
+		Book:     book,
+		Sequence: journal,
+		Store:    store,
+	}
+	snapshot, err := manager.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.WALIndex != 3 {
+		t.Fatalf("snapshot WAL index = %d", snapshot.WALIndex)
+	}
+
+	secondCommands := []command.Command{
+		{
+			Kind:      command.KindPlaceMarket,
+			Market:    "ETH-USDT",
+			OrderID:   engine.OrderID(4),
+			UserID:    10,
+			Size:      2,
+			Bid:       false,
+			Timestamp: 103,
+		},
+		{
+			Kind:      command.KindCancel,
+			Market:    "ETH-USDT",
+			OrderID:   engine.OrderID(1),
+			UserID:    10,
+			Timestamp: 104,
+		},
+	}
+	for _, cmd := range secondCommands {
+		applyJournaledCommand(t, journal, book, cmd)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopenedJournal, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopenedJournal.Close()
+	recovered := engine.NewOrderbook()
+	usedSnapshot, ok, err := Recover(store, reopenedJournal, "ETH-USDT", recovered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || usedSnapshot.WALIndex != 3 {
+		t.Fatalf("unexpected recovery snapshot: ok=%v snapshot=%+v", ok, usedSnapshot)
+	}
+	if !reflect.DeepEqual(recovered.Snapshot(), book.Snapshot()) {
+		t.Fatalf("recovered book %+v, want %+v", recovered.Snapshot(), book.Snapshot())
+	}
+}
+
+func newSnapshotTestBook(t *testing.T) *engine.Orderbook {
+	t.Helper()
+	book := engine.NewOrderbook()
+	for _, command := range []struct {
+		id    engine.OrderID
+		size  float64
+		price float64
+		bid   bool
+	}{
+		{id: 1, size: 2, price: 10_000, bid: false},
+		{id: 2, size: 3, price: 10_000, bid: false},
+		{id: 3, size: 1, price: 10_001, bid: false},
+		{id: 4, size: 4, price: 9_999, bid: true},
+	} {
+		order := engine.NewOrderWithID(command.id, int64(command.id), command.size, command.bid, int64(command.id))
+		if _, err := book.PlaceLimitOrder(command.price, order); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return book
+}
+
+func limitCommand(id engine.OrderID, userID int64, size, price float64, bid bool, timestamp int64) command.Command {
+	return command.Command{
+		Kind:      command.KindPlaceLimit,
+		Market:    "ETH-USDT",
+		OrderID:   id,
+		UserID:    userID,
+		Size:      size,
+		Price:     price,
+		Bid:       bid,
+		Timestamp: timestamp,
+	}
+}
+
+func applyJournaledCommand(t *testing.T, journal *command.Journal, book *engine.Orderbook, cmd command.Command) {
+	t.Helper()
+	if _, err := journal.Append(cmd); err != nil {
+		t.Fatal(err)
+	}
+	order := engine.NewOrderWithID(cmd.OrderID, cmd.UserID, cmd.Size, cmd.Bid, cmd.Timestamp)
+	var err error
+	switch cmd.Kind {
+	case command.KindPlaceLimit:
+		_, err = book.PlaceLimitOrder(cmd.Price, order)
+	case command.KindPlaceMarket:
+		_, err = book.PlaceMarketOrder(order)
+	case command.KindCancel:
+		err = book.CancelOrderByID(cmd.OrderID)
+	default:
+		t.Fatalf("unknown command kind %d", cmd.Kind)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkSnapshotStoreWrite(b *testing.B) {
+	store, err := NewStore(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	var id engine.OrderID
+	for level := 0; level < 100; level++ {
+		for order := 0; order < 10; order++ {
+			id++
+			bid := level%2 == 0
+			price := float64(20_000 + level*10)
+			if bid {
+				price = float64(10_000 - level*10)
+			}
+			placed := engine.NewOrderWithID(id, int64(order), 1, bid, int64(id))
+			if _, err := book.PlaceLimitOrder(price, placed); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	snapshot := Snapshot{
+		Market:    "ETH-USDT",
+		WALIndex:  10_000,
+		Timestamp: 20_000,
+		Book:      book.Snapshot(),
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := store.Write(snapshot); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
