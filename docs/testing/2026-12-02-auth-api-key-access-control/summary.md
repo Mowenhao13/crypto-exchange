@@ -32,9 +32,9 @@ go test -race -count=1 -v ./...
 ```
 
 - Result: PASS.
-- Wall time: 53.61 s.
-- CPU utilization: 216%.
-- Maximum RSS: 244,084 KiB.
+- Wall time: 52.35 s.
+- CPU utilization: 224%.
+- Maximum RSS: 240,952 KiB.
 - No race reports, crashes, or deadlocks.
 - Log: `race-tests.log`.
 
