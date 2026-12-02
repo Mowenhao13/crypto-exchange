@@ -1,0 +1,24 @@
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/exchange	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/migrate	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/poolbench	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account	1.032s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture	1.190s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing	1.038s
+--- FAIL: TestOrderbookLinearizabilityStress (7.36s)
+    --- FAIL: TestOrderbookLinearizabilityStress/seed-09 (5.00s)
+        linearizability_orderbook_test.go:93: orderbook history is not linearizable: Unknown
+    linearizability_orderbook_test.go:97: checked 24 randomized histories in 7.359608278s
+FAIL
+FAIL	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	8.290s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	20.182s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command	1.092s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock	1.049s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest	1.099s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox	1.142s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot	1.099s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal	1.345s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer	1.102s
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user	10.831s
+FAIL

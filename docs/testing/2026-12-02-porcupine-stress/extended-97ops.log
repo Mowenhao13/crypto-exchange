@@ -1,0 +1,84 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+=== RUN   TestOrderbookExtendedLinearizability
+    linearizability_orderbook_test.go:77: checked 49 operations in 634.234µs
+--- PASS: TestOrderbookExtendedLinearizability (0.00s)
+=== RUN   TestOrderbookLinearizabilityStress
+=== RUN   TestOrderbookLinearizabilityStress/seed-01
+    linearizability_orderbook_test.go:92: checked 97 operations in 461.483µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-02
+    linearizability_orderbook_test.go:92: checked 97 operations in 964.232µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-03
+    linearizability_orderbook_test.go:92: checked 97 operations in 314.608µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-04
+    linearizability_orderbook_test.go:92: checked 97 operations in 1.258646ms
+=== RUN   TestOrderbookLinearizabilityStress/seed-05
+    linearizability_orderbook_test.go:92: checked 97 operations in 412.547µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-06
+    linearizability_orderbook_test.go:92: checked 97 operations in 309.045µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-07
+    linearizability_orderbook_test.go:92: checked 97 operations in 1.2077ms
+=== RUN   TestOrderbookLinearizabilityStress/seed-08
+    linearizability_orderbook_test.go:92: checked 97 operations in 333.328µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-09
+    linearizability_orderbook_test.go:91: orderbook history is not linearizable: Unknown
+=== RUN   TestOrderbookLinearizabilityStress/seed-10
+    linearizability_orderbook_test.go:92: checked 97 operations in 432.437µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-11
+    linearizability_orderbook_test.go:92: checked 97 operations in 433.465µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-12
+    linearizability_orderbook_test.go:92: checked 97 operations in 371.474µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-13
+    linearizability_orderbook_test.go:92: checked 97 operations in 267.122µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-14
+    linearizability_orderbook_test.go:92: checked 97 operations in 622.553µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-15
+    linearizability_orderbook_test.go:92: checked 97 operations in 373.416µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-16
+    linearizability_orderbook_test.go:92: checked 97 operations in 557.904µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-17
+    linearizability_orderbook_test.go:92: checked 97 operations in 324.239µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-18
+    linearizability_orderbook_test.go:92: checked 97 operations in 275.166µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-19
+    linearizability_orderbook_test.go:92: checked 97 operations in 387.77µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-20
+    linearizability_orderbook_test.go:92: checked 97 operations in 257.483µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-21
+    linearizability_orderbook_test.go:92: checked 97 operations in 413µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-22
+    linearizability_orderbook_test.go:92: checked 97 operations in 406.919µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-23
+    linearizability_orderbook_test.go:92: checked 97 operations in 355.974µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-24
+    linearizability_orderbook_test.go:92: checked 97 operations in 1.119919ms
+=== NAME  TestOrderbookLinearizabilityStress
+    linearizability_orderbook_test.go:95: checked 24 randomized histories in 8.312624103s
+--- FAIL: TestOrderbookLinearizabilityStress (8.31s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-01 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-02 (0.36s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-03 (1.84s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-04 (0.35s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-05 (0.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-06 (0.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-07 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-08 (0.01s)
+    --- FAIL: TestOrderbookLinearizabilityStress/seed-09 (3.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-10 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-11 (0.02s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-12 (0.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-13 (0.15s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-14 (0.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-15 (2.05s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-16 (0.02s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-17 (0.02s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-18 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-19 (0.02s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-20 (0.08s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-21 (0.05s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-22 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-23 (0.27s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-24 (0.00s)
+FAIL
+FAIL	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	8.324s
+FAIL

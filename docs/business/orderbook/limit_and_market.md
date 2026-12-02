@@ -595,18 +595,22 @@ WAL 重放使用完全相同的订单、trade 和 order state 事件时间。
 放入同一个分区日志，或者引入带两阶段提交的账户预留协议。该扩展不属于本设计第一批
 实现。
 
-### 12.3 Porcupine 验证计划
+### 12.3 Porcupine 验证
 
-为撮合核心建立简化模型：
+撮合核心已建立独立顺序模型，覆盖：
 
-- `PlaceLimit(orderID, side, price, qty)`
-- `PlaceMarket(orderID, side, qty, protectionPrice)`
-- `Cancel(orderID)`
-- `BestBid()`、`BestAsk()`、`Snapshot()`
+- 限价 GTC、IOC、FOK。
+- 市价单多档撮合。
+- 撤单、重复订单 ID。
+- 并发 `Snapshot()`。
+- 价格优先、同价 FIFO、成交序列和最终盘口。
 
-并发历史中的 place/cancel 可以按 sequencer 顺序线性化，读操作必须返回某个合法
-串行状态。建议先对单市场写入历史做 model checking，再增加并发 reader。模型不需要
-复制订单池和内存布局，只验证业务可观察状态。
+默认压力测试执行 24 个确定性随机历史，每个历史包含 10 个并发 client、61 个操作，
+其中最后一笔顺序快照强制校验最终状态。模型使用确定性状态哈希减少 Porcupine 的
+状态比较开销；负向控制测试确认不可能历史会返回 `Illegal`。
+
+当前仍只验证单市场内存 Orderbook，不覆盖 WAL、sequencer、账户 reservation 和
+清算的端到端历史。
 
 Porcupine 检查之外，WAL 重放还需要独立的 determinism test：
 
