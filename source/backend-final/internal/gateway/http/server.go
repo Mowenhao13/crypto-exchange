@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
@@ -84,6 +85,7 @@ type (
 func StartServer(
 	users *userservice.Service,
 	accounts *account.Service,
+	authService *auth.Service,
 	publishers ...kafka.EventPublisher,
 ) {
 	e := echo.New()
@@ -96,7 +98,11 @@ func StartServer(
 			http.MethodDelete,
 			http.MethodOptions,
 		},
-		AllowHeaders: []string{echo.HeaderContentType},
+		AllowHeaders: []string{
+			echo.HeaderContentType,
+			echo.HeaderAuthorization,
+			"X-API-Key",
+		},
 	}))
 
 	client, err := ethclient.Dial("http://localhost:8545")
@@ -104,7 +110,7 @@ func StartServer(
 		log.Fatal(err)
 	}
 
-	ex, err := NewExchange(exchangePrivateKey, client, users, accounts, publishers...)
+	ex, err := NewExchange(exchangePrivateKey, client, users, accounts, authService, publishers...)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -114,21 +120,33 @@ func StartServer(
 	ex.registerUser("e485d098507f54e7733a205420dfddbe58db035fa577fc294ebd14db90767a52", 666)
 	ex.seedDemoAccounts(context.Background())
 
-	e.POST("/order", ex.handlePlaceOrder)
+	ex.registerRoutes(e)
+
+	e.Start(serverAddress())
+}
+
+func (ex *Exchange) registerRoutes(e *echo.Echo) {
+	e.POST("/auth/login", ex.handleLogin)
 	e.POST("/users", ex.handleCreateUser)
-	e.GET("/users/:userID", ex.handleGetUser)
-	e.GET("/users/:userID/accounts", ex.handleGetUserAccounts)
-	e.POST("/users/:userID/accounts/:currency/deposit", ex.handleDeposit)
+	e.POST("/api-keys", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleCreateAPIKey))
+	e.GET("/api-keys", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleListAPIKeys))
+	e.DELETE("/api-keys/:keyID", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleRevokeAPIKey))
+
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.GET("/users/:userID", ex.authorized(auth.PermissionAccountRead, ex.handleGetUser))
+	e.GET("/users/:userID/accounts", ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts))
+	e.POST(
+		"/users/:userID/accounts/:currency/deposit",
+		ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit),
+	)
 
 	e.GET("/trades/:market", ex.handleGetTrades)
-	e.GET("/order/:userID", ex.handleGetOrders)
+	e.GET("/order/:userID", ex.authorized(auth.PermissionOrderRead, ex.handleGetOrders))
 	e.GET("/book/:market", ex.handleGetBook)
 	e.GET("/book/:market/bid", ex.handleGetBestBid)
 	e.GET("/book/:market/ask", ex.handleGetBestAsk)
 
-	e.DELETE("/order/:id", ex.cancelOrder)
-
-	e.Start(serverAddress())
+	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
 }
 
 func serverAddress() string {
@@ -182,6 +200,7 @@ type Exchange struct {
 	orderIDs     *engine.OrderIDSequencer
 	users        *userservice.Service
 	accounts     *account.Service
+	authService  *auth.Service
 	runtime      *exchangeRuntime
 }
 
@@ -190,8 +209,12 @@ func NewExchange(
 	client *ethclient.Client,
 	users *userservice.Service,
 	accounts *account.Service,
+	authService *auth.Service,
 	publishers ...kafka.EventPublisher,
 ) (*Exchange, error) {
+	if authService == nil {
+		return nil, errors.New("gateway: auth service is required")
+	}
 	nodeID, err := sequencerNodeID()
 	if err != nil {
 		return nil, err
@@ -225,6 +248,7 @@ func NewExchange(
 		orderIDs:     orderIDs,
 		users:        users,
 		accounts:     accounts,
+		authService:  authService,
 		runtime:      runtime,
 	}
 	if err := runtime.startIngest(exchangeDataDir(), exchange); err != nil {
@@ -290,6 +314,13 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 	userID, err := strconv.Atoi(userIDStr)
 	if err != nil {
 		return err
+	}
+	principal, err := requestPrincipal(c)
+	if err != nil {
+		return err
+	}
+	if int64(userID) != principal.UserID {
+		return c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
 	}
 
 	ex.mu.RLock()
@@ -425,9 +456,19 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 	}
-	userID, err := parsePositiveID(c.QueryParam("userID"))
+	principal, err := requestPrincipal(c)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, APIError{Error: "userID is required"})
+		return err
+	}
+	userID := principal.UserID
+	if rawUserID := c.QueryParam("userID"); rawUserID != "" {
+		requestedUserID, parseErr := parsePositiveID(rawUserID)
+		if parseErr != nil {
+			return c.JSON(http.StatusBadRequest, APIError{Error: "invalid userID"})
+		}
+		if requestedUserID != userID {
+			return c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
+		}
 	}
 	if ex.runtime == nil || ex.runtime.sequencer == nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "matching sequencer unavailable"})
@@ -510,6 +551,14 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if err := json.NewDecoder(c.Request().Body).Decode(&placeOrderData); err != nil {
 		return err
 	}
+	principal, err := requestPrincipal(c)
+	if err != nil {
+		return err
+	}
+	if placeOrderData.UserID != 0 && placeOrderData.UserID != principal.UserID {
+		return c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
+	}
+	placeOrderData.UserID = principal.UserID
 	if ex.runtime == nil || ex.runtime.sequencer == nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "matching sequencer unavailable"})
 	}

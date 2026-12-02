@@ -4,8 +4,10 @@ package mysqlstorage_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +20,48 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/jmoiron/sqlx"
 )
+
+const integrationSuiteLock = "crypto_exchange_mysql_integration_suite"
+
+func TestMain(m *testing.M) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute+30*time.Second)
+	defer cancel()
+
+	db, err := mysqlstorage.OpenMigrationFromEnv(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "open integration lock database: %v\n", err)
+		os.Exit(1)
+	}
+	holder, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		fmt.Fprintf(os.Stderr, "reserve integration lock connection: %v\n", err)
+		os.Exit(1)
+	}
+
+	var acquired sql.NullInt64
+	if err := holder.QueryRowContext(
+		ctx,
+		`SELECT GET_LOCK(?, 300)`,
+		integrationSuiteLock,
+	).Scan(&acquired); err != nil || !acquired.Valid || acquired.Int64 != 1 {
+		_ = holder.Close()
+		_ = db.Close()
+		fmt.Fprintf(os.Stderr, "acquire integration suite lock: acquired=%v err=%v\n", acquired, err)
+		os.Exit(1)
+	}
+
+	exitCode := m.Run()
+
+	releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer releaseCancel()
+	if _, err := holder.ExecContext(releaseCtx, `SELECT RELEASE_LOCK(?)`, integrationSuiteLock); err != nil {
+		fmt.Fprintf(os.Stderr, "release integration suite lock: %v\n", err)
+	}
+	_ = holder.Close()
+	_ = db.Close()
+	os.Exit(exitCode)
+}
 
 func TestUserAndAccountDAOs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -466,7 +510,7 @@ func TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery(t *testing.T) {
 
 func openIntegrationDB(t *testing.T, ctx context.Context) *sqlx.DB {
 	t.Helper()
-	db, err := mysqlstorage.OpenFromEnv(ctx)
+	db, err := mysqlstorage.OpenMigrationFromEnv(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +526,13 @@ func openIntegrationDB(t *testing.T, ctx context.Context) *sqlx.DB {
 
 func resetDatabase(t *testing.T, db *sqlx.DB) {
 	t.Helper()
-	if _, err := db.Exec(`SET FOREIGN_KEY_CHECKS = 0`); err != nil {
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(context.Background(), `SET FOREIGN_KEY_CHECKS = 0`); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range []string{
@@ -492,16 +542,17 @@ func resetDatabase(t *testing.T, db *sqlx.DB) {
 		"account_settlements",
 		"account_reservations",
 		"user_assets",
+		"api_keys",
 		"users",
 	} {
-		if _, err := db.Exec(`TRUNCATE TABLE ` + table); err != nil {
+		if _, err := conn.ExecContext(context.Background(), `TRUNCATE TABLE `+table); err != nil {
 			t.Fatalf("truncate %s: %v", table, err)
 		}
 	}
-	if _, err := db.Exec(`SET FOREIGN_KEY_CHECKS = 1`); err != nil {
+	if _, err := conn.ExecContext(context.Background(), `SET FOREIGN_KEY_CHECKS = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`
+	if _, err := conn.ExecContext(context.Background(), `
 		INSERT INTO users (user_id, username, email, password_hash, status, created_at)
 		VALUES
 			(7, 'demo_7', 'demo-7@local.invalid', '!', 1, 0),

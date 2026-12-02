@@ -1,14 +1,14 @@
 import { useState } from 'react';
+import { ArrowUpRight, Loader2, LockKeyhole, LogIn } from 'lucide-react';
 import { placeOrder } from '../lib/api';
-
-const demoUserID = Number(process.env.NEXT_PUBLIC_DEMO_USER_ID || 7);
+import { useAuth } from './AuthProvider';
 
 export default function PlaceOrder({ onPlaced }) {
+  const { hydrating, isAuthenticated, openAuth, user } = useAuth();
   const [type, setType] = useState('LIMIT');
   const [side, setSide] = useState('buy');
   const [size, setSize] = useState('1');
   const [price, setPrice] = useState('1000');
-  const [userID, setUserID] = useState(String(demoUserID));
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -18,7 +18,6 @@ export default function PlaceOrder({ onPlaced }) {
     setStatus('');
     try {
       const data = await placeOrder({
-        userID,
         type,
         bid: side === 'buy',
         size,
@@ -27,15 +26,55 @@ export default function PlaceOrder({ onPlaced }) {
       setStatus(`提交成功，订单 ID：${data.OrderID}`);
       await onPlaced?.();
     } catch (err) {
-      setStatus(`提交失败：${err?.response?.data?.message || err?.message || err}`);
+      setStatus(`提交失败：${err?.message || err}`);
     } finally {
       setBusy(false);
     }
   }
 
+  if (hydrating) {
+    return (
+      <section className="card flex min-h-80 items-center justify-center">
+        <Loader2 className="animate-spin text-black/35" size={22} />
+      </section>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <section className="card flex min-h-80 flex-col justify-between">
+        <div>
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-ink text-acid">
+            <LockKeyhole size={20} />
+          </span>
+          <p className="label mt-5">Authenticated trading</p>
+          <h2 className="mt-2 text-2xl font-semibold">登录后提交订单</h2>
+          <p className="mt-2 text-sm leading-6 text-black/55">
+            交易身份由 JWT 会话确定，网关会拦截冒用用户 ID 和冻结账户。
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="btn mt-6 flex w-full items-center justify-center gap-2"
+          onClick={() => openAuth('login')}
+        >
+          <LogIn size={17} />
+          登录交易账户
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="card">
-      <p className="label">Place order</p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="label">Place order</p>
+        <span className="flex items-center gap-1.5 font-mono text-[11px] text-black/45">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          @{user.username}
+        </span>
+      </div>
       <h2 className="mt-2 text-2xl font-semibold tracking-tight">Send to matching engine</h2>
 
       <form className="mt-5 space-y-4" onSubmit={submit}>
@@ -88,15 +127,8 @@ export default function PlaceOrder({ onPlaced }) {
           />
         </label>
 
-        <label className="block">
-          <span className="label">Exchange user ID</span>
-          <input className="input mt-1 font-mono" value={userID} onChange={(e) => setUserID(e.target.value)} type="number" required />
-          <span className="mt-1 block text-[11px] leading-relaxed text-black/40">
-            教学后端用数字 UserID 选择 Ganache 钱包，不做签名认证。切勿用于真实资金。
-          </span>
-        </label>
-
-        <button className="btn w-full" type="submit" disabled={busy}>
+        <button className="btn flex w-full items-center justify-center gap-2" type="submit" disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" size={17} /> : <ArrowUpRight size={17} />}
           {busy ? 'Submitting…' : `Place ${type.toLowerCase()} ${side} order`}
         </button>
 

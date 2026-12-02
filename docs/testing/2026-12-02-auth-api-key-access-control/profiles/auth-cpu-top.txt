@@ -1,0 +1,49 @@
+File: crypto-exchange-auth-bench.test
+Build ID: 27f81b36905a531e7391ba67541cc75ad0ec3a6e
+Type: cpu
+Time: 2026-12-03 00:01:02 CST
+Duration: 12.63s, Total samples = 27.32s (216.24%)
+Showing nodes accounting for 21.40s, 78.33% of 27.32s total
+Dropped 355 nodes (cum <= 0.14s)
+Showing top 40 nodes out of 145
+      flat  flat%   sum%        cum   cum%
+     9.82s 35.94% 35.94%      9.83s 35.98%  crypto/internal/fips140/sha256.blockGeneric
+     2.03s  7.43% 43.37%      2.03s  7.43%  sync/atomic.(*Int32).Add (inline)
+     1.54s  5.64% 49.01%      1.54s  5.64%  golang.org/x/crypto/blowfish.encryptBlock
+     0.46s  1.68% 50.70%      1.08s  3.95%  encoding/json.(*Decoder).readValue
+     0.38s  1.39% 52.09%      0.38s  1.39%  runtime.nextFreeFast (inline)
+     0.36s  1.32% 53.40%      0.36s  1.32%  runtime.memmove
+     0.34s  1.24% 54.65%      2.34s  8.57%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.(*MemoryAPIKeyStore).ByID
+     0.34s  1.24% 55.89%      0.34s  1.24%  runtime.memclrNoHeapPointers
+     0.30s  1.10% 56.99%      0.30s  1.10%  runtime.futex
+     0.29s  1.06% 58.05%      0.29s  1.06%  crypto/internal/fips140/subtle.ConstantTimeCompare (inline)
+     0.29s  1.06% 59.11%      3.33s 12.19%  runtime.mallocgc
+     0.28s  1.02% 60.14%      0.31s  1.13%  encoding/json.unquoteBytes
+     0.27s  0.99% 61.13%      7.97s 29.17%  crypto/internal/fips140/sha256.(*Digest).checkSum
+     0.27s  0.99% 62.12%      1.55s  5.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user.(*Service).Get
+     0.26s  0.95% 63.07%      1.28s  4.69%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user.(*MemoryStore).ByID
+     0.26s  0.95% 64.02%      1.64s  6.00%  runtime.mallocgcSmallScanNoHeader
+     0.25s  0.92% 64.93%      8.34s 30.53%  crypto/internal/fips140/sha256.(*Digest).Sum
+     0.24s  0.88% 65.81%      0.34s  1.24%  encoding/base64.(*Encoding).Decode
+     0.23s  0.84% 66.65%      1.29s  4.72%  runtime.growslice
+     0.22s  0.81% 67.46%      1.53s  5.60%  encoding/json.(*decodeState).literalStore
+     0.22s  0.81% 68.27%      4.10s 15.01%  encoding/json.(*decodeState).object
+     0.21s  0.77% 69.03%     10.18s 37.26%  crypto/internal/fips140/sha256.(*Digest).Write
+     0.21s  0.77% 69.80%      0.24s  0.88%  encoding/json.stateInString
+     0.21s  0.77% 70.57%     13.24s 48.46%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.(*Service).AuthenticateAPIKey
+     0.21s  0.77% 71.34%      0.26s  0.95%  runtime.(*mspan).writeHeapBitsSmall
+     0.18s  0.66% 72.00%      0.25s  0.92%  encoding/json.(*decodeState).rescanLiteral
+     0.17s  0.62% 72.62%      1.72s  6.30%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.(*Service).requireActiveUser
+     0.16s  0.59% 73.21%      0.94s  3.44%  runtime.mallocgcSmallNoscan
+     0.15s  0.55% 73.76%      0.16s  0.59%  encoding/json.stateEndValue
+     0.13s  0.48% 74.23%      0.82s  3.00%  crypto/internal/fips140/hmac.New[go.shape.interface { BlockSize int; Reset; Size int; Sum []uint8; Write  }]
+     0.13s  0.48% 74.71%      0.23s  0.84%  encoding/json.(*decodeState).scanWhile
+     0.13s  0.48% 75.18%      0.22s  0.81%  reflect.(*rtype).Name
+     0.13s  0.48% 75.66%      0.20s  0.73%  reflect.Value.Elem
+     0.13s  0.48% 76.13%      0.15s  0.55%  runtime.typePointers.next
+     0.12s  0.44% 76.57%      0.22s  0.81%  internal/runtime/maps.(*Map).getWithoutKeySmallFastStr
+     0.10s  0.37% 76.94%      0.33s  1.21%  encoding/json.stateBeginValue
+     0.10s  0.37% 77.31%      0.14s  0.51%  runtime.(*spanSet).push
+     0.10s  0.37% 77.67%      0.23s  0.84%  runtime.mallocgcTiny
+     0.09s  0.33% 78.00%      4.10s 15.01%  encoding/json.(*decodeState).value
+     0.09s  0.33% 78.33%      1.63s  5.97%  golang.org/x/crypto/blowfish.ExpandKey

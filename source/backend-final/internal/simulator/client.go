@@ -3,9 +3,12 @@ package simulator
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	httpapi "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http"
@@ -33,57 +36,53 @@ type PlaceOrderParams struct {
 
 type Client struct {
 	*http.Client
+	apiKey      string
+	accessToken string
 }
 
 func NewClient() *Client {
 	return &Client{
-		Client: http.DefaultClient,
+		Client:      http.DefaultClient,
+		apiKey:      strings.TrimSpace(os.Getenv("EXCHANGE_API_KEY")),
+		accessToken: strings.TrimSpace(os.Getenv("EXCHANGE_ACCESS_TOKEN")),
 	}
+}
+
+func NewClientWithCredentials(httpClient *http.Client, apiKey, accessToken string) *Client {
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	return &Client{
+		Client:      httpClient,
+		apiKey:      strings.TrimSpace(apiKey),
+		accessToken: strings.TrimSpace(accessToken),
+	}
+}
+
+func (c *Client) Authenticated() bool {
+	return c.apiKey != "" || c.accessToken != ""
 }
 
 func (c *Client) GetTrades(market string) ([]*engine.TradeEvent, error) {
 	e := fmt.Sprintf("%s/trades/%s", Endpoint, market)
-	req, err := http.NewRequest(http.MethodGet, e, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
 	trades := []*engine.TradeEvent{}
-	if err := json.NewDecoder(resp.Body).Decode(&trades); err != nil {
+	if err := c.doJSON(http.MethodGet, e, nil, false, &trades); err != nil {
 		return nil, err
 	}
-
 	return trades, nil
 }
 
 func (c *Client) GetOrders(userID int64) (*httpapi.GetOrdersResponse, error) {
 	e := fmt.Sprintf("%s/order/%d", Endpoint, userID)
-	req, err := http.NewRequest(http.MethodGet, e, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
 	orders := httpapi.GetOrdersResponse{}
-	if err := json.NewDecoder(resp.Body).Decode(&orders); err != nil {
+	if err := c.doJSON(http.MethodGet, e, nil, true, &orders); err != nil {
 		return nil, err
 	}
-
 	return &orders, nil
 }
 
 func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderResponse, error) {
 	params := &httpapi.PlaceOrderRequest{
-		UserID:          p.UserID,
 		Type:            httpapi.MarketOrder,
 		Bid:             p.Bid,
 		Size:            p.Size,
@@ -93,83 +92,35 @@ func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderRespo
 		TimeInForce:     p.TimeInForce,
 	}
 
-	body, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
-	}
-
 	e := Endpoint + "/order"
-	req, err := http.NewRequest(http.MethodPost, e, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
 	placeOrderResponse := &httpapi.PlaceOrderResponse{}
-	if err := json.NewDecoder(resp.Body).Decode(placeOrderResponse); err != nil {
+	if err := c.doJSON(http.MethodPost, e, params, true, placeOrderResponse); err != nil {
 		return nil, err
 	}
-
 	return placeOrderResponse, nil
 }
 
 func (c *Client) GetBestAsk() (*httpapi.Order, error) {
 	e := fmt.Sprintf("%s/book/ETH/ask", Endpoint)
-	req, err := http.NewRequest(http.MethodGet, e, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
 	order := &httpapi.Order{}
-	if err := json.NewDecoder(resp.Body).Decode(order); err != nil {
+	if err := c.doJSON(http.MethodGet, e, nil, false, order); err != nil {
 		return nil, err
 	}
-
-	return order, err
+	return order, nil
 }
 
 func (c *Client) GetBestBid() (*httpapi.Order, error) {
 	e := fmt.Sprintf("%s/book/ETH/bid", Endpoint)
-	req, err := http.NewRequest(http.MethodGet, e, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
 	order := &httpapi.Order{}
-	if err := json.NewDecoder(resp.Body).Decode(order); err != nil {
+	if err := c.doJSON(http.MethodGet, e, nil, false, order); err != nil {
 		return nil, err
 	}
-
-	return order, err
+	return order, nil
 }
 
 func (c *Client) CancelOrder(orderID engine.OrderID, userID int64) error {
 	e := fmt.Sprintf("%s/order/%s?userID=%d", Endpoint, orderID.String(), userID)
-	req, err := http.NewRequest(http.MethodDelete, e, nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.Do(req)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return c.doJSON(http.MethodDelete, e, nil, true, nil)
 }
 
 func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderResponse, error) {
@@ -178,7 +129,6 @@ func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderRespon
 	}
 
 	params := &httpapi.PlaceOrderRequest{
-		UserID:       p.UserID,
 		Type:         httpapi.LimitOrder,
 		Bid:          p.Bid,
 		Size:         p.Size,
@@ -188,26 +138,70 @@ func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderRespon
 		TimeInForce:  p.TimeInForce,
 	}
 
-	body, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
-	}
-
 	e := Endpoint + "/order"
-	req, err := http.NewRequest(http.MethodPost, e, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
 	placeOrderResponse := &httpapi.PlaceOrderResponse{}
-	if err := json.NewDecoder(resp.Body).Decode(placeOrderResponse); err != nil {
+	if err := c.doJSON(http.MethodPost, e, params, true, placeOrderResponse); err != nil {
 		return nil, err
 	}
-
 	return placeOrderResponse, nil
+}
+
+func (c *Client) doJSON(
+	method string,
+	endpoint string,
+	payload any,
+	authenticated bool,
+	target any,
+) error {
+	var body io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(encoded)
+	}
+
+	request, err := http.NewRequest(method, endpoint, body)
+	if err != nil {
+		return err
+	}
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if authenticated {
+		switch {
+		case c.apiKey != "":
+			request.Header.Set("X-API-Key", c.apiKey)
+		case c.accessToken != "":
+			request.Header.Set("Authorization", "Bearer "+c.accessToken)
+		default:
+			return errors.New("exchange client has no API credentials")
+		}
+	}
+
+	response, err := c.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		if readErr != nil {
+			return fmt.Errorf("exchange api returned status %d", response.StatusCode)
+		}
+		apiError := httpapi.APIError{}
+		if json.Unmarshal(body, &apiError) == nil && apiError.Error != "" {
+			return fmt.Errorf("exchange api: %s", apiError.Error)
+		}
+		return fmt.Errorf("exchange api returned status %d", response.StatusCode)
+	}
+	if target == nil {
+		return nil
+	}
+	if err := json.NewDecoder(response.Body).Decode(target); err != nil {
+		return fmt.Errorf("decode exchange response: %w", err)
+	}
+	return nil
 }

@@ -9,12 +9,12 @@
 ganache --wallet.deterministic --chain.chainId 1337
 
 # terminal 2: Go exchange
-cd ../crypto-exchange
+cd ../backend-final
+export AUTH_SIGNING_KEY="$(openssl rand -hex 32)"
 make run
 
 # terminal 3: frontend
 npm install
-NEXT_PUBLIC_DEMO_USER_ID=7 \
 npm run dev
 ```
 
@@ -33,6 +33,11 @@ curl -i http://127.0.0.1:3002/book/ETH
 The response must be JSON. If the Next.js rewrite target changes, set
 `EXCHANGE_INTERNAL_URL` when starting the frontend.
 
+Use the **登录** button in the header to sign in or create an account. The
+frontend stores the returned JWT in local storage, verifies the restored session
+against `/users/:id`, and automatically attaches
+`Authorization: Bearer <token>` to private API requests.
+
 MetaMask network:
 
 - RPC: `http://127.0.0.1:8545`
@@ -41,7 +46,12 @@ MetaMask network:
 
 ## Important limitations
 
-- The backend trusts `UserID`; it does not authenticate MetaMask signatures.
+- The browser stores the JWT in local storage. This is acceptable for the local
+  teaching build but should be replaced with a hardened cookie/session design
+  before exposure to untrusted networks.
+- API key management is implemented in the backend but has no dedicated UI yet.
+- The backend does not authenticate MetaMask signatures; wallet connection and
+  exchange login are separate concerns.
 - Do not use real funds or a public chain.
 - The backend's settlement amount is treated as wei in the original code; the demo avoids showing exact token accounting.
 - This UI is for learning the full-stack request path, not production trading.

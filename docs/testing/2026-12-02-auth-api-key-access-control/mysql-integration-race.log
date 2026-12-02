@@ -1,0 +1,39 @@
+=== RUN   TestAPIKeyDAOAndFrozenUserStatus
+--- PASS: TestAPIKeyDAOAndFrozenUserStatus (1.71s)
+=== RUN   TestUserAndAccountDAOs
+--- PASS: TestUserAndAccountDAOs (2.85s)
+=== RUN   TestDemoWalletsCanOwnPersistentAccounts
+--- PASS: TestDemoWalletsCanOwnPersistentAccounts (0.26s)
+=== RUN   TestConcurrentReservationsNeverOverdrawInMySQL
+--- PASS: TestConcurrentReservationsNeverOverdrawInMySQL (1.64s)
+=== RUN   TestSettleTradeIsAtomicAndIdempotentInMySQL
+--- PASS: TestSettleTradeIsAtomicAndIdempotentInMySQL (2.79s)
+=== RUN   TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields
+--- PASS: TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields (0.76s)
+=== RUN   TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery
+--- PASS: TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery (0.27s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	11.325s
+	Command being timed: "go test -race -tags=integration -count=1 -v ./internal/storage/mysql"
+	User time (seconds): 9.49
+	System time (seconds): 0.81
+	Percent of CPU this job got: 82%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:12.50
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 145112
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 11
+	Minor (reclaiming a frame) page faults: 56990
+	Voluntary context switches: 16066
+	Involuntary context switches: 178
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 21760
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

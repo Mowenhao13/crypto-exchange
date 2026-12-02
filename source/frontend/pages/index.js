@@ -53,8 +53,8 @@ export default function Home() {
               Trade the exchange you built.
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-black/55">
-              Next.js + Tailwind + MetaMask + ethers.js 调用 Go 撮合引擎。
-              这是第 12 课的可运行参考实现，不是生产级交易系统。
+              Next.js + JWT + MetaMask 调用 Go 撮合引擎。
+              登录身份、API Key 权限和冻结状态由后端统一校验。
             </p>
           </div>
           <a className="btn" href={`${EXCHANGE_URL}/book/ETH`} target="_blank" rel="noreferrer">
@@ -78,8 +78,8 @@ export default function Home() {
         <section id="source" className="card text-sm leading-7 text-black/55">
           <p className="label">Read this before running</p>
           <p className="mt-2">
-            后端把私钥写进程里，并用 <code className="font-mono">UserID</code> 映射 Ganache
-            账户，没有签名鉴权、风控、数据库、订单锁仓和真实撮合公平性保证。
+            私有交易接口使用 JWT 会话，浏览器钱包连接与交易所账户登录彼此独立。
+            项目仍缺少真实风控、生产级密钥托管和完整撮合公平性保证。
             这是教学沙盒，只能连接本地 Ganache，不要放真实资产。
           </p>
         </section>

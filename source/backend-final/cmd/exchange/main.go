@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	httpapi "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator"
@@ -34,6 +35,14 @@ func main() {
 
 	users := user.NewService(mysqlstorage.NewUserDAO(db))
 	accounts := account.NewService(mysqlstorage.NewAccountDAO(db))
+	authOptions, err := auth.OptionsFromEnv()
+	if err != nil {
+		log.Fatalf("load auth config: %v", err)
+	}
+	authService, err := auth.NewService(users, mysqlstorage.NewAPIKeyDAO(db), authOptions)
+	if err != nil {
+		log.Fatalf("create auth service: %v", err)
+	}
 
 	kafkaConfig, err := kafka.ConfigFromEnv()
 	if err != nil {
@@ -81,10 +90,16 @@ func main() {
 			kafkaConfig.MySQLDLQ, userHandler)
 	}()
 
-	go httpapi.StartServer(users, accounts, publisher)
+	go httpapi.StartServer(users, accounts, authService, publisher)
 	time.Sleep(1 * time.Second)
 
 	c := simulator.NewClient()
+	if !c.Authenticated() {
+		logrus.Warn("market maker disabled: set EXCHANGE_API_KEY or EXCHANGE_ACCESS_TOKEN")
+		<-appCtx.Done()
+		consumers.Wait()
+		return
+	}
 
 	cfg := simulator.Config{
 		UserID:         8,

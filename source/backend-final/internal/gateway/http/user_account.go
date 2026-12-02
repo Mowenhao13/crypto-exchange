@@ -60,6 +60,9 @@ func (ex *Exchange) handleGetUser(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
 	}
+	if err := requireAuthenticatedUser(c, userID); err != nil {
+		return err
+	}
 
 	u, err := ex.users.Get(c.Request().Context(), userID)
 	if err != nil {
@@ -72,6 +75,9 @@ func (ex *Exchange) handleGetUserAccounts(c echo.Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
+	}
+	if err := requireAuthenticatedUser(c, userID); err != nil {
+		return err
 	}
 	if _, err := ex.users.Get(c.Request().Context(), userID); err != nil {
 		return c.JSON(userHTTPStatus(err), APIError{Error: err.Error()})
@@ -96,6 +102,9 @@ func (ex *Exchange) handleDeposit(c echo.Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
+	}
+	if err := requireAuthenticatedUser(c, userID); err != nil {
+		return err
 	}
 	if _, err := ex.users.Get(c.Request().Context(), userID); err != nil {
 		return c.JSON(userHTTPStatus(err), APIError{Error: err.Error()})

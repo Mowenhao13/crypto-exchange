@@ -1,0 +1,25 @@
+
+> crypto-exchange-front@0.1.0 build
+> next build
+
+   Linting and checking validity of types ...
+   Creating an optimized production build ...
+ ✓ Compiled successfully
+   Collecting page data ...
+   Generating static pages (0/3) ...
+ ✓ Generating static pages (3/3)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (pages)                              Size     First Load JS
+┌ ○ / (505 ms)                             84.6 kB         197 kB
+├   /_app                                  0 B             113 kB
+└ ○ /404                                   180 B           113 kB
++ First Load JS shared by all              117 kB
+  ├ chunks/framework-fae63b21a27d6472.js   45.4 kB
+  ├ chunks/main-cc5934794ee94855.js        37.7 kB
+  ├ chunks/pages/_app-9bac9eef0d142328.js  28.8 kB
+  ├ chunks/webpack-e12c7d93e1b92e5c.js     891 B
+  └ css/1a6d54bb83b3eec2.css               4 kB
+
+○  (Static)  automatically rendered as static HTML (uses no initial props)

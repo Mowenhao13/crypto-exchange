@@ -1,0 +1,19 @@
+recorded_at=2026-12-02T23:58:26,802751653+08:00
+branch=feat/auth-api-key-access-control
+commit=7f194bbf74a6a38d6cacddcb1579be924615edbd
+kernel=Linux Halllo-max-studio 7.0.0-28-generic #28~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Wed Jul  1 15:50:57 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+go_version=go version go1.26.11 linux/amd64
+cpus=32
+gomaxprocs=
+cgo_enabled=1
+
+--- memory ---
+               total        used        free      shared  buff/cache   available
+Mem:            62Gi        28Gi       8.3Gi       286Mi        27Gi        34Gi
+Swap:          4.0Gi       508Ki       4.0Gi
+
+--- go env ---
+linux
+amd64
+
+1
