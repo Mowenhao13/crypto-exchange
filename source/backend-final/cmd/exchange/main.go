@@ -2,22 +2,31 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math/rand"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	httpapi "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator"
+	clickhousestorage "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse"
 	mysqlstorage "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
+	"github.com/sirupsen/logrus"
 )
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	dbCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	db, err := mysqlstorage.OpenFromEnv(ctx)
+	db, err := mysqlstorage.OpenFromEnv(dbCtx)
 	if err != nil {
 		log.Fatalf("open mysql: %v", err)
 	}
@@ -25,7 +34,54 @@ func main() {
 
 	users := user.NewService(mysqlstorage.NewUserDAO(db))
 	accounts := account.NewService(mysqlstorage.NewAccountDAO(db))
-	go httpapi.StartServer(users, accounts)
+
+	kafkaConfig, err := kafka.ConfigFromEnv()
+	if err != nil {
+		log.Fatalf("load kafka config: %v", err)
+	}
+	publisher, err := kafka.NewPublisher(kafkaConfig)
+	if err != nil {
+		log.Fatalf("create kafka publisher: %v", err)
+	}
+	defer publisher.Close()
+
+	clickHouseConfig, err := clickhousestorage.ConfigFromEnv()
+	if err != nil {
+		log.Fatalf("load clickhouse config: %v", err)
+	}
+	clickHouseTrades, err := clickhousestorage.NewTradeDAO(clickHouseConfig)
+	if err != nil {
+		log.Fatalf("create clickhouse trade DAO: %v", err)
+	}
+	userTrades, err := mysqlstorage.NewShardedTradeDAO(db)
+	if err != nil {
+		log.Fatalf("create mysql trade DAO: %v", err)
+	}
+	marketHandler, err := trade.NewMarketTradeHandler(clickHouseTrades)
+	if err != nil {
+		log.Fatalf("create market trade handler: %v", err)
+	}
+	userHandler, err := trade.NewUserTradeHandler(userTrades)
+	if err != nil {
+		log.Fatalf("create user trade handler: %v", err)
+	}
+
+	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var consumers sync.WaitGroup
+	consumers.Add(2)
+	go func() {
+		defer consumers.Done()
+		runTradeConsumer(appCtx, "clickhouse", kafkaConfig, kafkaConfig.ClickHouseGroup,
+			kafkaConfig.ClickHouseDLQ, marketHandler)
+	}()
+	go func() {
+		defer consumers.Done()
+		runTradeConsumer(appCtx, "mysql", kafkaConfig, kafkaConfig.MySQLGroup,
+			kafkaConfig.MySQLDLQ, userHandler)
+	}()
+
+	go httpapi.StartServer(users, accounts, publisher)
 	time.Sleep(1 * time.Second)
 
 	c := simulator.NewClient()
@@ -46,7 +102,51 @@ func main() {
 	time.Sleep(2 * time.Second)
 	go marketOrderPlacer(c)
 
-	select {}
+	<-appCtx.Done()
+	consumers.Wait()
+}
+
+func runTradeConsumer(
+	ctx context.Context,
+	name string,
+	config kafka.Config,
+	group string,
+	dlqTopic string,
+	handler kafka.BatchHandler,
+) {
+	for {
+		consumer, err := kafka.NewConsumer(name, config, group, config.TradeTopic, dlqTopic, handler)
+		if err != nil {
+			logrus.WithError(err).WithField("consumer", name).Error("Create Kafka consumer failed")
+		} else {
+			monitorCtx, cancelMonitor := context.WithCancel(ctx)
+			go kafka.RunLagMonitor(monitorCtx, consumer, kafka.LagMonitorOptions{
+				Name:        name,
+				Group:       group,
+				Warn:        config.LagWarn,
+				Critical:    config.LagCritical,
+				Interval:    config.LagPollInterval,
+				ReadTimeout: config.LagPollInterval,
+			})
+
+			err = consumer.Run(ctx)
+			cancelMonitor()
+			closeErr := consumer.Close()
+			if closeErr != nil {
+				logrus.WithError(closeErr).WithField("consumer", name).Warn("Close Kafka consumer failed")
+			}
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				return
+			}
+			logrus.WithError(err).WithField("consumer", name).Error("Kafka consumer stopped")
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func marketOrderPlacer(c *simulator.Client) {

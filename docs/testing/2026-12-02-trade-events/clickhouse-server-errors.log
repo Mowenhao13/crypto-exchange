@@ -1,0 +1,153 @@
+2026.12.02 21:24:00.076577 [ 622126 ] {} <Warning> Context: Delay accounting is not enabled, OSIOWaitMicroseconds will not be gathered. You can enable it using `echo 1 > /proc/sys/kernel/task_delayacct` or by using sysctl.
+2026.12.02 21:24:00.336932 [ 622126 ] {} <Warning> Access(local_directory): File /var/lib/clickhouse/access/users.list doesn't exist
+2026.12.02 21:24:00.336958 [ 622126 ] {} <Warning> Access(local_directory): Recovering lists in directory /var/lib/clickhouse/access/
+2026.12.02 21:24:00.841420 [ 622126 ] {} <Error> Application: Code: 36. DB::Exception: The value of 'number_of_free_entries_in_pool_to_execute_mutation' setting (20) (default values are defined in <merge_tree> section of config.xml or the value can be specified per table in SETTINGS section of CREATE TABLE query) is greater than the value of 'background_pool_size'*'background_merges_mutations_concurrency_ratio' (16) (the value is defined in users.xml for default profile). This indicates incorrect configuration because mutations cannot work with these settings. (BAD_ARGUMENTS), Stack trace (when copying this message, always include the lines below):
+
+0. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x000000000d17d45b
+1. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000007db1dec
+2. DB::Exception::Exception<DB::SettingFieldNumber<unsigned long> const&, unsigned long&>(int, FormatStringHelperImpl<std::type_identity<DB::SettingFieldNumber<unsigned long> const&>::type, std::type_identity<unsigned long&>::type>, DB::SettingFieldNumber<unsigned long> const&, unsigned long&) @ 0x0000000012104d5f
+3. DB::MergeTreeSettings::sanityCheck(unsigned long) const @ 0x0000000012104723
+4. DB::Server::main(std::vector<String, std::allocator<String>> const&) @ 0x000000000d33d601
+5. Poco::Util::Application::run() @ 0x000000001535cd86
+6. DB::Server::run() @ 0x000000000d32b890
+7. Poco::Util::ServerApplication::run(int, char**) @ 0x0000000015365bc7
+8. mainEntryClickHouseServer(int, char**) @ 0x000000000d328ae6
+9. main @ 0x0000000007dae56e
+10. ? @ 0x000079469ee2a1ca
+11. ? @ 0x000079469ee2a28b
+12. _start @ 0x00000000061d902e
+ (version 24.8.14.39 (official build))
+2026.12.02 21:24:01.051370 [ 622280 ] {} <Warning> Context: Delay accounting is not enabled, OSIOWaitMicroseconds will not be gathered. You can enable it using `echo 1 > /proc/sys/kernel/task_delayacct` or by using sysctl.
+2026.12.02 21:24:01.824113 [ 622280 ] {} <Error> Application: Code: 36. DB::Exception: The value of 'number_of_free_entries_in_pool_to_execute_mutation' setting (20) (default values are defined in <merge_tree> section of config.xml or the value can be specified per table in SETTINGS section of CREATE TABLE query) is greater than the value of 'background_pool_size'*'background_merges_mutations_concurrency_ratio' (16) (the value is defined in users.xml for default profile). This indicates incorrect configuration because mutations cannot work with these settings. (BAD_ARGUMENTS), Stack trace (when copying this message, always include the lines below):
+
+0. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x000000000d17d45b
+1. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000007db1dec
+2. DB::Exception::Exception<DB::SettingFieldNumber<unsigned long> const&, unsigned long&>(int, FormatStringHelperImpl<std::type_identity<DB::SettingFieldNumber<unsigned long> const&>::type, std::type_identity<unsigned long&>::type>, DB::SettingFieldNumber<unsigned long> const&, unsigned long&) @ 0x0000000012104d5f
+3. DB::MergeTreeSettings::sanityCheck(unsigned long) const @ 0x0000000012104723
+4. DB::Server::main(std::vector<String, std::allocator<String>> const&) @ 0x000000000d33d601
+5. Poco::Util::Application::run() @ 0x000000001535cd86
+6. DB::Server::run() @ 0x000000000d32b890
+7. Poco::Util::ServerApplication::run(int, char**) @ 0x0000000015365bc7
+8. mainEntryClickHouseServer(int, char**) @ 0x000000000d328ae6
+9. main @ 0x0000000007dae56e
+10. ? @ 0x00007f5a6742a1ca
+11. ? @ 0x00007f5a6742a28b
+12. _start @ 0x00000000061d902e
+ (version 24.8.14.39 (official build))
+2026.12.02 21:24:10.101123 [ 622485 ] {} <Warning> Context: Delay accounting is not enabled, OSIOWaitMicroseconds will not be gathered. You can enable it using `echo 1 > /proc/sys/kernel/task_delayacct` or by using sysctl.
+2026.12.02 21:24:17.796778 [ 622490 ] {b76f32ca-734f-47c3-9f68-5e4c2a38a18f} <Error> executeQuery: Code: 36. DB::Exception: Codec Delta is only applicable for data types of size 1, 2, 4, 8 bytes. Given type Decimal(38, 8). (BAD_ARGUMENTS) (version 24.8.14.39 (official build)) (from 127.0.0.1:38132) (in query: CREATE TABLE IF NOT EXISTS crypto_exchange.market_trades ( trade_id UInt64 CODEC(Delta, ZSTD(1)), symbol LowCardinality(String), price Decimal128(8) CODEC(Delta, ZSTD(1)), qty Decimal128(8) CODEC(Delta, ZSTD(1)), quote_qty Decimal256(8) CODEC(Delta, ZSTD(1)), maker_order_id UInt64 CODEC(Delta, ZSTD(1)), taker_order_id UInt64 CODEC(Delta, ZSTD(1)), aggressor_side Enum8('BUY' = 1, 'SELL' = 2), created_at DateTime64(6, 'UTC') CODEC(Delta, ZSTD(1)), INDEX idx_market_trades_trade_id trade_id TYPE bloom_filter(0.001) GRANULARITY 4 ) ENGINE = ReplacingMergeTree PARTITION BY (symbol, toYYYYMM(created_at)) PRIMARY KEY (symbol, created_at) ORDER BY (symbol, created_at, trade_id) TTL toDateTime(created_at) + INTERVAL 24 MONTH DELETE SETTINGS index_granularity = 8192;), Stack trace (when copying this message, always include the lines below):
+
+0. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x000000000d17d45b
+1. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000007db1dec
+2. DB::Exception::Exception<String>(int, FormatStringHelperImpl<std::type_identity<String>::type>, String&&) @ 0x0000000007db192b
+3. std::shared_ptr<DB::ICompressionCodec> std::__function::__policy_invoker<std::shared_ptr<DB::ICompressionCodec> (std::shared_ptr<DB::IAST> const&, DB::IDataType const*)>::__call_impl<std::__function::__default_alloc_func<DB::registerCodecDelta(DB::CompressionCodecFactory&)::$_0, std::shared_ptr<DB::ICompressionCodec> (std::shared_ptr<DB::IAST> const&, DB::IDataType const*)>>(std::__function::__policy_storage const*, std::shared_ptr<DB::IAST> const&, DB::IDataType const*) (.llvm.12003582066322809029) @ 0x00000000105d096e
+4. void std::__function::__policy_invoker<void (DB::ISerialization::SubstreamPath const&)>::__call_impl<std::__function::__default_alloc_func<DB::CompressionCodecFactory::validateCodecAndGetPreprocessedAST(std::shared_ptr<DB::IAST> const&, std::shared_ptr<DB::IDataType const> const&, bool, bool, bool, bool) const::$_0, void (DB::ISerialization::SubstreamPath const&)>>(std::__function::__policy_storage const*, DB::ISerialization::SubstreamPath const&) @ 0x0000000010f8ab71
+5. DB::ISerialization::enumerateStreams(DB::ISerialization::EnumerateStreamsSettings&, std::function<void (DB::ISerialization::SubstreamPath const&)> const&, DB::ISerialization::SubstreamData const&) const @ 0x00000000106f1d90
+6. DB::ISerialization::enumerateStreams(std::function<void (DB::ISerialization::SubstreamPath const&)> const&, std::shared_ptr<DB::IDataType const> const&, COW<DB::IColumn>::immutable_ptr<DB::IColumn> const&) const @ 0x00000000106f2048
+7. DB::CompressionCodecFactory::validateCodecAndGetPreprocessedAST(std::shared_ptr<DB::IAST> const&, std::shared_ptr<DB::IDataType const> const&, bool, bool, bool, bool) const @ 0x0000000010f896f9
+8. DB::InterpreterCreateQuery::getColumnsDescription(DB::ASTExpressionList const&, std::shared_ptr<DB::Context const>, DB::LoadingStrictnessLevel, bool) @ 0x0000000010f635e3
+9. DB::InterpreterCreateQuery::getTablePropertiesAndNormalizeCreateQuery(DB::ASTCreateQuery&, DB::LoadingStrictnessLevel) const @ 0x0000000010f650f2
+10. DB::InterpreterCreateQuery::createTable(DB::ASTCreateQuery&) @ 0x0000000010f6db3f
+11. DB::InterpreterCreateQuery::execute() @ 0x0000000010f7e430
+12. DB::executeQueryImpl(char const*, char const*, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum, DB::ReadBuffer*) @ 0x00000000113bdd59
+13. DB::executeQuery(String const&, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum) @ 0x00000000113b9d9a
+14. DB::TCPHandler::runImpl() @ 0x000000001253ec64
+15. DB::TCPHandler::run() @ 0x00000000125599f8
+16. Poco::Net::TCPServerConnection::start() @ 0x000000001533c547
+17. Poco::Net::TCPServerDispatcher::run() @ 0x000000001533c9d9
+18. Poco::PooledThread::run() @ 0x0000000015309981
+19. Poco::ThreadImpl::runnableEntry(void*) @ 0x0000000015307f3d
+20. ? @ 0x000078956aa9cb64
+21. ? @ 0x000078956ab29e8c
+
+2026.12.02 21:24:17.797000 [ 622490 ] {b76f32ca-734f-47c3-9f68-5e4c2a38a18f} <Error> TCPHandler: Code: 36. DB::Exception: Codec Delta is only applicable for data types of size 1, 2, 4, 8 bytes. Given type Decimal(38, 8). (BAD_ARGUMENTS), Stack trace (when copying this message, always include the lines below):
+
+0. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x000000000d17d45b
+1. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000007db1dec
+2. DB::Exception::Exception<String>(int, FormatStringHelperImpl<std::type_identity<String>::type>, String&&) @ 0x0000000007db192b
+3. std::shared_ptr<DB::ICompressionCodec> std::__function::__policy_invoker<std::shared_ptr<DB::ICompressionCodec> (std::shared_ptr<DB::IAST> const&, DB::IDataType const*)>::__call_impl<std::__function::__default_alloc_func<DB::registerCodecDelta(DB::CompressionCodecFactory&)::$_0, std::shared_ptr<DB::ICompressionCodec> (std::shared_ptr<DB::IAST> const&, DB::IDataType const*)>>(std::__function::__policy_storage const*, std::shared_ptr<DB::IAST> const&, DB::IDataType const*) (.llvm.12003582066322809029) @ 0x00000000105d096e
+4. void std::__function::__policy_invoker<void (DB::ISerialization::SubstreamPath const&)>::__call_impl<std::__function::__default_alloc_func<DB::CompressionCodecFactory::validateCodecAndGetPreprocessedAST(std::shared_ptr<DB::IAST> const&, std::shared_ptr<DB::IDataType const> const&, bool, bool, bool, bool) const::$_0, void (DB::ISerialization::SubstreamPath const&)>>(std::__function::__policy_storage const*, DB::ISerialization::SubstreamPath const&) @ 0x0000000010f8ab71
+5. DB::ISerialization::enumerateStreams(DB::ISerialization::EnumerateStreamsSettings&, std::function<void (DB::ISerialization::SubstreamPath const&)> const&, DB::ISerialization::SubstreamData const&) const @ 0x00000000106f1d90
+6. DB::ISerialization::enumerateStreams(std::function<void (DB::ISerialization::SubstreamPath const&)> const&, std::shared_ptr<DB::IDataType const> const&, COW<DB::IColumn>::immutable_ptr<DB::IColumn> const&) const @ 0x00000000106f2048
+7. DB::CompressionCodecFactory::validateCodecAndGetPreprocessedAST(std::shared_ptr<DB::IAST> const&, std::shared_ptr<DB::IDataType const> const&, bool, bool, bool, bool) const @ 0x0000000010f896f9
+8. DB::InterpreterCreateQuery::getColumnsDescription(DB::ASTExpressionList const&, std::shared_ptr<DB::Context const>, DB::LoadingStrictnessLevel, bool) @ 0x0000000010f635e3
+9. DB::InterpreterCreateQuery::getTablePropertiesAndNormalizeCreateQuery(DB::ASTCreateQuery&, DB::LoadingStrictnessLevel) const @ 0x0000000010f650f2
+10. DB::InterpreterCreateQuery::createTable(DB::ASTCreateQuery&) @ 0x0000000010f6db3f
+11. DB::InterpreterCreateQuery::execute() @ 0x0000000010f7e430
+12. DB::executeQueryImpl(char const*, char const*, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum, DB::ReadBuffer*) @ 0x00000000113bdd59
+13. DB::executeQuery(String const&, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum) @ 0x00000000113b9d9a
+14. DB::TCPHandler::runImpl() @ 0x000000001253ec64
+15. DB::TCPHandler::run() @ 0x00000000125599f8
+16. Poco::Net::TCPServerConnection::start() @ 0x000000001533c547
+17. Poco::Net::TCPServerDispatcher::run() @ 0x000000001533c9d9
+18. Poco::PooledThread::run() @ 0x0000000015309981
+19. Poco::ThreadImpl::runnableEntry(void*) @ 0x0000000015307f3d
+20. ? @ 0x000078956aa9cb64
+21. ? @ 0x000078956ab29e8c
+
+2026.12.02 21:27:00.239856 [ 622490 ] {515dbcb4-3a2e-447c-abfd-89fc659070da} <Error> executeQuery: Code: 47. DB::Exception: Unknown expression or function identifier 'bytes_on_disk' in scope SELECT count(), uniqExact(trade_id), formatReadableSize(sum(bytes_on_disk)) FROM crypto_exchange.market_trades. (UNKNOWN_IDENTIFIER) (version 24.8.14.39 (official build)) (from 127.0.0.1:37838) (in query: SELECT count(), uniqExact(trade_id), formatReadableSize(sum(bytes_on_disk)) FROM crypto_exchange.market_trades), Stack trace (when copying this message, always include the lines below):
+
+0. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x000000000d17d45b
+1. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000007db1dec
+2. DB::Exception::Exception<char const*, String&, String const&, String, String>(int, FormatStringHelperImpl<std::type_identity<char const*>::type, std::type_identity<String&>::type, std::type_identity<String const&>::type, std::type_identity<String>::type, std::type_identity<String>::type>, char const*&&, String&, String const&, String&&, String&&) @ 0x0000000010ad4d8f
+3. DB::QueryAnalyzer::resolveExpressionNode(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool, bool) @ 0x0000000010aa7263
+4. DB::QueryAnalyzer::resolveExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool) @ 0x0000000010aa387a
+5. DB::QueryAnalyzer::resolveFunction(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&) @ 0x0000000010abc40d
+6. DB::QueryAnalyzer::resolveExpressionNode(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool, bool) @ 0x0000000010aa4dce
+7. DB::QueryAnalyzer::resolveExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool) @ 0x0000000010aa387a
+8. DB::QueryAnalyzer::resolveFunction(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&) @ 0x0000000010abc40d
+9. DB::QueryAnalyzer::resolveExpressionNode(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool, bool) @ 0x0000000010aa4dce
+10. DB::QueryAnalyzer::resolveExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool) @ 0x0000000010aa387a
+11. DB::QueryAnalyzer::resolveProjectionExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&) @ 0x0000000010ad5767
+12. DB::QueryAnalyzer::resolveQuery(std::shared_ptr<DB::IQueryTreeNode> const&, DB::IdentifierResolveScope&) @ 0x0000000010a9a0c6
+13. DB::QueryAnalyzer::resolve(std::shared_ptr<DB::IQueryTreeNode>&, std::shared_ptr<DB::IQueryTreeNode> const&, std::shared_ptr<DB::Context const>) @ 0x0000000010a9840c
+14. DB::QueryAnalysisPass::run(std::shared_ptr<DB::IQueryTreeNode>&, std::shared_ptr<DB::Context const>) @ 0x0000000010a97ce0
+15. DB::QueryTreePassManager::run(std::shared_ptr<DB::IQueryTreeNode>) @ 0x0000000010fa2eb6
+16. DB::(anonymous namespace)::buildQueryTreeAndRunPasses(std::shared_ptr<DB::IAST> const&, DB::SelectQueryOptions const&, std::shared_ptr<DB::Context const> const&, std::shared_ptr<DB::IStorage> const&) (.llvm.5846909550072536389) @ 0x000000001107091d
+17. DB::InterpreterSelectQueryAnalyzer::InterpreterSelectQueryAnalyzer(std::shared_ptr<DB::IAST> const&, std::shared_ptr<DB::Context const> const&, DB::SelectQueryOptions const&, std::vector<String, std::allocator<String>> const&) @ 0x000000001106e8fc
+18. std::unique_ptr<DB::IInterpreter, std::default_delete<DB::IInterpreter>> std::__function::__policy_invoker<std::unique_ptr<DB::IInterpreter, std::default_delete<DB::IInterpreter>> (DB::InterpreterFactory::Arguments const&)>::__call_impl<std::__function::__default_alloc_func<DB::registerInterpreterSelectQueryAnalyzer(DB::InterpreterFactory&)::$_0, std::unique_ptr<DB::IInterpreter, std::default_delete<DB::IInterpreter>> (DB::InterpreterFactory::Arguments const&)>>(std::__function::__policy_storage const*, DB::InterpreterFactory::Arguments const&) (.llvm.5846909550072536389) @ 0x00000000110725e2
+19. DB::InterpreterFactory::get(std::shared_ptr<DB::IAST>&, std::shared_ptr<DB::Context>, DB::SelectQueryOptions const&) @ 0x000000001100442c
+20. DB::executeQueryImpl(char const*, char const*, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum, DB::ReadBuffer*) @ 0x00000000113bd361
+21. DB::executeQuery(String const&, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum) @ 0x00000000113b9d9a
+22. DB::TCPHandler::runImpl() @ 0x000000001253ec64
+23. DB::TCPHandler::run() @ 0x00000000125599f8
+24. Poco::Net::TCPServerConnection::start() @ 0x000000001533c547
+25. Poco::Net::TCPServerDispatcher::run() @ 0x000000001533c9d9
+26. Poco::PooledThread::run() @ 0x0000000015309981
+27. Poco::ThreadImpl::runnableEntry(void*) @ 0x0000000015307f3d
+28. ? @ 0x000078956aa9cb64
+29. ? @ 0x000078956ab29e8c
+
+2026.12.02 21:27:00.240063 [ 622490 ] {515dbcb4-3a2e-447c-abfd-89fc659070da} <Error> TCPHandler: Code: 47. DB::Exception: Unknown expression or function identifier 'bytes_on_disk' in scope SELECT count(), uniqExact(trade_id), formatReadableSize(sum(bytes_on_disk)) FROM crypto_exchange.market_trades. (UNKNOWN_IDENTIFIER), Stack trace (when copying this message, always include the lines below):
+
+0. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x000000000d17d45b
+1. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000007db1dec
+2. DB::Exception::Exception<char const*, String&, String const&, String, String>(int, FormatStringHelperImpl<std::type_identity<char const*>::type, std::type_identity<String&>::type, std::type_identity<String const&>::type, std::type_identity<String>::type, std::type_identity<String>::type>, char const*&&, String&, String const&, String&&, String&&) @ 0x0000000010ad4d8f
+3. DB::QueryAnalyzer::resolveExpressionNode(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool, bool) @ 0x0000000010aa7263
+4. DB::QueryAnalyzer::resolveExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool) @ 0x0000000010aa387a
+5. DB::QueryAnalyzer::resolveFunction(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&) @ 0x0000000010abc40d
+6. DB::QueryAnalyzer::resolveExpressionNode(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool, bool) @ 0x0000000010aa4dce
+7. DB::QueryAnalyzer::resolveExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool) @ 0x0000000010aa387a
+8. DB::QueryAnalyzer::resolveFunction(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&) @ 0x0000000010abc40d
+9. DB::QueryAnalyzer::resolveExpressionNode(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool, bool) @ 0x0000000010aa4dce
+10. DB::QueryAnalyzer::resolveExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&, bool, bool) @ 0x0000000010aa387a
+11. DB::QueryAnalyzer::resolveProjectionExpressionNodeList(std::shared_ptr<DB::IQueryTreeNode>&, DB::IdentifierResolveScope&) @ 0x0000000010ad5767
+12. DB::QueryAnalyzer::resolveQuery(std::shared_ptr<DB::IQueryTreeNode> const&, DB::IdentifierResolveScope&) @ 0x0000000010a9a0c6
+13. DB::QueryAnalyzer::resolve(std::shared_ptr<DB::IQueryTreeNode>&, std::shared_ptr<DB::IQueryTreeNode> const&, std::shared_ptr<DB::Context const>) @ 0x0000000010a9840c
+14. DB::QueryAnalysisPass::run(std::shared_ptr<DB::IQueryTreeNode>&, std::shared_ptr<DB::Context const>) @ 0x0000000010a97ce0
+15. DB::QueryTreePassManager::run(std::shared_ptr<DB::IQueryTreeNode>) @ 0x0000000010fa2eb6
+16. DB::(anonymous namespace)::buildQueryTreeAndRunPasses(std::shared_ptr<DB::IAST> const&, DB::SelectQueryOptions const&, std::shared_ptr<DB::Context const> const&, std::shared_ptr<DB::IStorage> const&) (.llvm.5846909550072536389) @ 0x000000001107091d
+17. DB::InterpreterSelectQueryAnalyzer::InterpreterSelectQueryAnalyzer(std::shared_ptr<DB::IAST> const&, std::shared_ptr<DB::Context const> const&, DB::SelectQueryOptions const&, std::vector<String, std::allocator<String>> const&) @ 0x000000001106e8fc
+18. std::unique_ptr<DB::IInterpreter, std::default_delete<DB::IInterpreter>> std::__function::__policy_invoker<std::unique_ptr<DB::IInterpreter, std::default_delete<DB::IInterpreter>> (DB::InterpreterFactory::Arguments const&)>::__call_impl<std::__function::__default_alloc_func<DB::registerInterpreterSelectQueryAnalyzer(DB::InterpreterFactory&)::$_0, std::unique_ptr<DB::IInterpreter, std::default_delete<DB::IInterpreter>> (DB::InterpreterFactory::Arguments const&)>>(std::__function::__policy_storage const*, DB::InterpreterFactory::Arguments const&) (.llvm.5846909550072536389) @ 0x00000000110725e2
+19. DB::InterpreterFactory::get(std::shared_ptr<DB::IAST>&, std::shared_ptr<DB::Context>, DB::SelectQueryOptions const&) @ 0x000000001100442c
+20. DB::executeQueryImpl(char const*, char const*, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum, DB::ReadBuffer*) @ 0x00000000113bd361
+21. DB::executeQuery(String const&, std::shared_ptr<DB::Context>, DB::QueryFlags, DB::QueryProcessingStage::Enum) @ 0x00000000113b9d9a
+22. DB::TCPHandler::runImpl() @ 0x000000001253ec64
+23. DB::TCPHandler::run() @ 0x00000000125599f8
+24. Poco::Net::TCPServerConnection::start() @ 0x000000001533c547
+25. Poco::Net::TCPServerDispatcher::run() @ 0x000000001533c9d9
+26. Poco::PooledThread::run() @ 0x0000000015309981
+27. Poco::ThreadImpl::runnableEntry(void*) @ 0x0000000015307f3d
+28. ? @ 0x000078956aa9cb64
+29. ? @ 0x000078956ab29e8c
+

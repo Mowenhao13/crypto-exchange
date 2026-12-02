@@ -1,0 +1,12 @@
+   ┌─normalized_query_hash─┬─sample_query────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┬─runs─┬─avg_ms─┬─p95_ms─┬─avg_read_rows─┬─avg_read_bytes─┬─avg_memory_mib─┐
+1. │  11152081757706104808 │ SELECT trade_id, price, qty FROM crypto_exchange.market_trades WHERE symbol = 'BTCUSDT' AND created_at >= '2026-01-01 00:00:00' AND created_at < '2026-06-01 00:00:00' AND trade_id = 199999                                                │   50 │   5.52 │      7 │         13600 │         404256 │           0.03 │
+2. │   8297231721848765438 │ SELECT count(), sum(quote_qty) FROM crypto_exchange.market_trades WHERE symbol = 'BTCUSDT' AND created_at >= '2026-01-01 00:00:00' AND created_at < '2026-03-01 00:00:00'                                                                   │   20 │   11.8 │  32.05 │         42480 │        1062000 │           0.09 │
+3. │  14194263743054456580 │ SELECT 'before_optimize', count(), uniqExact(trade_id) FROM crypto_exchange.market_trades;                                                                                                                                                  │    2 │    3.5 │   4.85 │             1 │              8 │           0.09 │
+4. │   5444231972886766002 │ SELECT count(), uniqExact(trade_id) FROM crypto_exchange.market_trades                                                                                                                                                                      │    1 │     22 │     22 │        200000 │        1600000 │          14.86 │
+5. │   7678254318652469063 │ SELECT trade_id, symbol, price, qty, quote_qty, aggressor_side, created_at
+FROM crypto_exchange.market_trades
+WHERE symbol = 'BTCUSDT'
+  AND created_at >= '2026-12-01 00:00:00'
+  AND created_at < '2026-12-03 00:00:00'
+  AND trade_id = 9001; │    1 │      4 │      4 │             1 │             66 │           0.01 │
+   └───────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┴──────┴────────┴────────┴───────────────┴────────────────┴────────────────┘

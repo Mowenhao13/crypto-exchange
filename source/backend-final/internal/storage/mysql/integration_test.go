@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	mysqlstorage "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/jmoiron/sqlx"
 )
@@ -282,10 +284,194 @@ func TestSettleTradeIsAtomicAndIdempotentInMySQL(t *testing.T) {
 	}
 }
 
+func TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	db := openIntegrationDB(t, ctx)
+	resetDatabase(t, db)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM user_trades WHERE trade_id = 9001`)
+	})
+
+	const insertUserTrades = `
+		INSERT INTO user_trades (
+			user_id,
+			trade_id,
+			order_id,
+			symbol,
+			side,
+			role,
+			price,
+			qty,
+			quote_qty,
+			created_at
+		) VALUES
+			(7, 9001, 8001, 'BTCUSDT', 'BUY', 'TAKER', 100000.125, 0.5, 50000.0625, 1764547200000000),
+			(8, 9001, 8002, 'BTCUSDT', 'SELL', 'MAKER', 100000.125, 0.5, 50000.0625, 1764547200000000)`
+	if _, err := db.ExecContext(ctx, insertUserTrades); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, insertUserTrades+" ON DUPLICATE KEY UPDATE id = id"); err != nil {
+		t.Fatalf("idempotent insert failed: %v", err)
+	}
+
+	type userTradeRow struct {
+		ID        uint64 `db:"id"`
+		UserID    int64  `db:"user_id"`
+		TradeID   uint64 `db:"trade_id"`
+		OrderID   uint64 `db:"order_id"`
+		Symbol    string `db:"symbol"`
+		Side      string `db:"side"`
+		Role      string `db:"role"`
+		Price     string `db:"price"`
+		Qty       string `db:"qty"`
+		QuoteQty  string `db:"quote_qty"`
+		Fee       string `db:"fee"`
+		FeeAsset  string `db:"fee_asset"`
+		CreatedAt int64  `db:"created_at"`
+	}
+	var rows []userTradeRow
+	if err := db.SelectContext(ctx, &rows, `
+		SELECT
+			id,
+			user_id,
+			trade_id,
+			order_id,
+			symbol,
+			side,
+			role,
+			price,
+			qty,
+			quote_qty,
+			fee,
+			fee_asset,
+			created_at
+		FROM user_trades
+		WHERE user_id = ? AND order_id = ?
+		ORDER BY id`,
+		7,
+		8001,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("expected one user trade, got %d", len(rows))
+	}
+	row := rows[0]
+	if row.TradeID != 9001 || row.Side != "BUY" || row.Role != "TAKER" {
+		t.Fatalf("unexpected trade identity: %+v", row)
+	}
+	if row.Fee != "0.000000000000000000" || row.FeeAsset != "" {
+		t.Fatalf("fee fields were not initialized for zero-fee mode: %+v", row)
+	}
+
+	var plan string
+	if err := db.GetContext(ctx, &plan, `
+		EXPLAIN FORMAT=JSON
+		SELECT id
+		FROM user_trades
+		WHERE user_id = 7 AND order_id = 8001
+		ORDER BY id`); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan, "idx_user_trades_user_order") {
+		t.Fatalf("order lookup did not use user/order index:\n%s", plan)
+	}
+}
+
+func TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	db := openIntegrationDB(t, ctx)
+	resetDatabase(t, db)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM user_trades WHERE trade_id = 9101`)
+	})
+
+	writer, err := mysqlstorage.NewShardedTradeDAO(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := trade.NewUserTradeHandler(writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := trade.Event{
+		Version:       trade.EventVersion,
+		TradeID:       9101,
+		Symbol:        "BTCUSDT",
+		Price:         "100000.12500000",
+		Qty:           "0.50000000",
+		QuoteQty:      "50000.06250000",
+		MakerUserID:   7,
+		MakerOrderID:  8001,
+		TakerUserID:   8,
+		TakerOrderID:  8002,
+		AggressorSide: trade.SideBuy,
+		CreatedAt:     1_764_547_200_000_000,
+	}
+	for i := 0; i < 2; i++ {
+		if err := handler.HandleBatch(ctx, []trade.Event{event}); err != nil {
+			t.Fatalf("delivery %d: %v", i+1, err)
+		}
+	}
+	if err := handler.HandleBatch(ctx, []trade.Event{event, event}); err != nil {
+		t.Fatalf("duplicate batch: %v", err)
+	}
+	conflicting := event
+	conflicting.Price = "100001.00000000"
+	if err := handler.HandleBatch(ctx, []trade.Event{conflicting}); !errors.Is(err, trade.ErrIdempotencyConflict) {
+		t.Fatalf("conflicting delivery error = %v", err)
+	}
+
+	type row struct {
+		UserID  int64      `db:"user_id"`
+		OrderID uint64     `db:"order_id"`
+		Role    trade.Role `db:"role"`
+		Fee     string     `db:"fee"`
+	}
+	var rows []row
+	if err := db.SelectContext(ctx, &rows, `
+		SELECT user_id, order_id, role, fee
+		FROM user_trades
+		WHERE trade_id = ?
+		ORDER BY role DESC`,
+		event.TradeID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	if rows[0].Role != trade.RoleTaker || rows[1].Role != trade.RoleMaker {
+		t.Fatalf("unexpected roles: %+v", rows)
+	}
+	for _, row := range rows {
+		if row.Fee != "0.000000000000000000" {
+			t.Fatalf("fee = %s", row.Fee)
+		}
+	}
+
+	counts, err := writer.TradeRoleCounts(ctx, []uint64{event.TradeID, 999999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := counts[event.TradeID]
+	if complete.Total != 2 || complete.Maker != 1 || complete.Taker != 1 {
+		t.Fatalf("unexpected role counts: %+v", complete)
+	}
+}
+
 func openIntegrationDB(t *testing.T, ctx context.Context) *sqlx.DB {
 	t.Helper()
 	db, err := mysqlstorage.OpenFromEnv(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mysqlstorage.Migrate(ctx, db); err != nil {
+		_ = db.Close()
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -300,6 +486,7 @@ func resetDatabase(t *testing.T, db *sqlx.DB) {
 		t.Fatal(err)
 	}
 	for _, table := range []string{
+		"user_trades",
 		"ledger_entries",
 		"trade_settlements",
 		"account_settlements",

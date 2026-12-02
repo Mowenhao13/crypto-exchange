@@ -1,0 +1,13 @@
+=== RUN   TestDispatcherPublishesAndAdvancesNamedCursor
+--- PASS: TestDispatcherPublishesAndAdvancesNamedCursor (0.06s)
+=== RUN   TestCodecRejectsInvalidTradeID
+--- PASS: TestCodecRejectsInvalidTradeID (0.00s)
+=== RUN   TestKafkaIndependentConsumerGroups
+--- PASS: TestKafkaIndependentConsumerGroups (1.18s)
+=== RUN   TestKafkaConsumerWritesPoisonTradeToDLQ
+time="2026-12-02T22:09:59+08:00" level=error msg="Trade event moved to DLQ" consumer=integration-trade-events-mysql-v1-dlq-integration-1796220598498420765 error="kafka: consumer integration-trade-events-mysql-v1-dlq-integration-1796220598498420765 handle 1 events: forced failure for trade 1796220598498419854" offset=3 partition=8 topic=trade-events
+--- PASS: TestKafkaConsumerWritesPoisonTradeToDLQ (0.78s)
+=== RUN   TestKafkaPipelinePersistsBothStoresIdempotently
+--- PASS: TestKafkaPipelinePersistsBothStoresIdempotently (1.23s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka	4.342s

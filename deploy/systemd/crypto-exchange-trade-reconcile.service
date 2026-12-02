@@ -1,0 +1,17 @@
+[Unit]
+Description=Reconcile ClickHouse market trades with MySQL user trades
+After=mysql.service clickhouse-server.service
+Wants=mysql.service clickhouse-server.service
+
+[Service]
+Type=oneshot
+User=crypto-exchange
+Group=crypto-exchange
+EnvironmentFile=/etc/crypto-exchange/mysql.env
+EnvironmentFile=/etc/crypto-exchange/clickhouse.env
+ExecStart=/usr/local/bin/crypto-exchange-trade-reconcile
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+PrivateTmp=true

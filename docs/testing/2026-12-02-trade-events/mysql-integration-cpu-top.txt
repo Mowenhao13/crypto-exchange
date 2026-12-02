@@ -1,0 +1,42 @@
+Local symbolization failed for mysql.test (build ID 107164a5128830a1707ad57702b083c695411a80): open /tmp/go-build460554840/b001/mysql.test: no such file or directory
+Some binary filenames not available. Symbolization may be incomplete.
+Try setting PPROF_BINARY_PATH to the search path for local binaries.
+File: mysql.test
+Build ID: 107164a5128830a1707ad57702b083c695411a80
+Type: cpu
+Time: 2026-12-02 21:26:23 CST
+Duration: 8.35s, Total samples = 6.48s (77.60%)
+Showing nodes accounting for 6.28s, 96.91% of 6.48s total
+Dropped 141 nodes (cum <= 0.03s)
+Showing top 30 nodes out of 57
+      flat  flat%   sum%        cum   cum%
+     2.52s 38.89% 38.89%      2.52s 38.89%  __tsan_read
+     1.53s 23.61% 62.50%      2.10s 32.41%  golang.org/x/crypto/blowfish.encryptBlock
+     1.40s 21.60% 84.10%      1.40s 21.60%  racecall
+     0.29s  4.48% 88.58%      0.29s  4.48%  racecalladdr
+     0.28s  4.32% 92.90%      0.28s  4.32%  runtime.raceread
+     0.11s  1.70% 94.60%      0.11s  1.70%  internal/runtime/syscall/linux.Syscall6
+     0.06s  0.93% 95.52%      0.06s  0.93%  __tsan_write
+     0.06s  0.93% 96.45%      2.16s 33.33%  golang.org/x/crypto/blowfish.ExpandKey
+     0.01s  0.15% 96.60%      0.06s  0.93%  database/sql.(*DB).queryDC
+     0.01s  0.15% 96.76%      0.06s  0.93%  internal/poll.(*FD).Write
+     0.01s  0.15% 96.91%      0.04s  0.62%  runtime.findRunnable
+         0     0% 96.91%      0.05s  0.77%  database/sql.(*DB).conn
+         0     0% 96.91%      0.05s  0.77%  database/sql.(*DB).retry
+         0     0% 96.91%      0.06s  0.93%  database/sql.(*Tx).QueryContext
+         0     0% 96.91%      0.04s  0.62%  database/sql.ctxDriverPrepare
+         0     0% 96.91%      0.07s  1.08%  database/sql.withLock
+         0     0% 96.91%      0.13s  2.01%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.(*Service).Reserve
+         0     0% 96.91%      0.13s  2.01%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql.(*AccountDAO).Reserve
+         0     0% 96.91%      0.08s  1.23%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql.(*AccountDAO).Reserve.func1
+         0     0% 96.91%      0.05s  0.77%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql.getReservationForUpdate
+         0     0% 96.91%      0.15s  2.31%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql.withTransaction
+         0     0% 96.91%      0.46s  7.10%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql_test.TestConcurrentReservationsNeverOverdrawInMySQL
+         0     0% 96.91%      0.12s  1.85%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql_test.TestConcurrentReservationsNeverOverdrawInMySQL.func1
+         0     0% 96.91%      0.93s 14.35%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql_test.TestSettleTradeIsAtomicAndIdempotentInMySQL
+         0     0% 96.91%      0.82s 12.65%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql_test.TestUserAndAccountDAOs
+         0     0% 96.91%      2.17s 33.49%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user.(*Service).Register
+         0     0% 96.91%      0.05s  0.77%  github.com/go-sql-driver/mysql.(*connector).Connect
+         0     0% 96.91%      0.04s  0.62%  github.com/go-sql-driver/mysql.(*mysqlConn).Prepare
+         0     0% 96.91%      0.04s  0.62%  github.com/go-sql-driver/mysql.(*mysqlConn).PrepareContext
+         0     0% 96.91%      0.04s  0.62%  github.com/go-sql-driver/mysql.(*mysqlConn).writeCommandPacketStr

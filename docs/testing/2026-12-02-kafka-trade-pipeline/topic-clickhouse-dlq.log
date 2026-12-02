@@ -1,0 +1,7 @@
+Topic: trade-events.clickhouse.dlq	TopicId: bTtXoU03SNqUxvzgeI6MVA	PartitionCount: 6	ReplicationFactor: 1	Configs: compression.type=producer,min.insync.replicas=1,cleanup.policy=delete,segment.bytes=268435456,retention.ms=1209600000,max.message.bytes=1048576,unclean.leader.election.enable=false
+	Topic: trade-events.clickhouse.dlq	Partition: 0	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
+	Topic: trade-events.clickhouse.dlq	Partition: 1	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
+	Topic: trade-events.clickhouse.dlq	Partition: 2	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
+	Topic: trade-events.clickhouse.dlq	Partition: 3	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
+	Topic: trade-events.clickhouse.dlq	Partition: 4	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
+	Topic: trade-events.clickhouse.dlq	Partition: 5	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 

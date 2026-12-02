@@ -39,9 +39,9 @@ type Record struct {
 
 type Handler func(context.Context, Record) error
 
-// Outbox stores events until a single consumer acknowledges them. Delivery is
-// at least once: a crash after handler success and before cursor persistence
-// causes the same record to be delivered again.
+// Outbox stores events until its independent consumers acknowledge them.
+// Delivery is at least once: a crash after handler success and before cursor
+// persistence causes the same record to be delivered again.
 type Outbox struct {
 	dir    string
 	log    *wal.Log
@@ -53,6 +53,18 @@ type Outbox struct {
 	cursor   uint64
 
 	consumeMu sync.Mutex
+	readMu    sync.Mutex
+}
+
+// Cursor is an independent durable reader over the same outbox WAL. It allows
+// consumers such as account clearing and Kafka dispatch to advance separately.
+type Cursor struct {
+	outbox *Outbox
+	name   string
+	path   string
+
+	mu    sync.Mutex
+	index uint64
 }
 
 func Open(dir string, options Options) (*Outbox, error) {
@@ -141,6 +153,9 @@ func (o *Outbox) ReadAfter(after uint64, limit int) ([]Record, error) {
 		return nil, ErrInvalidLimit
 	}
 
+	o.readMu.Lock()
+	defer o.readMu.Unlock()
+
 	records := make([]Record, 0, limit)
 	err := o.log.IterateFrom(after+1, func(record wal.Record) error {
 		event, err := decodeEvent(record.Data)
@@ -161,6 +176,92 @@ func (o *Outbox) ReadAfter(after uint64, limit int) ([]Record, error) {
 		return nil, err
 	}
 	return records, nil
+}
+
+// OpenCursor returns a named durable reader. On first use, initializeAtLatest
+// starts after all records already present; this is useful when enabling a new
+// downstream without replaying historical local events.
+func (o *Outbox) OpenCursor(name string, initializeAtLatest bool) (*Cursor, error) {
+	if err := validateCursorName(name); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(o.dir, "cursors", name)
+	index, err := readCursor(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("outbox: stat named cursor: %w", statErr)
+		}
+		if initializeAtLatest {
+			lastIndex, err := o.LastIndex()
+			if err != nil {
+				return nil, err
+			}
+			if err := writeCursor(path, lastIndex); err != nil {
+				return nil, err
+			}
+			index = lastIndex
+		}
+	}
+	return &Cursor{
+		outbox: o,
+		name:   name,
+		path:   path,
+		index:  index,
+	}, nil
+}
+
+func (c *Cursor) Name() string {
+	return c.name
+}
+
+func (c *Cursor) Index() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.index
+}
+
+func (c *Cursor) ReadAfter(limit int) ([]Record, error) {
+	return c.outbox.ReadAfter(c.Index(), limit)
+}
+
+func (c *Cursor) AckThrough(index uint64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if index <= c.index {
+		return nil
+	}
+	lastIndex, err := c.outbox.LastIndex()
+	if err != nil {
+		return err
+	}
+	if index > lastIndex {
+		return fmt.Errorf("%w: index %d is beyond last index %d", ErrInvalidCursor, index, lastIndex)
+	}
+	if err := writeCursor(c.path, index); err != nil {
+		return err
+	}
+	c.index = index
+	return nil
+}
+
+func validateCursorName(name string) error {
+	if name == "" || len(name) > 128 {
+		return fmt.Errorf("outbox: invalid cursor name %q", name)
+	}
+	for _, char := range name {
+		if (char < 'a' || char > 'z') &&
+			(char < 'A' || char > 'Z') &&
+			(char < '0' || char > '9') &&
+			char != '-' &&
+			char != '_' {
+			return fmt.Errorf("outbox: invalid cursor name %q", name)
+		}
+	}
+	return nil
 }
 
 func (o *Outbox) Drain(ctx context.Context, handler Handler) (int, error) {

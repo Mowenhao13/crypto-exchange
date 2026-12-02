@@ -1,0 +1,38 @@
+File: kafka-trade-pipeline.test
+Build ID: ca9f3f101a2d175cd99f2bfa9a9095ff809528bb
+Type: cpu
+Time: 2026-12-02 22:28:43 CST
+Duration: 4.29s, Total samples = 690ms (16.08%)
+Showing nodes accounting for 560ms, 81.16% of 690ms total
+Showing top 30 nodes out of 246
+      flat  flat%   sum%        cum   cum%
+     120ms 17.39% 17.39%      120ms 17.39%  internal/runtime/syscall/linux.Syscall6
+      50ms  7.25% 24.64%       50ms  7.25%  __tsan::ShadowSet
+      40ms  5.80% 30.43%       40ms  5.80%  __tsan_read
+      40ms  5.80% 36.23%       40ms  5.80%  racecall
+      30ms  4.35% 40.58%       30ms  4.35%  __tsan::TraceSwitchPart
+      20ms  2.90% 43.48%       20ms  2.90%  __sanitizer::internal_mmap
+      20ms  2.90% 46.38%       20ms  2.90%  runtime.futex
+      20ms  2.90% 49.28%       20ms  2.90%  runtime.tgkill
+      10ms  1.45% 50.72%       10ms  1.45%  __sanitizer::internal_madvise
+      10ms  1.45% 52.17%       10ms  1.45%  __tsan::MetaMap::FreeRange
+      10ms  1.45% 53.62%       10ms  1.45%  __tsan::MetaMap::GetSync
+      10ms  1.45% 55.07%       10ms  1.45%  __tsan::VectorClock::Acquire
+      10ms  1.45% 56.52%       10ms  1.45%  __tsan::VectorClock::Reset
+      10ms  1.45% 57.97%       10ms  1.45%  __tsan_go_atomic32_compare_exchange
+      10ms  1.45% 59.42%       10ms  1.45%  __tsan_go_atomic64_load
+      10ms  1.45% 60.87%       10ms  1.45%  __tsan_read_pc
+      10ms  1.45% 62.32%       10ms  1.45%  __tsan_write
+      10ms  1.45% 63.77%       10ms  1.45%  bufio.(*Reader).Discard
+      10ms  1.45% 65.22%       10ms  1.45%  errors.Is
+      10ms  1.45% 66.67%       20ms  2.90%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.segmentPaths
+      10ms  1.45% 68.12%       10ms  1.45%  github.com/segmentio/kafka-go.(*Conn).peekResponseSizeAndID
+      10ms  1.45% 69.57%       10ms  1.45%  net.(*netFD).connect
+      10ms  1.45% 71.01%       10ms  1.45%  racecalladdr
+      10ms  1.45% 72.46%       10ms  1.45%  reflect.resolveTypeOff
+      10ms  1.45% 73.91%       10ms  1.45%  runtime.(*lfstack).pop
+      10ms  1.45% 75.36%       10ms  1.45%  runtime.(*mspan).nextFreeIndex
+      10ms  1.45% 76.81%       10ms  1.45%  runtime.(*spanSet).pop
+      10ms  1.45% 78.26%       10ms  1.45%  runtime.(*stkframe).getStackMap
+      10ms  1.45% 79.71%       10ms  1.45%  runtime.(*sweepLocked).sweep
+      10ms  1.45% 81.16%       10ms  1.45%  runtime.casgstatus

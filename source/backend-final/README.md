@@ -17,7 +17,10 @@ cmd/exchange           # current integrated demo entry point
 internal/account       # exact balances, reservations, settlement, and ledger
 internal/engine        # in-memory order book and matching core
 internal/gateway/http  # REST API and exchange orchestration
+internal/messaging/kafka # TradeEvent dispatcher, consumers, DLQ, lag monitor
 internal/simulator     # HTTP client, market maker, and load-driving demo tools
+internal/storage/clickhouse # market_trades batch writer over ClickHouse HTTP
+internal/storage/mysql # user/account DAOs and sharded user_trades writer
 internal/user          # registration, password hashing, and user status
 ```
 
@@ -75,11 +78,45 @@ SEQUENCER_NODE_ID=0 make run
 The allowed range is `0..1023`. Order IDs are serialized as JSON strings to
 avoid loss of precision in JavaScript clients.
 
+## Trade event persistence
+
+Trade events are persisted after local WAL/outbox durability and must not block
+the matching core on database I/O:
+
+```text
+engine event queue
+  -> local outbox
+  -> Kafka dispatcher (bounded local queue)
+  -> trade-events topic
+       -> trade-events-clickhouse-v1 -> market_trades
+       -> trade-events-mysql-v1      -> user_trades (Maker + Taker)
+```
+
+Load the local environment before starting the application:
+
+```sh
+set -a
+source /etc/crypto-exchange/mysql.env
+source /etc/crypto-exchange/clickhouse.env
+source /etc/crypto-exchange/kafka.env
+set +a
+make run
+```
+
+The topic, consumer group, retry, DLQ, and lag-monitor configuration is under
+`deploy/kafka/`. See:
+
+- `docs/architecture/messaging/trade-event-pipeline.md`
+- `docs/architecture/messaging/kafka-single-node-deployment.md`
+
 ## Commands
 
 ```sh
 make build
 make test
+make test-integration-messaging
+make kafka-topics
+make reconcile-trades
 make run
 ```
 

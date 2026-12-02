@@ -150,6 +150,18 @@ func NewOrderIDSequencerWithConfig(config OrderIDSequencerConfig) (*OrderIDSeque
 }
 
 func (s *OrderIDSequencer) NextOrderID() (OrderID, error) {
+	id, err := s.nextID()
+	return OrderID(id), err
+}
+
+// NextTradeID allocates from the same Snowflake sequence as order IDs. Sharing
+// the allocator prevents two independent in-process generators from producing
+// the same timestamp/node/sequence tuple.
+func (s *OrderIDSequencer) NextTradeID() (uint64, error) {
+	return s.nextID()
+}
+
+func (s *OrderIDSequencer) nextID() (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -178,7 +190,7 @@ func (s *OrderIDSequencer) NextOrderID() (OrderID, error) {
 		id := uint64(relativeMillis)<<orderIDTimestampShift |
 			uint64(s.nodeID)<<orderIDNodeShift |
 			uint64(s.sequence)
-		return OrderID(id), nil
+		return id, nil
 	}
 }
 

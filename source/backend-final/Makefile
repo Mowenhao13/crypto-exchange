@@ -16,8 +16,20 @@ bench-persistence:
 test-integration-db:
 	go test -v -race -tags=integration ./internal/storage/mysql
 
+test-integration-messaging:
+	go test -v -race -tags=integration \
+		./internal/messaging/kafka \
+		./internal/storage/clickhouse \
+		./internal/storage/mysql
+
 migrate:
 	go run ./cmd/migrate
+
+kafka-topics:
+	../../deploy/kafka/topics.sh
+
+reconcile-trades:
+	go run ./cmd/tradereconcile
 
 arch-test:
 	go test ./internal/architecture

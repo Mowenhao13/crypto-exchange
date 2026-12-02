@@ -1,0 +1,28 @@
+CREATE TABLE IF NOT EXISTS user_trades (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    trade_id BIGINT UNSIGNED NOT NULL COMMENT 'Logical FK to ClickHouse market_trades.trade_id',
+    order_id BIGINT UNSIGNED NOT NULL,
+    symbol VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    side ENUM('BUY', 'SELL') NOT NULL,
+    role ENUM('MAKER', 'TAKER') NOT NULL,
+    price DECIMAL(28, 8) NOT NULL,
+    qty DECIMAL(28, 8) NOT NULL,
+    quote_qty DECIMAL(38, 8) NOT NULL,
+    fee DECIMAL(38, 18) NOT NULL DEFAULT 0,
+    fee_asset VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+    created_at BIGINT NOT NULL COMMENT 'UTC Unix microseconds',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_trades_user_trade_order (user_id, trade_id, order_id),
+    KEY idx_user_trades_trade_id (trade_id),
+    KEY idx_user_trades_user_order (user_id, order_id, id),
+    KEY idx_user_trades_user_created (user_id, created_at, id),
+    CONSTRAINT chk_user_trades_user_id CHECK (user_id > 0),
+    CONSTRAINT chk_user_trades_order_id CHECK (order_id > 0),
+    CONSTRAINT chk_user_trades_price CHECK (price > 0),
+    CONSTRAINT chk_user_trades_qty CHECK (qty > 0),
+    CONSTRAINT chk_user_trades_quote_qty CHECK (quote_qty > 0),
+    CONSTRAINT chk_user_trades_fee CHECK (fee >= 0),
+    CONSTRAINT chk_user_trades_created_at CHECK (created_at > 0)
+) ENGINE=InnoDB
+  COMMENT='Per-user fills; shard by user_id when traffic requires it';

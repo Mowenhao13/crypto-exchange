@@ -1,0 +1,37 @@
+File: mysql.test
+Build ID: 107164a5128830a1707ad57702b083c695411a80
+Type: alloc_space
+Time: 2026-12-02 21:26:31 CST
+Showing nodes accounting for 21615.41kB, 100% of 21615.41kB total
+Showing top 30 nodes out of 118
+      flat  flat%   sum%        cum   cum%
+ 4110.09kB 19.01% 19.01%  4110.09kB 19.01%  runtime.mallocgc
+ 2048.03kB  9.47% 28.49%  2048.03kB  9.47%  strings.genSplit
+ 1536.30kB  7.11% 35.60%  1536.30kB  7.11%  fmt.init.func1
+ 1536.05kB  7.11% 42.70%  1536.05kB  7.11%  syscall.anyToSockaddr
+ 1536.04kB  7.11% 49.81%  1536.04kB  7.11%  github.com/go-sql-driver/mysql.(*mysqlConn).readHandshakePacket
+ 1184.27kB  5.48% 55.29%  1184.27kB  5.48%  runtime/pprof.StartCPUProfile
+ 1024.11kB  4.74% 60.03%  1024.11kB  4.74%  internal/sync.runtime_SemacquireMutex
+  902.59kB  4.18% 64.20%  1447.25kB  6.70%  compress/flate.NewWriter (inline)
+  544.67kB  2.52% 66.72%   544.67kB  2.52%  compress/flate.newDeflateFast (inline)
+  532.26kB  2.46% 69.18%   532.26kB  2.46%  runtime/pprof.(*profileBuilder).emitLocation
+  514.63kB  2.38% 71.56%   514.63kB  2.38%  slices.Grow[go.shape.[]uint8,go.shape.uint8]
+     514kB  2.38% 73.94%      514kB  2.38%  github.com/go-sql-driver/mysql.(*buffer).fill
+  512.06kB  2.37% 76.31%  7680.35kB 35.53%  database/sql.(*DB).conn
+  512.05kB  2.37% 78.68%  6144.18kB 28.42%  github.com/go-sql-driver/mysql.(*connector).Connect
+  512.05kB  2.37% 81.05%   512.05kB  2.37%  github.com/go-sql-driver/mysql.(*mysqlConn).startWatcher.func1
+  512.04kB  2.37% 83.42%   512.04kB  2.37%  context.withCancel (inline)
+  512.04kB  2.37% 85.79%   512.04kB  2.37%  database/sql.(*Rows).nextLocked
+  512.04kB  2.37% 88.16%   512.04kB  2.37%  github.com/go-sql-driver/mysql.(*mysqlStmt).query
+  512.04kB  2.37% 90.53%  1024.08kB  4.74%  github.com/jmoiron/sqlx.(*Row).scanAny
+  512.03kB  2.37% 92.89%  1024.07kB  4.74%  database/sql.(*DB).queryDC
+  512.01kB  2.37% 95.26%   512.01kB  2.37%  github.com/go-sql-driver/mysql.(*mysqlConn).startWatcher
+  512.01kB  2.37% 97.63%   512.01kB  2.37%  internal/bytealg.MakeNoZero
+     512kB  2.37%   100%      512kB  2.37%  github.com/go-sql-driver/mysql.(*mysqlConn).begin
+         0     0%   100%   544.67kB  2.52%  compress/flate.(*compressor).init
+         0     0%   100%  1447.25kB  6.70%  compress/gzip.(*Writer).Write
+         0     0%   100%   512.04kB  2.37%  context.WithCancel
+         0     0%   100%  8704.39kB 40.27%  database/sql.(*DB).BeginTx
+         0     0%   100%  8704.39kB 40.27%  database/sql.(*DB).BeginTx.func1
+         0     0%   100%  8704.39kB 40.27%  database/sql.(*DB).begin
+         0     0%   100%  1024.04kB  4.74%  database/sql.(*DB).beginDC

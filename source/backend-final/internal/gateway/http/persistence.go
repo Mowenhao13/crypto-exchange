@@ -15,6 +15,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox"
@@ -30,11 +31,12 @@ const (
 )
 
 type exchangeRuntime struct {
-	journal   *command.Journal
-	sequencer *sequencer.Sequencer
-	ingest    *ingest.Server
-	outboxes  map[Market]*outbox.Outbox
-	snapshots map[Market]*snapshotstore.Store
+	journal     *command.Journal
+	sequencer   *sequencer.Sequencer
+	ingest      *ingest.Server
+	outboxes    map[Market]*outbox.Outbox
+	snapshots   map[Market]*snapshotstore.Store
+	dispatchers []*kafka.Dispatcher
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -49,6 +51,7 @@ type snapshotTruncator struct {
 func openExchangeRuntime(
 	orderIDs *engine.OrderIDSequencer,
 	accounts *account.Service,
+	tradePublisher kafka.EventPublisher,
 ) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
 	dataDir := exchangeDataDir()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
@@ -100,11 +103,33 @@ func openExchangeRuntime(
 		if err != nil {
 			return nil, nil, err
 		}
+		if err := observeOutboxTradeIDs(orderIDs, marketOutbox); err != nil {
+			return nil, nil, fmt.Errorf("gateway: observe %s outbox trade IDs: %w", market, err)
+		}
 		runtime.outboxes[market] = marketOutbox
+		if tradePublisher != nil {
+			dispatcher, err := kafka.NewDispatcher(
+				string(market),
+				marketOutbox,
+				tradePublisher,
+				kafka.DispatcherOptions{
+					CursorName: "kafka-trade-events-" + strings.ToLower(string(market)),
+				},
+			)
+			if err != nil {
+				return nil, nil, err
+			}
+			runtime.dispatchers = append(runtime.dispatchers, dispatcher)
+			runtime.wg.Add(1)
+			go func(market Market, dispatcher *kafka.Dispatcher) {
+				defer runtime.wg.Done()
+				runTradeDispatcher(ctx, market, dispatcher)
+			}(market, dispatcher)
+		}
 		runtime.wg.Add(1)
 		go func(market Market, queue *engine.EventQueue, marketOutbox *outbox.Outbox) {
 			defer runtime.wg.Done()
-			pumpEvents(ctx, market, queue, marketOutbox)
+			pumpEvents(ctx, market, queue, marketOutbox, orderIDs)
 		}(market, queue, marketOutbox)
 		consumer, err := clearing.NewConsumer(accounts)
 		if err != nil {
@@ -160,6 +185,21 @@ func openExchangeRuntime(
 
 	cleanup = false
 	return books, runtime, nil
+}
+
+func runTradeDispatcher(ctx context.Context, market Market, dispatcher *kafka.Dispatcher) {
+	for {
+		err := dispatcher.Run(ctx)
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return
+		}
+		logrus.WithError(err).WithField("market", market).Error("Kafka trade dispatcher stopped")
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (r *exchangeRuntime) startIngest(dataDir string, appender ingest.Appender) error {
@@ -317,7 +357,13 @@ func recoverMarket(
 	return lastApplied, nil
 }
 
-func pumpEvents(ctx context.Context, market Market, queue *engine.EventQueue, outbox *outbox.Outbox) {
+func pumpEvents(
+	ctx context.Context,
+	market Market,
+	queue *engine.EventQueue,
+	outbox *outbox.Outbox,
+	orderIDs *engine.OrderIDSequencer,
+) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -333,6 +379,9 @@ func pumpEvents(ctx context.Context, market Market, queue *engine.EventQueue, ou
 				}
 			}
 		persist:
+			if !assignTradeIDs(ctx, market, batch, orderIDs) {
+				return
+			}
 			for {
 				if _, err := outbox.AppendBatch(batch); err == nil {
 					break
@@ -346,6 +395,55 @@ func pumpEvents(ctx context.Context, market Market, queue *engine.EventQueue, ou
 				}
 			}
 		}
+	}
+}
+
+func assignTradeIDs(
+	ctx context.Context,
+	market Market,
+	batch []engine.Event,
+	orderIDs *engine.OrderIDSequencer,
+) bool {
+	for i := range batch {
+		if batch[i].Kind != engine.EventKindTrade || batch[i].Trade.TradeID != 0 {
+			continue
+		}
+		for {
+			tradeID, err := orderIDs.NextTradeID()
+			if err == nil {
+				batch[i].Trade.TradeID = tradeID
+				break
+			}
+			logrus.WithError(err).WithField("market", market).Error("allocate trade ID")
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	return true
+}
+
+func observeOutboxTradeIDs(orderIDs *engine.OrderIDSequencer, source *outbox.Outbox) error {
+	var after uint64
+	for {
+		records, err := source.ReadAfter(after, 1_024)
+		if err != nil {
+			return err
+		}
+		if len(records) == 0 {
+			return nil
+		}
+		for _, record := range records {
+			if record.Event.Kind != engine.EventKindTrade || record.Event.Trade.TradeID == 0 {
+				continue
+			}
+			if err := orderIDs.Observe(engine.OrderID(record.Event.Trade.TradeID)); err != nil {
+				return fmt.Errorf("outbox index %d: %w", record.Index, err)
+			}
+		}
+		after = records[len(records)-1].Index
 	}
 }
 
