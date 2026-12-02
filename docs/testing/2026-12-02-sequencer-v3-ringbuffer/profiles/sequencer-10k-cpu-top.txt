@@ -1,0 +1,48 @@
+File: sequencerbench-v3-final
+Build ID: 384d29cae1e46cc616b4aa482f35201a6a4aa766
+Type: cpu
+Time: 2026-12-02 23:50:31 CST
+Duration: 211.13ms, Total samples = 870ms (412.07%)
+Showing nodes accounting for 830ms, 95.40% of 870ms total
+Showing top 40 nodes out of 169
+      flat  flat%   sum%        cum   cum%
+     160ms 18.39% 18.39%      160ms 18.39%  runtime.(*lfstack).pop
+      90ms 10.34% 28.74%       90ms 10.34%  runtime.futex
+      50ms  5.75% 34.48%       50ms  5.75%  runtime.stackpoolalloc
+      40ms  4.60% 39.08%       40ms  4.60%  internal/runtime/atomic.(*Uint32).CompareAndSwap (inline)
+      40ms  4.60% 43.68%       50ms  5.75%  runtime.scanObjectsSmall
+      30ms  3.45% 47.13%       30ms  3.45%  runtime.(*lfstack).push
+      20ms  2.30% 49.43%       20ms  2.30%  internal/runtime/atomic.(*Uint32).Load
+      20ms  2.30% 51.72%       20ms  2.30%  runtime.(*gcBits).bytep (inline)
+      20ms  2.30% 54.02%       20ms  2.30%  runtime.gcFlushBgCredit
+      20ms  2.30% 56.32%      180ms 20.69%  runtime.getempty
+      20ms  2.30% 58.62%       20ms  2.30%  runtime.markBits.setMarked (inline)
+      20ms  2.30% 60.92%       30ms  3.45%  runtime.runqgrab
+      20ms  2.30% 63.22%       20ms  2.30%  runtime.tgkill
+      20ms  2.30% 65.52%       20ms  2.30%  runtime.typePointers.nextFast (inline)
+      10ms  1.15% 66.67%      140ms 16.09%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.Command.validate
+      10ms  1.15% 67.82%      390ms 44.83%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*Sequencer).Submit
+      10ms  1.15% 68.97%       10ms  1.15%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*Sequencer).collect
+      10ms  1.15% 70.11%       20ms  2.30%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*Sequencer).run
+      10ms  1.15% 71.26%       10ms  1.15%  hash/crc32.slicingUpdate
+      10ms  1.15% 72.41%       10ms  1.15%  runtime.(*limiterEvent).stop
+      10ms  1.15% 73.56%       10ms  1.15%  runtime.(*spanSet).pop
+      10ms  1.15% 74.71%       10ms  1.15%  runtime.(*unwinder).resolveInternal
+      10ms  1.15% 75.86%       10ms  1.15%  runtime.bool2int
+      10ms  1.15% 77.01%       10ms  1.15%  runtime.bulkBarrierPreWriteSrcOnly
+      10ms  1.15% 78.16%       40ms  4.60%  runtime.casgstatus
+      10ms  1.15% 79.31%       10ms  1.15%  runtime.extractHeapBitsSmall
+      10ms  1.15% 80.46%       50ms  5.75%  runtime.findRunnable
+      10ms  1.15% 81.61%       10ms  1.15%  runtime.findfunc
+      10ms  1.15% 82.76%       10ms  1.15%  runtime.funcdata (inline)
+      10ms  1.15% 83.91%       10ms  1.15%  runtime.gcResetMarkState.func1
+      10ms  1.15% 85.06%       10ms  1.15%  runtime.gopark
+      10ms  1.15% 86.21%       80ms  9.20%  runtime.lock2
+      10ms  1.15% 87.36%      290ms 33.33%  runtime.markroot
+      10ms  1.15% 88.51%       10ms  1.15%  runtime.memclrNoHeapPointers
+      10ms  1.15% 89.66%       10ms  1.15%  runtime.osyield
+      10ms  1.15% 90.80%       10ms  1.15%  runtime.runSafePointFn
+      10ms  1.15% 91.95%       20ms  2.30%  runtime.scanObjectSmall
+      10ms  1.15% 93.10%       10ms  1.15%  runtime.spanClass.sizeclass (inline)
+      10ms  1.15% 94.25%       20ms  2.30%  runtime.tryDeferToSpanScan
+      10ms  1.15% 95.40%       10ms  1.15%  runtime.usleep

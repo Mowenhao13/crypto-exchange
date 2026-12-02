@@ -1,0 +1,35 @@
+worktree: /home/halllo-max/projects/crypto-exchange-worktrees/sequencer-ringbuffer-v3
+branch: feat/sequencer-ringbuffer-v3
+
+gofmt -w cmd/sequencerbench/main.go internal/persistence/command/command_test.go internal/ringbuffer/mpsc/ring.go internal/ringbuffer/mpsc/ring_test.go internal/sequencer/market.go internal/sequencer/sequencer.go internal/sequencer/sequencer_test.go
+go vet ./...
+go build ./...
+go test -count=10 -timeout 180s ./internal/ringbuffer/mpsc ./internal/sequencer
+go test -count=1 -timeout 180s ./...
+go test -count=1 -race -timeout 10m ./...
+go test -run '^$' -bench 'BenchmarkSequencer|BenchmarkTryEnqueueTryDequeue|BenchmarkWALAppendBatch' -benchmem -benchtime=1s ./internal/sequencer ./internal/ringbuffer/mpsc ./internal/persistence/wal
+go build -o /tmp/sequencerbench-v3 ./cmd/sequencerbench
+/usr/bin/time -p /tmp/sequencerbench-v3 -mode sequencer -requests 10000 -markets 2 -max-batch 4096 -collect-batch 4096 -max-batch-bytes 131072 -max-in-flight 10000 -request-queue-depth 8192 -queue-depth 64 -timeout 2m -cpuprofile ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-cpu.pprof -memprofile ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-mem.pprof
+/usr/bin/time -p /tmp/sequencerbench-v3 -mode sequencer -requests 10000 -markets 2 -max-batch 4096 -collect-batch 4096 -max-batch-bytes 131072 -max-in-flight 10000 -request-queue-depth 8192 -queue-depth 64 -timeout 2m
+/usr/bin/time -p /tmp/sequencerbench-v3 -mode sequencer -requests 50000 -markets 2 -max-batch 4096 -collect-batch 4096 -max-batch-bytes 131072 -max-in-flight 10000 -request-queue-depth 8192 -queue-depth 64 -timeout 2m
+go tool pprof -top -nodecount=40 /tmp/sequencerbench-v3 ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-cpu.pprof
+go tool pprof -top -alloc_space -nodecount=40 /tmp/sequencerbench-v3 ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-mem.pprof
+go tool pprof -top -inuse_space -nodecount=40 /tmp/sequencerbench-v3 ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-mem.pprof
+GODEBUG=gctrace=1 /tmp/sequencerbench-v3 -mode sequencer -requests 10000 -markets 2 -max-batch 4096 -collect-batch 4096 -max-batch-bytes 131072 -max-in-flight 10000 -request-queue-depth 8192 -queue-depth 64 -timeout 2m
+
+MPSC completion and regression checks:
+go build ./...
+go vet ./...
+go test -count=1 -timeout 180s ./...
+go test -race -count=1 -timeout 10m ./...
+go test -count=10 -timeout 180s ./internal/ringbuffer/mpsc ./internal/sequencer
+go test -race -count=25 -timeout 180s -run '^TestQueue(ConcurrentProducerConsumer|ConcurrentHistoryIsLinearizable|DoesNotSkipReservedSlot|CapacityOneFullAndWrap|WaitWakesOnEnqueue|DoesNotRejectWhenCapacityRemains)$' ./internal/ringbuffer/mpsc
+go test -count=1 -run '^TestQueueConcurrentHistoryIsLinearizable$' -v ./internal/ringbuffer/mpsc
+go test -run '^$' -bench 'BenchmarkSequencer|BenchmarkTryEnqueueTryDequeue|BenchmarkQueueMultiProducer' -benchmem -benchtime=1s -count=3 ./internal/sequencer ./internal/ringbuffer/mpsc
+go build -o /tmp/sequencerbench-v3-final ./cmd/sequencerbench
+/usr/bin/time -p /tmp/sequencerbench-v3-final -mode sequencer -requests 10000 -markets 2 -max-batch 4096 -collect-batch 4096 -max-batch-bytes 131072 -max-in-flight 12000 -request-queue-depth 16384 -queue-depth 64 -timeout 2m -cpuprofile ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-cpu.pprof -memprofile ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-mem.pprof
+/usr/bin/time -p /tmp/sequencerbench-v3-final -mode sequencer -requests 10000 -markets 2 -max-batch 4096 -collect-batch 4096 -max-batch-bytes 131072 -max-in-flight 12000 -request-queue-depth 16384 -queue-depth 64 -timeout 2m
+/usr/bin/time -p /tmp/sequencerbench-v3-final -mode sequencer -requests 50000 -markets 2 -max-batch 4096 -collect-batch 4096 -max-batch-bytes 131072 -max-in-flight 12000 -request-queue-depth 16384 -queue-depth 64 -timeout 2m
+go tool pprof -top -nodecount=40 /tmp/sequencerbench-v3-final ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-cpu.pprof
+go tool pprof -top -alloc_space -nodecount=40 /tmp/sequencerbench-v3-final ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-mem.pprof
+go tool pprof -top -inuse_space -nodecount=40 /tmp/sequencerbench-v3-final ../../docs/testing/2026-12-02-sequencer-v3-ringbuffer/profiles/sequencer-10k-mem.pprof
