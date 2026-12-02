@@ -2,15 +2,18 @@ package account
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // Service owns validation and delegates all state changes to Store. Database
 // transactions, locking, and SQL stay outside the account domain package.
 type Service struct {
-	store Store
-	now   func() time.Time
+	store               Store
+	now                 func() time.Time
+	nextManualReference uint64
 }
 
 func NewService(stores ...Store) *Service {
@@ -40,7 +43,34 @@ func (s *Service) Deposit(ctx context.Context, userID int64, currency string, am
 	if amount <= 0 {
 		return BalanceSnapshot{}, ErrInvalidAmount
 	}
-	return s.store.Deposit(ctx, userID, currency, amount, s.now().UnixMilli())
+	createdAt := s.now().UnixMilli()
+	reference := fmt.Sprintf(
+		"manual-deposit:%d:%d",
+		createdAt,
+		atomic.AddUint64(&s.nextManualReference, 1),
+	)
+	return s.store.CreditDeposit(ctx, reference, userID, currency, amount, createdAt)
+}
+
+func (s *Service) CreditDeposit(
+	ctx context.Context,
+	reference string,
+	userID int64,
+	currency string,
+	amount Amount,
+) (BalanceSnapshot, error) {
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return BalanceSnapshot{}, ErrInvalidReference
+	}
+	currency, err := validateAccount(userID, currency)
+	if err != nil {
+		return BalanceSnapshot{}, err
+	}
+	if amount <= 0 {
+		return BalanceSnapshot{}, ErrInvalidAmount
+	}
+	return s.store.CreditDeposit(ctx, reference, userID, currency, amount, s.now().UnixMilli())
 }
 
 func (s *Service) Balance(ctx context.Context, userID int64, currency string) (BalanceSnapshot, error) {
@@ -79,6 +109,30 @@ func (s *Service) ReleaseReservation(ctx context.Context, reservationID string) 
 		return 0, ErrInvalidReservation
 	}
 	return s.store.ReleaseReservation(ctx, reservationID, s.now().UnixMilli())
+}
+
+func (s *Service) SettleWithdrawal(ctx context.Context, reference, reservationID string) error {
+	reference = strings.TrimSpace(reference)
+	reservationID = strings.TrimSpace(reservationID)
+	if reference == "" {
+		return ErrInvalidReference
+	}
+	if reservationID == "" {
+		return ErrInvalidReservation
+	}
+	return s.store.SettleWithdrawal(ctx, reference, reservationID, s.now().UnixMilli())
+}
+
+func (s *Service) ReleaseWithdrawal(ctx context.Context, reference, reservationID string) error {
+	reference = strings.TrimSpace(reference)
+	reservationID = strings.TrimSpace(reservationID)
+	if reference == "" {
+		return ErrInvalidReference
+	}
+	if reservationID == "" {
+		return ErrInvalidReservation
+	}
+	return s.store.ReleaseWithdrawal(ctx, reference, reservationID, s.now().UnixMilli())
 }
 
 func (s *Service) SettleReservation(ctx context.Context, reference, reservationID string, toUserID int64, amount Amount) error {

@@ -303,6 +303,91 @@ func TestLedgerIsAppendOnlyAndCopied(t *testing.T) {
 	}
 }
 
+func TestCreditDepositIsIdempotent(t *testing.T) {
+	service := NewService()
+	mustEnsureAccount(t, service, 1, "usdt")
+
+	if _, err := service.CreditDeposit(context.Background(), "deposit-1", 1, "usdt", 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreditDeposit(context.Background(), "deposit-1", 1, "usdt", 100); err != nil {
+		t.Fatalf("idempotent deposit failed: %v", err)
+	}
+	if _, err := service.CreditDeposit(context.Background(), "deposit-1", 1, "usdt", 101); !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("expected operation conflict, got %v", err)
+	}
+
+	balance := mustBalance(t, service, 1, "usdt")
+	assertBalance(t, balance.Available, 100)
+	entries, err := service.Ledger(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected one ledger entry, got %d", len(entries))
+	}
+}
+
+func TestSettleWithdrawalConsumesFrozenFundsIdempotently(t *testing.T) {
+	service := NewService()
+	mustEnsureAccount(t, service, 1, "usdt")
+	if _, err := service.CreditDeposit(context.Background(), "deposit-1", 1, "usdt", 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve(context.Background(), "withdrawal-reservation-1", 1, "usdt", 40); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := service.SettleWithdrawal(
+		context.Background(),
+		"withdrawal-settlement-1",
+		"withdrawal-reservation-1",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SettleWithdrawal(
+		context.Background(),
+		"withdrawal-settlement-1",
+		"withdrawal-reservation-1",
+	); err != nil {
+		t.Fatalf("idempotent withdrawal settlement failed: %v", err)
+	}
+
+	balance := mustBalance(t, service, 1, "usdt")
+	assertBalance(t, balance.Available, 60)
+	assertBalance(t, balance.Frozen, 0)
+}
+
+func TestReleaseWithdrawalIsIdempotent(t *testing.T) {
+	service := NewService()
+	mustEnsureAccount(t, service, 1, "usdt")
+	if _, err := service.CreditDeposit(context.Background(), "deposit-1", 1, "usdt", 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve(context.Background(), "withdrawal-reservation-1", 1, "usdt", 40); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := service.ReleaseWithdrawal(
+		context.Background(),
+		"withdrawal-release-1",
+		"withdrawal-reservation-1",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ReleaseWithdrawal(
+		context.Background(),
+		"withdrawal-release-1",
+		"withdrawal-reservation-1",
+	); err != nil {
+		t.Fatalf("idempotent withdrawal release failed: %v", err)
+	}
+
+	balance := mustBalance(t, service, 1, "usdt")
+	assertBalance(t, balance.Available, 100)
+	assertBalance(t, balance.Frozen, 0)
+}
+
 func mustEnsureAccount(t *testing.T, service *Service, userID int64, currency string) {
 	t.Helper()
 	if _, err := service.EnsureAccount(context.Background(), userID, currency); err != nil {

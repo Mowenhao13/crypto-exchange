@@ -15,7 +15,9 @@ The main goal is to trade ERC20 tokens from our Ganache sandboxed environment.
 ```text
 cmd/exchange           # current integrated demo entry point
 internal/account       # exact balances, reservations, settlement, and ledger
+internal/custody       # replaceable custody adapter and local mock provider
 internal/engine        # in-memory order book and matching core
+internal/funding       # deposit/withdrawal request state machine and recovery
 internal/gateway/http  # REST API and exchange orchestration
 internal/messaging/kafka # TradeEvent dispatcher, consumers, DLQ, lag monitor
 internal/simulator     # HTTP client, market maker, and load-driving demo tools
@@ -41,17 +43,33 @@ curl -X POST http://localhost:3002/users/1/accounts/usdt/deposit \
   -H 'Content-Type: application/json' \
   -d '{"amount":"1000000"}'
 
+curl -X POST http://localhost:3002/users/1/deposits \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: deposit-1' \
+  -d '{"currency":"USDT","amount":"1000000","network":"MOCK"}'
+
+curl -X POST http://localhost:3002/users/1/withdrawals \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: withdrawal-1' \
+  -d '{"currency":"USDT","amount":"250000","network":"MOCK","destination":"mock-wallet-1"}'
+
+curl http://localhost:3002/users/1/funding
+
 curl http://localhost:3002/users/1/accounts
 
 curl -X DELETE 'http://localhost:3002/order/123?userID=1'
 ```
 
 `amount` is a string expressed in the asset's smallest unit. HTTP amounts are
-encoded as strings so clients do not lose precision. The deposit endpoint is a
-demo funding path and has no authentication yet; it must not be exposed to an
-untrusted network. Limit and market orders freeze the required base or quote
-asset before matching. Market orders are immediate-or-cancel: available depth is
-consumed, then any remainder expires and its unused reservation is released.
+encoded as strings so clients do not lose precision. Deposit and withdrawal
+requests use a persisted state machine, idempotency keys, and a replaceable
+custody adapter. The legacy deposit endpoint remains as a compatibility wrapper
+around the same state machine. Funding and trade endpoints have no authentication
+yet; they must not be exposed to an untrusted network. See
+`docs/business/user/deposit_withdrawal_state_machine.md`. Limit and market orders
+freeze the required base or quote asset before matching. Market orders are
+immediate-or-cancel: available depth is consumed, then any remainder expires and
+its unused reservation is released.
 Market orders use a default 500 bps protection price unless the request supplies
 an explicit `ProtectionPrice`. Market buys can use `"QuantityUnit": "QUOTE"` to
 spend a quote budget. Limit orders support `GTC`, `IOC`, and `FOK` through

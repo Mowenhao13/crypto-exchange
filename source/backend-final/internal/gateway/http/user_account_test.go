@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/labstack/echo/v4"
 )
@@ -96,13 +98,33 @@ func TestDepositRejectsInvalidAmount(t *testing.T) {
 }
 
 func newUserAccountTestExchange() *Exchange {
+	accounts := account.NewService()
+	fundingService, err := funding.NewService(
+		funding.NewMemoryStore(),
+		accounts,
+		custody.NewMock(),
+	)
+	if err != nil {
+		panic(err)
+	}
 	return &Exchange{
 		users:    userservice.NewService(userservice.NewMemoryStore()),
-		accounts: account.NewService(),
+		accounts: accounts,
+		funding:  fundingService,
 	}
 }
 
 func performRequest(e *echo.Echo, method, target, body string) *httptest.ResponseRecorder {
+	return performRequestWithHeaders(e, method, target, body, nil)
+}
+
+func performRequestWithHeaders(
+	e *echo.Echo,
+	method string,
+	target string,
+	body string,
+	headers map[string]string,
+) *httptest.ResponseRecorder {
 	var requestBody *bytes.Reader
 	if body == "" {
 		requestBody = bytes.NewReader(nil)
@@ -111,6 +133,9 @@ func performRequest(e *echo.Echo, method, target, body string) *httptest.Respons
 	}
 	request := httptest.NewRequest(method, target, requestBody)
 	request.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
 	response := httptest.NewRecorder()
 	e.ServeHTTP(response, request)
 	return response

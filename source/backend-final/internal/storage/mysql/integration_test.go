@@ -482,26 +482,39 @@ func openIntegrationDB(t *testing.T, ctx context.Context) *sqlx.DB {
 
 func resetDatabase(t *testing.T, db *sqlx.DB) {
 	t.Helper()
-	if _, err := db.Exec(`SET FOREIGN_KEY_CHECKS = 0`); err != nil {
+	ctx := context.Background()
+	conn, err := db.Connx(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 0`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 1`)
+	}()
 	for _, table := range []string{
 		"user_trades",
+		"funding_request_events",
+		"funding_requests",
 		"ledger_entries",
 		"trade_settlements",
 		"account_settlements",
 		"account_reservations",
+		"account_operations",
 		"user_assets",
 		"users",
 	} {
-		if _, err := db.Exec(`TRUNCATE TABLE ` + table); err != nil {
+		if _, err := conn.ExecContext(ctx, `TRUNCATE TABLE `+table); err != nil {
 			t.Fatalf("truncate %s: %v", table, err)
 		}
 	}
-	if _, err := db.Exec(`SET FOREIGN_KEY_CHECKS = 1`); err != nil {
+	if _, err := conn.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`
+	if _, err := conn.ExecContext(ctx, `
 		INSERT INTO users (user_id, username, email, password_hash, status, created_at)
 		VALUES
 			(7, 'demo_7', 'demo-7@local.invalid', '!', 1, 0),
@@ -509,5 +522,12 @@ func resetDatabase(t *testing.T, db *sqlx.DB) {
 			(666, 'demo_666', 'demo-666@local.invalid', '!', 1, 0)
 		ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)`); err != nil {
 		t.Fatalf("seed demo users: %v", err)
+	}
+	var userCount int
+	if err := conn.GetContext(ctx, &userCount, `SELECT COUNT(*) FROM users`); err != nil {
+		t.Fatalf("verify reset users: %v", err)
+	}
+	if userCount != 3 {
+		t.Fatalf("reset users count = %d, want 3", userCount)
 	}
 }
