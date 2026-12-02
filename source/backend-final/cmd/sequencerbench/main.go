@@ -56,6 +56,7 @@ func main() {
 	markets := flag.Int("markets", 2, "number of markets; sequencer mode only")
 	maxBatch := flag.Int("max-batch", 4096, "soft maximum records per WAL append")
 	collectBatch := flag.Int("collect-batch", 4096, "maximum requests collected per ordering batch")
+	maxBatchBytes := flag.Int64("max-batch-bytes", 128<<10, "soft maximum encoded bytes per WAL append")
 	maxInFlight := flag.Int("max-in-flight", 10000, "maximum admitted requests awaiting completion")
 	requestQueueDepth := flag.Int("request-queue-depth", 8192, "bounded ingress request queue capacity")
 	queueDepth := flag.Int("queue-depth", 64, "number of ordered batches buffered before WAL")
@@ -74,9 +75,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "mode must be sequencer or channel")
 		os.Exit(2)
 	}
-	if *requests < 1 || *maxBatch < 1 || *collectBatch < 1 || *maxInFlight < 1 || *requestQueueDepth < 1 || *queueDepth < 1 || *markets < 1 || *maxProcs < 1 ||
+	if *requests < 1 || *maxBatch < 1 || *collectBatch < 1 || *maxBatchBytes < 1 || *maxInFlight < 1 || *requestQueueDepth < 1 || *queueDepth < 1 || *markets < 1 || *maxProcs < 1 ||
 		*maxDelay <= 0 || *commitDelay <= 0 || *gcPercent < -1 || *gcEvery < 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "requests, markets, max-batch, collect-batch, max-in-flight, request-queue-depth, queue-depth, gomaxprocs, max-delay, commit-delay, and timeout must be positive; gc-percent must be >= -1")
+		fmt.Fprintln(os.Stderr, "requests, markets, max-batch, collect-batch, max-batch-bytes, max-in-flight, request-queue-depth, queue-depth, gomaxprocs, max-delay, commit-delay, and timeout must be positive; gc-percent must be >= -1")
 		os.Exit(2)
 	}
 
@@ -102,8 +103,8 @@ func main() {
 
 	fmt.Printf("mode=%s requests=%d markets=%d gomaxprocs=%d gc_percent=%d gc_every=%s\n",
 		*mode, *requests, *markets, *maxProcs, *gcPercent, *gcEvery)
-	fmt.Printf("max_batch=%d collect_batch=%d max_in_flight=%d request_queue_depth=%d queue_depth=%d max_delay=%s commit_delay=%s\n",
-		*maxBatch, *collectBatch, *maxInFlight, *requestQueueDepth, *queueDepth, *maxDelay, *commitDelay)
+	fmt.Printf("max_batch=%d collect_batch=%d max_batch_bytes=%d max_in_flight=%d request_queue_depth=%d queue_depth=%d max_delay=%s commit_delay=%s\n",
+		*maxBatch, *collectBatch, *maxBatchBytes, *maxInFlight, *requestQueueDepth, *queueDepth, *maxDelay, *commitDelay)
 	fmt.Printf("go_version=%s\n", runtime.Version())
 
 	before := readSnapshot()
@@ -115,6 +116,7 @@ func main() {
 			*markets,
 			*maxBatch,
 			*collectBatch,
+			*maxBatchBytes,
 			*maxInFlight,
 			*requestQueueDepth,
 			*queueDepth,
@@ -159,6 +161,7 @@ func runSequencerLoad(
 	markets int,
 	maxBatch int,
 	collectBatch int,
+	maxBatchBytes int64,
 	maxInFlight int,
 	requestQueueDepth int,
 	queueDepth int,
@@ -182,6 +185,7 @@ func runSequencerLoad(
 	seq, err := sequencer.New(journal, books, sequencer.Options{
 		MaxBatch:          maxBatch,
 		CollectBatch:      collectBatch,
+		MaxBatchBytes:     maxBatchBytes,
 		MaxDelay:          maxDelay,
 		CommitDelay:       commitDelay,
 		RequestQueueDepth: requestQueueDepth,
@@ -387,8 +391,8 @@ func printResults(result loadResult, before, after, afterGC snapshot) {
 		stats := result.sequencerStats
 		fmt.Printf("sequencer_accepted=%d sequencer_sequenced=%d sequencer_rejected_overload=%d sequencer_in_flight=%d\n",
 			stats.Accepted, stats.Sequenced, stats.RejectedOverload, stats.InFlight)
-		fmt.Printf("sequencer_wal_batches=%d sequencer_wal_records=%d sequencer_max_batch=%d\n",
-			stats.WALBatches, stats.WALRecords, stats.MaxObservedBatch)
+		fmt.Printf("sequencer_wal_batches=%d sequencer_wal_records=%d sequencer_max_batch=%d sequencer_max_batch_bytes=%d\n",
+			stats.WALBatches, stats.WALRecords, stats.MaxObservedBatch, stats.MaxObservedBatchBytes)
 		fmt.Printf("sequencer_ingress_queue=%d sequencer_ordering_queue=%d\n",
 			stats.IngressQueueSize, stats.OrderingQueueSize)
 	}

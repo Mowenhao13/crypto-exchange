@@ -11,11 +11,13 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
 )
 
 const (
 	defaultMaxBatch       = 4_096
 	defaultCollectBatch   = 4_096
+	defaultMaxBatchBytes  = 128 << 10
 	defaultMaxDelay       = time.Millisecond
 	defaultCommitDelay    = time.Millisecond
 	defaultQueueDepth     = 64
@@ -36,9 +38,11 @@ var (
 // MaxBatch is the soft upper bound for one durable WAL append. CollectBatch is
 // the much smaller in-memory collection batch. Splitting the two lets Stage 1
 // keep ordering while Stage 2 coalesces several collection batches during I/O.
+// MaxBatchBytes is the soft encoded-byte trigger for the same commit batch.
 type Options struct {
 	MaxBatch          int
 	CollectBatch      int
+	MaxBatchBytes     int64
 	MaxDelay          time.Duration
 	CommitDelay       time.Duration
 	RequestQueueDepth int
@@ -57,6 +61,9 @@ func (o Options) normalized() Options {
 	}
 	if o.CollectBatch > o.MaxBatch {
 		o.CollectBatch = o.MaxBatch
+	}
+	if o.MaxBatchBytes <= 0 {
+		o.MaxBatchBytes = defaultMaxBatchBytes
 	}
 	if o.MaxDelay <= 0 {
 		o.MaxDelay = defaultMaxDelay
@@ -97,22 +104,22 @@ type submitResponse struct {
 }
 
 type sequenceRequest struct {
-	close  bool
 	submit submitRequest
 }
 
 // Stats is an inexpensive runtime snapshot intended for admission control,
 // benchmark diagnostics, and production metrics.
 type Stats struct {
-	InFlight          int64
-	Accepted          uint64
-	Sequenced         uint64
-	RejectedOverload  uint64
-	WALBatches        uint64
-	WALRecords        uint64
-	MaxObservedBatch  uint64
-	IngressQueueSize  int
-	OrderingQueueSize int
+	InFlight              int64
+	Accepted              uint64
+	Sequenced             uint64
+	RejectedOverload      uint64
+	WALBatches            uint64
+	WALRecords            uint64
+	MaxObservedBatch      uint64
+	MaxObservedBatchBytes uint64
+	IngressQueueSize      int
+	OrderingQueueSize     int
 }
 
 // Sequencer is the single command collector. It preserves accepted ordering in
@@ -127,7 +134,7 @@ type Sequencer struct {
 	closed   bool
 	closeErr error
 
-	requests chan sequenceRequest
+	requests *mpsc.Queue[sequenceRequest]
 	ordered  chan []submitRequest
 	failed   chan struct{}
 	walDone  chan struct{}
@@ -141,10 +148,16 @@ type Sequencer struct {
 	walBatches            uint64
 	walRecords            uint64
 	maxObservedBatch      uint64
+	maxObservedBatchBytes uint64
 
 	failOnce sync.Once
 	errMu    sync.Mutex
 	runErr   error
+
+	batchPool    sync.Pool
+	responsePool sync.Pool
+	encodeBuf    []byte
+	payloads     [][]byte
 }
 
 func New(journal *command.Journal, books map[string]*engine.Orderbook, options Options) (*Sequencer, error) {
@@ -173,11 +186,17 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 		journal:  journal,
 		options:  options,
 		markets:  markets,
-		requests: make(chan sequenceRequest, options.RequestQueueDepth),
+		requests: mpsc.New[sequenceRequest](uint64(options.RequestQueueDepth)),
 		ordered:  make(chan []submitRequest, options.QueueDepth),
 		failed:   make(chan struct{}),
 		walDone:  make(chan struct{}),
 		done:     make(chan struct{}),
+	}
+	sequencer.batchPool.New = func() any {
+		return make([]submitRequest, 0, options.MaxBatch)
+	}
+	sequencer.responsePool.New = func() any {
+		return make(chan submitResponse, 1)
 	}
 	go sequencer.runWAL()
 	go sequencer.run()
@@ -199,52 +218,47 @@ func (s *Sequencer) Submit(ctx context.Context, cmd command.Command) (Result, er
 	}
 	if !s.tryAcquireInFlight() {
 		atomic.AddUint64(&s.rejectedOverload, 1)
-		return Result{}, ErrOverloaded
+		return Result{}, fmt.Errorf("%w: in-flight limit reached", ErrOverloaded)
 	}
 
 	request := submitRequest{
 		ctx:      ctx,
 		command:  cmd,
-		response: make(chan submitResponse, 1),
+		response: s.acquireResponse(),
 		inFlight: &s.inFlight,
 	}
 	s.stateMu.RLock()
 	if s.closed {
 		s.stateMu.RUnlock()
 		s.releaseInFlight()
+		s.releaseResponse(request.response)
 		return Result{}, ErrClosed
 	}
 	select {
 	case <-s.failed:
 		s.stateMu.RUnlock()
 		s.releaseInFlight()
+		s.releaseResponse(request.response)
 		return Result{}, ErrUnavailable
 	case <-s.done:
 		s.stateMu.RUnlock()
 		s.releaseInFlight()
+		s.releaseResponse(request.response)
 		return Result{}, ErrClosed
 	default:
 	}
-	select {
-	case <-s.failed:
+	if !s.requests.TryEnqueue(sequenceRequest{submit: request}) {
 		s.stateMu.RUnlock()
 		s.releaseInFlight()
-		return Result{}, ErrUnavailable
-	case s.requests <- sequenceRequest{submit: request}:
-		s.stateMu.RUnlock()
-	case <-s.done:
-		s.stateMu.RUnlock()
-		s.releaseInFlight()
-		return Result{}, ErrClosed
-	default:
-		s.stateMu.RUnlock()
-		s.releaseInFlight()
+		s.releaseResponse(request.response)
 		atomic.AddUint64(&s.rejectedOverload, 1)
-		return Result{}, ErrOverloaded
+		return Result{}, fmt.Errorf("%w: ingress queue full", ErrOverloaded)
 	}
+	s.stateMu.RUnlock()
 	atomic.AddUint64(&s.accepted, 1)
 
 	response := <-request.response
+	s.releaseResponse(request.response)
 	return response.result, response.err
 }
 
@@ -265,15 +279,16 @@ func (s *Sequencer) Market(name string) (*Market, bool) {
 
 func (s *Sequencer) Stats() Stats {
 	return Stats{
-		InFlight:          atomic.LoadInt64(&s.inFlight),
-		Accepted:          atomic.LoadUint64(&s.accepted),
-		Sequenced:         atomic.LoadUint64(&s.sequenced),
-		RejectedOverload:  atomic.LoadUint64(&s.rejectedOverload),
-		WALBatches:        atomic.LoadUint64(&s.walBatches),
-		WALRecords:        atomic.LoadUint64(&s.walRecords),
-		MaxObservedBatch:  atomic.LoadUint64(&s.maxObservedBatch),
-		IngressQueueSize:  len(s.requests),
-		OrderingQueueSize: len(s.ordered),
+		InFlight:              atomic.LoadInt64(&s.inFlight),
+		Accepted:              atomic.LoadUint64(&s.accepted),
+		Sequenced:             atomic.LoadUint64(&s.sequenced),
+		RejectedOverload:      atomic.LoadUint64(&s.rejectedOverload),
+		WALBatches:            atomic.LoadUint64(&s.walBatches),
+		WALRecords:            atomic.LoadUint64(&s.walRecords),
+		MaxObservedBatch:      atomic.LoadUint64(&s.maxObservedBatch),
+		MaxObservedBatchBytes: atomic.LoadUint64(&s.maxObservedBatchBytes),
+		IngressQueueSize:      int(s.requests.Len()),
+		OrderingQueueSize:     len(s.ordered),
 	}
 }
 
@@ -281,7 +296,7 @@ func (s *Sequencer) Close() error {
 	s.stateMu.Lock()
 	if !s.closed {
 		s.closed = true
-		s.requests <- sequenceRequest{close: true}
+		s.requests.Notify()
 	}
 	s.stateMu.Unlock()
 	<-s.done
@@ -290,30 +305,29 @@ func (s *Sequencer) Close() error {
 
 func (s *Sequencer) run() {
 	defer close(s.done)
-	scratch := make([]submitRequest, 0, s.options.CollectBatch)
-
 	for {
-		first := <-s.requests
-		if first.close {
+		first, ok := s.nextRequest()
+		if !ok {
 			close(s.ordered)
 			<-s.walDone
 			return
 		}
 
-		scratch = scratch[:0]
+		batch := s.acquireBatch()
 		if s.sequence(&first.submit) {
-			scratch = append(scratch, first.submit)
+			batch = append(batch, first.submit)
 		}
-		closeAfterBatch := s.collect(&scratch)
-		if len(scratch) > 0 {
-			batch := make([]submitRequest, len(scratch))
-			copy(batch, scratch)
+		closeAfterBatch := s.collect(&batch)
+		if len(batch) > 0 {
 			if !s.sendOrdered(batch) {
+				s.releaseBatch(batch)
 				s.stopAndDrain()
 				close(s.ordered)
 				<-s.walDone
 				return
 			}
+		} else {
+			s.releaseBatch(batch)
 		}
 		if closeAfterBatch {
 			close(s.ordered)
@@ -328,20 +342,39 @@ func (s *Sequencer) collect(batch *[]submitRequest) bool {
 	defer timer.Stop()
 
 	for len(*batch) < s.options.CollectBatch {
-		select {
-		case request := <-s.requests:
-			if request.close {
-				return true
-			}
+		request, status := s.requests.TryDequeue()
+		switch status {
+		case mpsc.DequeueReady:
 			submit := request.submit
 			if s.sequence(&submit) {
 				*batch = append(*batch, submit)
 			}
-		case <-timer.C:
+			continue
+		case mpsc.DequeueEmpty:
+			if s.shouldStop() {
+				return true
+			}
+		}
+		if !s.requests.Wait(timer.C) {
 			return false
 		}
 	}
 	return false
+}
+
+func (s *Sequencer) nextRequest() (sequenceRequest, bool) {
+	for {
+		request, status := s.requests.TryDequeue()
+		switch status {
+		case mpsc.DequeueReady:
+			return request, true
+		case mpsc.DequeueEmpty:
+			if s.shouldStop() {
+				return sequenceRequest{}, false
+			}
+		}
+		s.requests.Wait(nil)
+	}
 }
 
 // sequence assigns the authoritative accepted time. Once this succeeds, the
@@ -380,6 +413,7 @@ func (s *Sequencer) runWAL() {
 	for batch := range s.ordered {
 		if err := s.failure(); err != nil {
 			finishBatch(batch, err)
+			s.releaseBatch(batch)
 			continue
 		}
 
@@ -387,23 +421,30 @@ func (s *Sequencer) runWAL() {
 		if err := s.commitBatch(merged); err != nil {
 			s.fail(err)
 		}
+		s.releaseBatch(merged)
 	}
 }
 
 func (s *Sequencer) coalesce(first []submitRequest) []submitRequest {
 	merged := first
-	if len(merged) >= s.options.MaxBatch {
+	batchBytes := encodedBatchSize(merged)
+	if len(merged) >= s.options.MaxBatch || batchBytes >= s.options.MaxBatchBytes {
 		return merged
 	}
 	timer := time.NewTimer(s.options.CommitDelay)
 	defer timer.Stop()
 	for len(merged) < s.options.MaxBatch {
+		if batchBytes >= s.options.MaxBatchBytes {
+			return merged
+		}
 		select {
 		case next, ok := <-s.ordered:
 			if !ok {
 				return merged
 			}
+			batchBytes += encodedBatchSize(next)
 			merged = append(merged, next...)
+			s.releaseBatch(next)
 		case <-timer.C:
 			return merged
 		}
@@ -412,12 +453,23 @@ func (s *Sequencer) coalesce(first []submitRequest) []submitRequest {
 }
 
 func (s *Sequencer) commitBatch(batch []submitRequest) error {
-	commands := make([]command.Command, 0, len(batch))
+	s.encodeBuf = s.encodeBuf[:0]
+	s.payloads = s.payloads[:0]
+	defer func() {
+		s.payloads = s.payloads[:0]
+	}()
 	for i := range batch {
-		commands = append(commands, batch[i].command)
+		start := len(s.encodeBuf)
+		var err error
+		s.encodeBuf, err = command.AppendEncode(s.encodeBuf, batch[i].command)
+		if err != nil {
+			finishBatch(batch, err)
+			return err
+		}
+		s.payloads = append(s.payloads, s.encodeBuf[start:])
 	}
 
-	indexes, err := s.journal.AppendBatch(commands)
+	indexes, err := s.journal.AppendEncodedBatch(s.payloads)
 	if err != nil {
 		finishBatch(batch, err)
 		return err
@@ -431,12 +483,13 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 	atomic.AddUint64(&s.walBatches, 1)
 	atomic.AddUint64(&s.walRecords, uint64(len(batch)))
 	updateMaxUint64(&s.maxObservedBatch, uint64(len(batch)))
+	updateMaxUint64(&s.maxObservedBatchBytes, uint64(len(s.encodeBuf)))
 
 	maxIndex := indexes[len(indexes)-1]
 	for i := range batch {
 		request := &batch[i]
 		market := s.markets[request.command.Market]
-		if err := market.begin(indexes[i], request.command, request); err != nil {
+		if err := market.begin(indexes[i], request.command, *request); err != nil {
 			request.finish(Result{Index: indexes[i]}, err)
 		}
 	}
@@ -501,21 +554,22 @@ func (s *Sequencer) stopAndDrain() {
 	s.stateMu.Lock()
 	s.closed = true
 	s.stateMu.Unlock()
+	s.requests.Notify()
 
 	err := s.failure()
 	if err == nil {
 		err = ErrUnavailable
 	}
 	for {
-		select {
-		case request := <-s.requests:
-			if request.close {
-				continue
-			}
+		request, status := s.requests.TryDequeue()
+		switch status {
+		case mpsc.DequeueReady:
 			request.submit.finish(Result{}, err)
-		default:
+			continue
+		case mpsc.DequeueEmpty:
 			return
 		}
+		s.requests.Wait(nil)
 	}
 }
 
@@ -530,6 +584,7 @@ func (s *Sequencer) fail(err error) {
 	s.errMu.Unlock()
 	s.failOnce.Do(func() {
 		close(s.failed)
+		s.requests.Notify()
 	})
 }
 
@@ -542,6 +597,53 @@ func (s *Sequencer) failure() error {
 func finishBatch(batch []submitRequest, err error) {
 	for i := range batch {
 		batch[i].finish(Result{}, err)
+	}
+}
+
+func (s *Sequencer) acquireBatch() []submitRequest {
+	batch := s.batchPool.Get().([]submitRequest)
+	return batch[:0]
+}
+
+func (s *Sequencer) releaseBatch(batch []submitRequest) {
+	for i := range batch {
+		batch[i] = submitRequest{}
+	}
+	s.batchPool.Put(batch[:0])
+}
+
+func (s *Sequencer) acquireResponse() chan submitResponse {
+	return s.responsePool.Get().(chan submitResponse)
+}
+
+func (s *Sequencer) releaseResponse(response chan submitResponse) {
+	s.responsePool.Put(response)
+}
+
+func encodedBatchSize(batch []submitRequest) int64 {
+	var size int
+	for i := range batch {
+		commandSize, err := command.EncodedSize(batch[i].command)
+		if err != nil {
+			return int64(^uint64(0) >> 1)
+		}
+		size += commandSize
+	}
+	return int64(size)
+}
+
+func (s *Sequencer) shouldStop() bool {
+	s.stateMu.RLock()
+	closed := s.closed
+	s.stateMu.RUnlock()
+	if closed {
+		return true
+	}
+	select {
+	case <-s.failed:
+		return true
+	default:
+		return false
 	}
 }
 

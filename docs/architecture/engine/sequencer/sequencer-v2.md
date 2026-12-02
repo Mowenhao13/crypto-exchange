@@ -187,6 +187,9 @@ Snapshot Manager 继续使用 market gate：
 
 ## 10. 为什么暂不替换为 RingBuffer
 
+> v3 已在 v2 后补上 MPSC ingress RingBuffer、对象复用和 WAL 字节水位，见
+> `sequencer-v3.md`。本节保留 v2 当时的决策记录。
+
 上一轮 profiler 显示，在 10 万 one-shot goroutine 压测中：
 
 - `runtime.lfstack` 和 GC stack scan 是重要热点。

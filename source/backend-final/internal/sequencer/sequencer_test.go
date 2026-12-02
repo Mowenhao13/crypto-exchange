@@ -495,6 +495,115 @@ func TestSequencerAcceptedCommandIgnoresCallerCancellation(t *testing.T) {
 	}
 }
 
+func TestSequencerHonorsWALByteWatermark(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{
+			MaxBatch:          16,
+			CollectBatch:      1,
+			MaxBatchBytes:     1,
+			MaxDelay:          time.Millisecond,
+			CommitDelay:       10 * time.Millisecond,
+			RequestQueueDepth: 16,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const requests = 8
+	for i := 0; i < requests; i++ {
+		_, err := sequencer.Submit(context.Background(), command.Command{
+			Kind:    command.KindPlaceLimit,
+			Market:  "ETH-USDT",
+			OrderID: engine.OrderID(i + 1),
+			UserID:  1,
+			Size:    1,
+			Price:   float64(100 + i),
+			Bid:     true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stats := sequencer.Stats()
+	if stats.WALBatches != requests {
+		t.Fatalf("WAL batches = %d, want %d", stats.WALBatches, requests)
+	}
+	if stats.MaxObservedBatchBytes == 0 {
+		t.Fatal("expected WAL batch byte statistics")
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSequencerCloseDrainsIngressRing(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{
+			MaxBatch:          16,
+			CollectBatch:      16,
+			MaxInFlight:       256,
+			RequestQueueDepth: 64,
+			MaxDelay:          100 * time.Millisecond,
+			CommitDelay:       20 * time.Millisecond,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const requests = 32
+	results := make(chan error, requests)
+	for i := 0; i < requests; i++ {
+		go func(i int) {
+			_, err := sequencer.Submit(context.Background(), command.Command{
+				Kind:    command.KindPlaceLimit,
+				Market:  "ETH-USDT",
+				OrderID: engine.OrderID(i + 1),
+				UserID:  1,
+				Size:    1,
+				Price:   float64(100 + i),
+				Bid:     true,
+			})
+			results <- err
+		}(i)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for sequencer.Stats().Accepted != requests && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	if sequencer.Stats().Accepted != requests {
+		t.Fatalf("accepted = %d, want %d", sequencer.Stats().Accepted, requests)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < requests; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("submit completed with %v", err)
+		}
+	}
+	if book.ActiveOrderCount() != requests {
+		t.Fatalf("active orders = %d, want %d", book.ActiveOrderCount(), requests)
+	}
+}
+
 func BenchmarkSequencerSubmit(b *testing.B) {
 	journal, err := command.Open(b.TempDir(), wal.Options{MaxSegmentBytes: 64 << 20})
 	if err != nil {
@@ -507,11 +616,12 @@ func BenchmarkSequencerSubmit(b *testing.B) {
 			"BTC-USDT": engine.NewOrderbook(),
 		},
 		Options{
-			MaxBatch:     4_096,
-			CollectBatch: 4_096,
-			MaxDelay:     time.Millisecond,
-			CommitDelay:  time.Millisecond,
-			MaxInFlight:  10_000,
+			MaxBatch:          4_096,
+			CollectBatch:      4_096,
+			MaxDelay:          time.Millisecond,
+			CommitDelay:       time.Millisecond,
+			RequestQueueDepth: 16_384,
+			MaxInFlight:       10_000,
 		},
 	)
 	if err != nil {
