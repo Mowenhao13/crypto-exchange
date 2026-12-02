@@ -1,0 +1,28 @@
+File: funding.test
+Build ID: c6410c4219b27ffcf4c9c51e33899c9de07c7467
+Type: cpu
+Time: 2026-12-03 00:01:17 CST
+Duration: 205.69ms, Total samples = 290ms (140.99%)
+Showing nodes accounting for 290ms, 100% of 290ms total
+Showing top 20 nodes out of 62
+      flat  flat%   sum%        cum   cum%
+      50ms 17.24% 17.24%       50ms 17.24%  runtime.tryDeferToSpanScan
+      40ms 13.79% 31.03%       40ms 13.79%  runtime.memmove
+      30ms 10.34% 41.38%       30ms 10.34%  sync/atomic.(*Int32).Add (inline)
+      20ms  6.90% 48.28%       40ms 13.79%  runtime.scanObject
+      10ms  3.45% 51.72%       10ms  3.45%  aeshashbody
+      10ms  3.45% 55.17%       20ms  6.90%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.(*MemoryStore).appendEntry (inline)
+      10ms  3.45% 58.62%      130ms 44.83%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding.(*Service).Process
+      10ms  3.45% 62.07%       10ms  3.45%  internal/runtime/maps.(*table).reset
+      10ms  3.45% 65.52%       20ms  6.90%  internal/runtime/maps.(*table).split
+      10ms  3.45% 68.97%       10ms  3.45%  internal/runtime/maps.ctrlGroup.matchH2 (inline)
+      10ms  3.45% 72.41%       10ms  3.45%  runtime.(*sweepLocker).tryAcquire
+      10ms  3.45% 75.86%       40ms 13.79%  runtime.concatstrings
+      10ms  3.45% 79.31%       10ms  3.45%  runtime.getMCache (inline)
+      10ms  3.45% 82.76%       20ms  6.90%  runtime.mallocgcSmallScanNoHeader
+      10ms  3.45% 86.21%       10ms  3.45%  runtime.mapaccess2
+      10ms  3.45% 89.66%       30ms 10.34%  runtime.scanObjectsSmall
+      10ms  3.45% 93.10%       40ms 13.79%  runtime.scanSpan
+      10ms  3.45% 96.55%       20ms  6.90%  runtime.wbBufFlush1
+      10ms  3.45%   100%       10ms  3.45%  time.runtimeNow
+         0     0%   100%       30ms 10.34%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.(*MemoryStore).CreditDeposit

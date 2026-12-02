@@ -15,7 +15,9 @@ import (
 	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
@@ -84,6 +86,7 @@ type (
 func StartServer(
 	users *userservice.Service,
 	accounts *account.Service,
+	fundingService *funding.Service,
 	publishers ...kafka.EventPublisher,
 ) {
 	e := echo.New()
@@ -96,7 +99,7 @@ func StartServer(
 			http.MethodDelete,
 			http.MethodOptions,
 		},
-		AllowHeaders: []string{echo.HeaderContentType},
+		AllowHeaders: []string{echo.HeaderContentType, idempotencyHeader},
 	}))
 
 	client, err := ethclient.Dial("http://localhost:8545")
@@ -107,6 +110,9 @@ func StartServer(
 	ex, err := NewExchange(exchangePrivateKey, client, users, accounts, publishers...)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if fundingService != nil {
+		ex.funding = fundingService
 	}
 
 	ex.registerUser("829e924fdf021ba3dbbc4225edfece9aca04b929d6e75613329ca6f1d31c0bb4", 8)
@@ -119,6 +125,10 @@ func StartServer(
 	e.GET("/users/:userID", ex.handleGetUser)
 	e.GET("/users/:userID/accounts", ex.handleGetUserAccounts)
 	e.POST("/users/:userID/accounts/:currency/deposit", ex.handleDeposit)
+	e.POST("/users/:userID/deposits", ex.handleInitiateDeposit)
+	e.POST("/users/:userID/withdrawals", ex.handleInitiateWithdrawal)
+	e.GET("/users/:userID/funding", ex.handleListFundingRequests)
+	e.GET("/users/:userID/funding/:requestID", ex.handleGetFundingRequest)
 
 	e.GET("/trades/:market", ex.handleGetTrades)
 	e.GET("/order/:userID", ex.handleGetOrders)
@@ -182,6 +192,7 @@ type Exchange struct {
 	orderIDs     *engine.OrderIDSequencer
 	users        *userservice.Service
 	accounts     *account.Service
+	funding      *funding.Service
 	runtime      *exchangeRuntime
 }
 
@@ -197,6 +208,14 @@ func NewExchange(
 		return nil, err
 	}
 	orderIDs, err := engine.NewOrderIDSequencer(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	fundingService, err := funding.NewService(
+		funding.NewMemoryStore(),
+		accounts,
+		custody.NewMock(),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +244,7 @@ func NewExchange(
 		orderIDs:     orderIDs,
 		users:        users,
 		accounts:     accounts,
+		funding:      fundingService,
 		runtime:      runtime,
 	}
 	if err := runtime.startIngest(exchangeDataDir(), exchange); err != nil {
