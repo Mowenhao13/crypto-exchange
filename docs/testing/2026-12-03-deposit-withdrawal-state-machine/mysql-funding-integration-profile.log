@@ -1,0 +1,6 @@
+=== RUN   TestFundingStateMachinePersistsAndIsIdempotentInMySQL
+--- PASS: TestFundingStateMachinePersistsAndIsIdempotentInMySQL (1.61s)
+=== RUN   TestConcurrentFundingIdempotencyInMySQL
+--- PASS: TestConcurrentFundingIdempotencyInMySQL (1.60s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	4.283s

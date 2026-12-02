@@ -1,5 +1,8 @@
 # 成交事件双表与 ClickHouse 部署测试 - 2026-12-02
 
+> 20,000,000 / 50,000,000 行扩展压测见
+> `docs/testing/2026-12-02-trade-storage-scale/README.md`。
+
 ## 范围
 
 - 分支：`feat/trade-events`

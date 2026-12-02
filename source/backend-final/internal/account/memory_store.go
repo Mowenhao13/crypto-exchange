@@ -32,6 +32,14 @@ type tradeSettlementState struct {
 	settlement TradeSettlement
 }
 
+type accountOperationState struct {
+	kind          string
+	reservationID string
+	userID        int64
+	currency      string
+	amount        Amount
+}
+
 // MemoryStore is the deterministic baseline used by unit tests and local demos.
 type MemoryStore struct {
 	mu               sync.RWMutex
@@ -39,6 +47,7 @@ type MemoryStore struct {
 	reservations     map[string]reservationState
 	settlements      map[settlementKey]settlementState
 	tradeSettlements map[string]tradeSettlementState
+	operations       map[string]accountOperationState
 	ledger           []LedgerEntry
 	nextLedgerID     int64
 }
@@ -49,6 +58,7 @@ func NewMemoryStore() *MemoryStore {
 		reservations:     make(map[string]reservationState),
 		settlements:      make(map[settlementKey]settlementState),
 		tradeSettlements: make(map[string]tradeSettlementState),
+		operations:       make(map[string]accountOperationState),
 	}
 }
 
@@ -69,7 +79,14 @@ func (s *MemoryStore) EnsureAccount(ctx context.Context, userID int64, currency 
 	return balance.Snapshot(), nil
 }
 
-func (s *MemoryStore) Deposit(ctx context.Context, userID int64, currency string, amount Amount, createdAt int64) (BalanceSnapshot, error) {
+func (s *MemoryStore) CreditDeposit(
+	ctx context.Context,
+	reference string,
+	userID int64,
+	currency string,
+	amount Amount,
+	createdAt int64,
+) (BalanceSnapshot, error) {
 	if err := contextError(ctx); err != nil {
 		return BalanceSnapshot{}, err
 	}
@@ -80,11 +97,26 @@ func (s *MemoryStore) Deposit(ctx context.Context, userID int64, currency string
 	if !ok {
 		return BalanceSnapshot{}, ErrAccountNotFound
 	}
+	if existing, ok := s.operations[reference]; ok {
+		if existing.kind == string(EntryDeposit) &&
+			existing.userID == userID &&
+			existing.currency == currency &&
+			existing.amount == amount {
+			return balance.Snapshot(), nil
+		}
+		return BalanceSnapshot{}, ErrOperationConflict
+	}
 	if err := balance.Credit(amount); err != nil {
 		return BalanceSnapshot{}, err
 	}
+	s.operations[reference] = accountOperationState{
+		kind:     string(EntryDeposit),
+		userID:   userID,
+		currency: currency,
+		amount:   amount,
+	}
 	s.appendEntry(LedgerEntry{
-		Reference:      "deposit",
+		Reference:      reference,
 		Kind:           EntryDeposit,
 		UserID:         userID,
 		Currency:       currency,
@@ -194,6 +226,135 @@ func (s *MemoryStore) ReleaseReservation(ctx context.Context, reservationID stri
 		}, createdAt)
 	}
 	return released, nil
+}
+
+func (s *MemoryStore) SettleWithdrawal(
+	ctx context.Context,
+	reference string,
+	reservationID string,
+	createdAt int64,
+) error {
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	reservation, ok := s.reservations[reservationID]
+	if !ok {
+		if existing, found := s.operations[reference]; found {
+			if existing.kind == string(EntryWithdrawal) && existing.reservationID == reservationID {
+				return nil
+			}
+			return ErrOperationConflict
+		}
+		return ErrReservationNotFound
+	}
+	if existing, found := s.operations[reference]; found {
+		if existing.kind == string(EntryWithdrawal) &&
+			existing.reservationID == reservationID &&
+			existing.userID == reservation.userID &&
+			existing.currency == reservation.currency &&
+			existing.amount == reservation.amount {
+			return nil
+		}
+		return ErrOperationConflict
+	}
+	if reservation.remaining <= 0 || reservation.remaining != reservation.amount {
+		return ErrReservationConflict
+	}
+
+	balance := s.accounts[accountKey{userID: reservation.userID, currency: reservation.currency}]
+	if balance == nil {
+		return ErrAccountNotFound
+	}
+	amount := reservation.remaining
+	if err := balance.DeductFrozen(amount); err != nil {
+		return err
+	}
+	reservation.remaining = 0
+	s.reservations[reservationID] = reservation
+	s.operations[reference] = accountOperationState{
+		kind:          string(EntryWithdrawal),
+		reservationID: reservationID,
+		userID:        reservation.userID,
+		currency:      reservation.currency,
+		amount:        reservation.amount,
+	}
+	s.appendEntry(LedgerEntry{
+		Reference:     reference,
+		ReservationID: reservationID,
+		Kind:          EntryWithdrawal,
+		UserID:        reservation.userID,
+		Currency:      reservation.currency,
+		FrozenDelta:   -amount,
+	}, createdAt)
+	return nil
+}
+
+func (s *MemoryStore) ReleaseWithdrawal(
+	ctx context.Context,
+	reference string,
+	reservationID string,
+	createdAt int64,
+) error {
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	reservation, ok := s.reservations[reservationID]
+	if !ok {
+		if existing, found := s.operations[reference]; found {
+			if existing.kind == string(EntryRelease) && existing.reservationID == reservationID {
+				return nil
+			}
+			return ErrOperationConflict
+		}
+		return ErrReservationNotFound
+	}
+	if existing, found := s.operations[reference]; found {
+		if existing.kind == string(EntryRelease) &&
+			existing.reservationID == reservationID &&
+			existing.userID == reservation.userID &&
+			existing.currency == reservation.currency &&
+			existing.amount == reservation.amount {
+			return nil
+		}
+		return ErrOperationConflict
+	}
+
+	balance := s.accounts[accountKey{userID: reservation.userID, currency: reservation.currency}]
+	if balance == nil {
+		return ErrAccountNotFound
+	}
+	released := reservation.remaining
+	if released > 0 {
+		if err := balance.Unfreeze(released); err != nil {
+			return err
+		}
+	}
+	delete(s.reservations, reservationID)
+	s.operations[reference] = accountOperationState{
+		kind:          string(EntryRelease),
+		reservationID: reservationID,
+		userID:        reservation.userID,
+		currency:      reservation.currency,
+		amount:        reservation.amount,
+	}
+	if released > 0 {
+		s.appendEntry(LedgerEntry{
+			Reference:      reference,
+			ReservationID:  reservationID,
+			Kind:           EntryRelease,
+			UserID:         reservation.userID,
+			Currency:       reservation.currency,
+			AvailableDelta: released,
+			FrozenDelta:    -released,
+		}, createdAt)
+	}
+	return nil
 }
 
 func (s *MemoryStore) SettleReservation(ctx context.Context, reference, reservationID string, toUserID int64, amount Amount, createdAt int64) error {

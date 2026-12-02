@@ -36,3 +36,11 @@ arch-test:
 
 bench-pools:
 	./scripts/bench-pools.sh
+
+bench-mysql-market:
+	MARKET_BENCHMARK_ROWS=$(ROWS) GOMAXPROCS=4 go test -count=1 -v \
+		-run '^$$' -bench 'BenchmarkMarketTradeQueries' -benchtime=5x -benchmem \
+		-tags=integration ./internal/storage/mysql
+
+bench-clickhouse-market:
+	./scripts/bench-clickhouse-market-trades.sh $(ROWS)

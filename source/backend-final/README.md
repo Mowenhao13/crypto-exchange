@@ -15,7 +15,10 @@ The main goal is to trade ERC20 tokens from our Ganache sandboxed environment.
 ```text
 cmd/exchange           # current integrated demo entry point
 internal/account       # exact balances, reservations, settlement, and ledger
+internal/auth          # JWT sessions, API keys, permissions, and active-user checks
+internal/custody       # replaceable custody adapter and local mock provider
 internal/engine        # in-memory order book and matching core
+internal/funding       # deposit/withdrawal request state machine and recovery
 internal/gateway/http  # REST API and exchange orchestration
 internal/messaging/kafka # TradeEvent dispatcher, consumers, DLQ, lag monitor
 internal/simulator     # HTTP client, market maker, and load-driving demo tools
@@ -30,33 +33,103 @@ balances use integer minor units; reservation and settlement references make
 balance mutations retry-safe. Each `Balance` owns its mutex and exposes atomic
 `Freeze`, `Unfreeze`, and `DeductFrozen` transitions.
 
-## User and account API
+## Authentication, users, and accounts
 
 ```sh
+export AUTH_SIGNING_KEY="$(openssl rand -hex 32)"
+
 curl -X POST http://localhost:3002/users \
   -H 'Content-Type: application/json' \
   -d '{"username":"trader","email":"trader@example.com","password":"correct-horse"}'
 
+curl -X POST http://localhost:3002/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"trader","password":"correct-horse"}'
+
+TOKEN='<accessToken from /auth/login>'
+
 curl -X POST http://localhost:3002/users/1/accounts/usdt/deposit \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"amount":"1000000"}'
 
-curl http://localhost:3002/users/1/accounts
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3002/users/1/accounts
 
-curl -X DELETE 'http://localhost:3002/order/123?userID=1'
+curl -X POST http://localhost:3002/users/1/deposits \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: deposit-1' \
+  -d '{"currency":"USDT","amount":"1000000","network":"MOCK"}'
+
+curl -X POST http://localhost:3002/users/1/withdrawals \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: withdrawal-1' \
+  -d '{"currency":"USDT","amount":"250000","network":"MOCK","destination":"mock-wallet-1"}'
+
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3002/users/1/funding
+
+curl -X POST http://localhost:3002/api-keys \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"market-maker","permissions":["account:read","order:read","order:write"]}'
+
+API_KEY='<secret from POST /api-keys>'
+
+curl -X DELETE http://localhost:3002/order/123 \
+  -H "X-API-Key: $API_KEY"
 ```
 
 `amount` is a string expressed in the asset's smallest unit. HTTP amounts are
-encoded as strings so clients do not lose precision. The deposit endpoint is a
-demo funding path and has no authentication yet; it must not be exposed to an
-untrusted network. Limit and market orders freeze the required base or quote
-asset before matching. Market orders are immediate-or-cancel: available depth is
-consumed, then any remainder expires and its unused reservation is released.
-Market orders use a default 500 bps protection price unless the request supplies
-an explicit `ProtectionPrice`. Market buys can use `"QuantityUnit": "QUOTE"` to
-spend a quote budget. Limit orders support `GTC`, `IOC`, and `FOK` through
-`"TimeInForce"`. Canceling an order verifies `userID`, removes the order from
-the book, and unfreezes its remaining reservation.
+encoded as strings so clients do not lose precision. Deposit and withdrawal
+requests use a persisted state machine, idempotency keys, and a replaceable
+custody adapter. The legacy deposit endpoint remains as a compatibility wrapper
+around the same state machine. All funding routes require JWT or API key
+authentication. See `docs/business/user/deposit_withdrawal_state_machine.md`.
+Limit and market orders freeze the required base or quote asset before matching.
+Market orders are immediate-or-cancel: available depth is consumed, then any
+remainder expires and its unused reservation is released. Market orders use a
+default 500 bps protection price unless the request supplies an explicit
+`ProtectionPrice`. Market buys can use `"QuantityUnit": "QUOTE"` to spend a quote
+budget. Limit orders support `GTC`, `IOC`, and `FOK` through `"TimeInForce"`.
+Canceling an order removes it from the book and unfreezes its remaining
+reservation.
+
+### Sessions and API keys
+
+`POST /auth/login` issues a 15-minute HS256 JWT by default. Set
+`AUTH_TOKEN_TTL=30m` or another positive Go duration to change it. The signing
+key is mandatory and must contain at least 32 characters:
+
+```sh
+export AUTH_SIGNING_KEY="$(openssl rand -hex 32)"
+```
+
+Private routes accept either:
+
+- `Authorization: Bearer <JWT>` for a logged-in user session.
+- `X-API-Key: <api key secret>` for a machine client.
+
+API key secrets are generated with `crypto/rand`, returned once, and stored only
+as SHA-256 digests. API key management requires a login session and the
+`api-key:manage` permission. API keys can be restricted to:
+
+- `account:read`
+- `account:deposit`
+- `account:withdraw`
+- `order:read`
+- `order:write`
+
+An omitted `permissions` field grants all API-key permissions. Account, funding,
+and order routes re-check the user's current `ACTIVE` status on every request,
+so an existing JWT or API key stops working immediately after the user is
+frozen.
+
+The authenticated principal is authoritative. A request body or path containing
+another user's ID is rejected with `403`; clients do not need to send `UserID`
+when placing orders.
 
 The matching core now uses intrusive FIFO order lists, a price treap, cached
 side volumes, crossing limit-order matching, fixed-slot order pools, explicit
@@ -99,9 +172,14 @@ set -a
 source /etc/crypto-exchange/mysql.env
 source /etc/crypto-exchange/clickhouse.env
 source /etc/crypto-exchange/kafka.env
+export AUTH_SIGNING_KEY="$(openssl rand -hex 32)"
 set +a
 make run
 ```
+
+The built-in simulator only starts when credentials are configured. Create an
+API key through the HTTP API, then set either `EXCHANGE_API_KEY` or
+`EXCHANGE_ACCESS_TOKEN`.
 
 The topic, consumer group, retry, DLQ, and lag-monitor configuration is under
 `deploy/kafka/`. See:
@@ -120,6 +198,11 @@ make reconcile-trades
 make run
 ```
 
+MySQL integration tests acquire a process-wide named lock so two worktrees
+cannot reset the same schema at once. Prefer a separate schema per worktree and
+provide it through `EXCHANGE_MYSQL_DSN`; the lock only protects callers using the
+updated test suite.
+
 ## Pool benchmarks
 
 ```sh
@@ -132,3 +215,16 @@ GOMAXPROCS=64 go test ./internal/engine \
 
 The full script writes race, allocation, GC, latency, `perf`, `goperf`, and
 `strace` logs under `docs/testing/2026-11-30-orderbook-pools/`.
+
+## Market storage benchmarks
+
+MySQL and ClickHouse can be compared with the same generated market data:
+
+```sh
+ROWS=20000000 make bench-mysql-market
+ROWS=20000000 make bench-clickhouse-market
+```
+
+MySQL keeps the covering index used by the aggregate query and records data,
+index, load, and query metrics. ClickHouse uses the production
+`market_trades` partition and sorting layout.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
@@ -73,9 +74,9 @@ func TestAssignTradeIDsUsesSharedSnowflakeSequencer(t *testing.T) {
 func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": true,
@@ -156,9 +157,9 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 func TestExchangeUsesSequencerAssignedTimestampInWAL(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": true,
@@ -250,10 +251,10 @@ func TestExchangeCancelOrderUsesCommandWAL(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
-	e.DELETE("/order/:id", ex.cancelOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": true,
@@ -268,7 +269,15 @@ func TestExchangeCancelOrderUsesCommandWAL(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&placed); err != nil {
 		t.Fatal(err)
 	}
-	response = performRequest(e, http.MethodDelete, "/order/"+placed.OrderID.String()+"?userID=1", "")
+	response = performAuthenticatedRequest(
+		t,
+		e,
+		ex,
+		1,
+		http.MethodDelete,
+		"/order/"+placed.OrderID.String()+"?userID=1",
+		"",
+	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("cancel status %d body %s", response.Code, response.Body.String())
 	}
@@ -311,7 +320,8 @@ func TestExchangeRoutesMarketsIndependently(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	token := issueTestBearerToken(t, ex, 1)
 
 	type result struct {
 		status int
@@ -321,14 +331,16 @@ func TestExchangeRoutesMarketsIndependently(t *testing.T) {
 	for _, market := range []string{"ETH", "BTC"} {
 		market := market
 		go func() {
-			response := performRequest(e, http.MethodPost, "/order", `{
+			response := performRequestWithHeaders(e, http.MethodPost, "/order", `{
 				"UserID": 1,
 				"Type": "LIMIT",
 				"Bid": true,
 				"Size": 1,
 				"Price": 9000,
 				"Market": "`+market+`"
-			}`)
+			}`, map[string]string{
+				echo.HeaderAuthorization: "Bearer " + token,
+			})
 			results <- result{status: response.Code, body: response.Body.String()}
 		}()
 	}
@@ -427,6 +439,13 @@ func newPersistedTestExchangeAt(t *testing.T, dataDir, socket string) *Exchange 
 	t.Setenv("SEQUENCER_NODE_ID", "3")
 	users := userservice.NewService(userservice.NewMemoryStore())
 	accounts := account.NewService()
+	if _, err := users.Register(context.Background(), userservice.CreateInput{
+		Username: "test_user",
+		Email:    "test-user@example.com",
+		Password: "correct-horse",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, userID := range []int64{1, 7} {
 		for _, currency := range []string{assetETH, assetBTC, assetUSDT} {
 			if _, err := accounts.EnsureAccount(context.Background(), userID, currency); err != nil {
@@ -437,7 +456,8 @@ func newPersistedTestExchangeAt(t *testing.T, dataDir, socket string) *Exchange 
 			}
 		}
 	}
-	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts)
+	authService := newHTTPTestAuthService(t, users)
+	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts, authService)
 	if err != nil {
 		t.Fatal(err)
 	}

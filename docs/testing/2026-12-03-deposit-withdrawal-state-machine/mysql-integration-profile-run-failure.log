@@ -1,0 +1,20 @@
+=== RUN   TestFundingStateMachinePersistsAndIsIdempotentInMySQL
+--- PASS: TestFundingStateMachinePersistsAndIsIdempotentInMySQL (1.61s)
+=== RUN   TestConcurrentFundingIdempotencyInMySQL
+--- PASS: TestConcurrentFundingIdempotencyInMySQL (2.10s)
+=== RUN   TestUserAndAccountDAOs
+--- PASS: TestUserAndAccountDAOs (2.84s)
+=== RUN   TestDemoWalletsCanOwnPersistentAccounts
+--- PASS: TestDemoWalletsCanOwnPersistentAccounts (0.29s)
+=== RUN   TestConcurrentReservationsNeverOverdrawInMySQL
+--- PASS: TestConcurrentReservationsNeverOverdrawInMySQL (1.82s)
+=== RUN   TestSettleTradeIsAtomicAndIdempotentInMySQL
+    integration_test.go:206: ensure account: Error 1216 (23000): Cannot add or update a child row: a foreign key constraint fails
+--- FAIL: TestSettleTradeIsAtomicAndIdempotentInMySQL (2.76s)
+=== RUN   TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields
+--- PASS: TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields (0.30s)
+=== RUN   TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery
+--- PASS: TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery (0.27s)
+FAIL
+FAIL	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	12.074s
+FAIL

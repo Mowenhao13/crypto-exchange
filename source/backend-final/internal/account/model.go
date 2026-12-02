@@ -163,6 +163,7 @@ type EntryKind string
 
 const (
 	EntryDeposit          EntryKind = "DEPOSIT"
+	EntryWithdrawal       EntryKind = "WITHDRAWAL"
 	EntryReserve          EntryKind = "RESERVE"
 	EntryRelease          EntryKind = "RELEASE"
 	EntrySettlementDebit  EntryKind = "SETTLEMENT_DEBIT"
@@ -207,4 +208,6 @@ var (
 	ErrReservationConflict = errors.New("reservation already exists with different terms")
 	ErrSettlementNotFound  = errors.New("settlement not found")
 	ErrSettlementConflict  = errors.New("settlement reference already exists with different terms")
+	ErrOperationNotFound   = errors.New("account operation not found")
+	ErrOperationConflict   = errors.New("account operation already exists with different terms")
 )

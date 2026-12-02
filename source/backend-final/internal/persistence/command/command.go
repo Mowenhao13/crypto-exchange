@@ -92,6 +92,13 @@ func (j *Journal) AppendBatch(commands []Command) ([]uint64, error) {
 	return j.log.AppendBatch(payloads)
 }
 
+// AppendEncodedBatch appends already validated command payloads in order. The
+// caller may reuse the payload buffer after this method returns because the WAL
+// copies each payload into its frame buffer synchronously.
+func (j *Journal) AppendEncodedBatch(payloads [][]byte) ([]uint64, error) {
+	return j.log.AppendBatch(payloads)
+}
+
 func (j *Journal) Replay(fn func(index uint64, cmd Command) error) error {
 	return j.ReplayFrom(0, fn)
 }
@@ -208,10 +215,33 @@ func EncodeIngress(cmd Command) ([]byte, error) {
 	return encode(cmd)
 }
 
+// EncodedSize returns the payload size for a validated command.
+func EncodedSize(cmd Command) (int, error) {
+	if err := cmd.Validate(); err != nil {
+		return 0, err
+	}
+	return encodedSize(cmd), nil
+}
+
+// AppendEncode appends a validated command payload to dst. Reusing dst avoids a
+// separate allocation for every command in a WAL batch.
+func AppendEncode(dst []byte, cmd Command) ([]byte, error) {
+	if err := cmd.Validate(); err != nil {
+		return dst, err
+	}
+	return appendEncode(dst, cmd), nil
+}
+
 func encode(cmd Command) ([]byte, error) {
+	return appendEncode(nil, cmd), nil
+}
+
+func appendEncode(dst []byte, cmd Command) []byte {
+	start := len(dst)
+	dst = append(dst, make([]byte, encodedSize(cmd))...)
+	payload := dst[start:]
+
 	marketLen := len(cmd.Market)
-	size := commandFixedSizeV2 + marketLen
-	payload := make([]byte, size)
 	payload[0] = commandVersionV2
 	payload[1] = byte(cmd.Kind)
 	binary.LittleEndian.PutUint16(payload[2:4], uint16(marketLen))
@@ -227,7 +257,11 @@ func encode(cmd Command) ([]byte, error) {
 	payload[46] = byte(cmd.TimeInForce)
 	binary.LittleEndian.PutUint64(payload[47:55], math.Float64bits(cmd.ProtectionPrice))
 	copy(payload[55:], cmd.Market)
-	return payload, nil
+	return dst
+}
+
+func encodedSize(cmd Command) int {
+	return commandFixedSizeV2 + len(cmd.Market)
 }
 
 func Decode(payload []byte) (Command, error) {

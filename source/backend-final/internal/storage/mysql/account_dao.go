@@ -65,6 +65,15 @@ type ledgerRow struct {
 	CreatedAt      int64  `db:"created_at"`
 }
 
+type accountOperationRow struct {
+	OperationID   string `db:"operation_id"`
+	Kind          string `db:"kind"`
+	ReservationID string `db:"reservation_id"`
+	UserID        int64  `db:"user_id"`
+	Currency      string `db:"currency"`
+	Amount        int64  `db:"amount"`
+}
+
 func NewAccountDAO(db *sqlx.DB) *AccountDAO {
 	return &AccountDAO{db: db}
 }
@@ -80,11 +89,29 @@ func (d *AccountDAO) EnsureAccount(ctx context.Context, userID int64, currency s
 	return d.Balance(ctx, userID, currency)
 }
 
-func (d *AccountDAO) Deposit(ctx context.Context, userID int64, currency string, amount account.Amount, createdAt int64) (account.BalanceSnapshot, error) {
+func (d *AccountDAO) CreditDeposit(
+	ctx context.Context,
+	reference string,
+	userID int64,
+	currency string,
+	amount account.Amount,
+	createdAt int64,
+) (account.BalanceSnapshot, error) {
 	var balance account.BalanceSnapshot
 	err := withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
 		current, err := getBalanceForUpdate(ctx, tx, userID, currency)
 		if err != nil {
+			return err
+		}
+		existing, err := getAccountOperationForUpdate(ctx, tx, reference)
+		if err == nil {
+			if existing.matches(string(account.EntryDeposit), "", userID, currency, int64(amount)) {
+				balance = current
+				return nil
+			}
+			return account.ErrOperationConflict
+		}
+		if !errors.Is(err, account.ErrOperationNotFound) {
 			return err
 		}
 		if current.Available > math.MaxInt64-amount {
@@ -95,8 +122,17 @@ func (d *AccountDAO) Deposit(ctx context.Context, userID int64, currency string,
 		if err := updateBalance(ctx, tx, current); err != nil {
 			return err
 		}
+		if err := insertAccountOperation(ctx, tx, accountOperationRow{
+			OperationID: reference,
+			Kind:        string(account.EntryDeposit),
+			UserID:      userID,
+			Currency:    currency,
+			Amount:      int64(amount),
+		}, createdAt); err != nil {
+			return err
+		}
 		if err := insertLedgerEntry(ctx, tx, account.LedgerEntry{
-			Reference:      "deposit",
+			Reference:      reference,
 			Kind:           account.EntryDeposit,
 			UserID:         userID,
 			Currency:       currency,
@@ -246,6 +282,175 @@ func (d *AccountDAO) ReleaseReservation(ctx context.Context, reservationID strin
 		})
 	})
 	return released, err
+}
+
+func (d *AccountDAO) SettleWithdrawal(
+	ctx context.Context,
+	reference string,
+	reservationID string,
+	createdAt int64,
+) error {
+	return withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
+		reservation, err := getReservationForUpdate(ctx, tx, reservationID)
+		if err != nil {
+			if !errors.Is(err, account.ErrReservationNotFound) {
+				return err
+			}
+			return idempotentAccountOperation(
+				ctx,
+				tx,
+				reference,
+				string(account.EntryWithdrawal),
+				reservationID,
+			)
+		}
+
+		existing, err := getAccountOperationForUpdate(ctx, tx, reference)
+		if err == nil {
+			if existing.matches(
+				string(account.EntryWithdrawal),
+				reservationID,
+				reservation.UserID,
+				reservation.Currency,
+				reservation.Amount,
+			) {
+				return nil
+			}
+			return account.ErrOperationConflict
+		}
+		if !errors.Is(err, account.ErrOperationNotFound) {
+			return err
+		}
+		if reservation.Remaining <= 0 || reservation.Remaining != reservation.Amount {
+			return account.ErrReservationConflict
+		}
+		remaining := account.Amount(reservation.Remaining)
+
+		balance, err := getBalanceForUpdate(ctx, tx, reservation.UserID, reservation.Currency)
+		if err != nil {
+			return err
+		}
+		if balance.Frozen < remaining {
+			return account.ErrInsufficientFrozen
+		}
+		balance.Frozen -= remaining
+		balance.UpdatedAt = createdAt
+		if err := updateBalance(ctx, tx, balance); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE account_reservations SET remaining = 0, updated_at = ? WHERE reservation_id = ?`,
+			createdAt, reservationID,
+		); err != nil {
+			return err
+		}
+		if err := insertAccountOperation(ctx, tx, accountOperationRow{
+			OperationID:   reference,
+			Kind:          string(account.EntryWithdrawal),
+			ReservationID: reservationID,
+			UserID:        reservation.UserID,
+			Currency:      reservation.Currency,
+			Amount:        reservation.Amount,
+		}, createdAt); err != nil {
+			return err
+		}
+		return insertLedgerEntry(ctx, tx, account.LedgerEntry{
+			Reference:     reference,
+			ReservationID: reservationID,
+			Kind:          account.EntryWithdrawal,
+			UserID:        reservation.UserID,
+			Currency:      reservation.Currency,
+			FrozenDelta:   -remaining,
+			CreatedAt:     createdAt,
+		})
+	})
+}
+
+func (d *AccountDAO) ReleaseWithdrawal(
+	ctx context.Context,
+	reference string,
+	reservationID string,
+	createdAt int64,
+) error {
+	return withTransaction(ctx, d.db, func(tx *sqlx.Tx) error {
+		reservation, err := getReservationForUpdate(ctx, tx, reservationID)
+		if err != nil {
+			if !errors.Is(err, account.ErrReservationNotFound) {
+				return err
+			}
+			return idempotentAccountOperation(
+				ctx,
+				tx,
+				reference,
+				string(account.EntryRelease),
+				reservationID,
+			)
+		}
+
+		existing, err := getAccountOperationForUpdate(ctx, tx, reference)
+		if err == nil {
+			if existing.matches(
+				string(account.EntryRelease),
+				reservationID,
+				reservation.UserID,
+				reservation.Currency,
+				reservation.Amount,
+			) {
+				return nil
+			}
+			return account.ErrOperationConflict
+		}
+		if !errors.Is(err, account.ErrOperationNotFound) {
+			return err
+		}
+		remaining := account.Amount(reservation.Remaining)
+
+		balance, err := getBalanceForUpdate(ctx, tx, reservation.UserID, reservation.Currency)
+		if err != nil {
+			return err
+		}
+		if balance.Frozen < remaining {
+			return account.ErrInsufficientFrozen
+		}
+		if balance.Available > math.MaxInt64-remaining {
+			return account.ErrAmountOverflow
+		}
+		balance.Frozen -= remaining
+		balance.Available += remaining
+		balance.UpdatedAt = createdAt
+		if err := updateBalance(ctx, tx, balance); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM account_reservations WHERE reservation_id = ?`,
+			reservationID,
+		); err != nil {
+			return err
+		}
+		if err := insertAccountOperation(ctx, tx, accountOperationRow{
+			OperationID:   reference,
+			Kind:          string(account.EntryRelease),
+			ReservationID: reservationID,
+			UserID:        reservation.UserID,
+			Currency:      reservation.Currency,
+			Amount:        reservation.Amount,
+		}, createdAt); err != nil {
+			return err
+		}
+		if reservation.Remaining == 0 {
+			return nil
+		}
+		return insertLedgerEntry(ctx, tx, account.LedgerEntry{
+			Reference:      reference,
+			ReservationID:  reservationID,
+			Kind:           account.EntryRelease,
+			UserID:         reservation.UserID,
+			Currency:       reservation.Currency,
+			AvailableDelta: remaining,
+			FrozenDelta:    -remaining,
+			CreatedAt:      createdAt,
+		})
+	})
 }
 
 func (d *AccountDAO) SettleReservation(ctx context.Context, reference, reservationID string, toUserID int64, amount account.Amount, createdAt int64) error {
@@ -636,6 +841,84 @@ func insertLedgerEntry(ctx context.Context, tx *sqlx.Tx, entry account.LedgerEnt
 		return fmt.Errorf("insert ledger entry: %w", err)
 	}
 	return nil
+}
+
+func getAccountOperationForUpdate(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	reference string,
+) (accountOperationRow, error) {
+	const query = `
+		SELECT operation_id, kind, reservation_id, user_id, currency, amount
+		FROM account_operations
+		WHERE operation_id = ?
+		FOR UPDATE`
+	var row accountOperationRow
+	if err := tx.GetContext(ctx, &row, query, reference); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return accountOperationRow{}, account.ErrOperationNotFound
+		}
+		return accountOperationRow{}, err
+	}
+	return row, nil
+}
+
+func insertAccountOperation(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	operation accountOperationRow,
+	createdAt int64,
+) error {
+	const query = `
+		INSERT INTO account_operations (
+			operation_id, kind, reservation_id, user_id, currency, amount, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?)`
+	if _, err := tx.ExecContext(ctx, query,
+		operation.OperationID,
+		operation.Kind,
+		operation.ReservationID,
+		operation.UserID,
+		operation.Currency,
+		operation.Amount,
+		createdAt,
+	); err != nil {
+		if isDuplicateEntry(err) {
+			return account.ErrOperationConflict
+		}
+		return fmt.Errorf("insert account operation: %w", err)
+	}
+	return nil
+}
+
+func idempotentAccountOperation(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	reference string,
+	kind string,
+	reservationID string,
+) error {
+	existing, err := getAccountOperationForUpdate(ctx, tx, reference)
+	if err != nil {
+		return err
+	}
+	if existing.Kind == kind && existing.ReservationID == reservationID {
+		return nil
+	}
+	return account.ErrOperationConflict
+}
+
+func (r accountOperationRow) matches(
+	kind string,
+	reservationID string,
+	userID int64,
+	currency string,
+	amount int64,
+) bool {
+	return r.Kind == kind &&
+		r.ReservationID == reservationID &&
+		r.UserID == userID &&
+		r.Currency == currency &&
+		r.Amount == amount
 }
 
 func lockSettlementBalances(ctx context.Context, tx *sqlx.Tx, reservation reservationRow, toUserID int64) (account.BalanceSnapshot, account.BalanceSnapshot, error) {

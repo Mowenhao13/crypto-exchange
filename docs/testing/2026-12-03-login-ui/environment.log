@@ -1,0 +1,9 @@
+recorded_at=2026-12-03T00:17:43,178633282+08:00
+branch=feat/auth-api-key-access-control
+commit=7f194bbf74a6a38d6cacddcb1579be924615edbd
+node=v22.22.0
+npm=10.9.4
+next=Next.js v13.5.11
+playwright=Version 1.65.2
+viewport_desktop=1440x1000
+viewport_mobile=390x844

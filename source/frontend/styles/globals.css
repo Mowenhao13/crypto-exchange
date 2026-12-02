@@ -42,3 +42,36 @@ body {
 .btn-acid {
   @apply bg-acid text-ink hover:bg-[#b6ea35];
 }
+
+.icon-btn {
+  @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-black/50 transition hover:bg-black/[0.06] hover:text-ink;
+}
+
+.auth-tab {
+  @apply flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-black/45 transition hover:text-ink;
+}
+
+.auth-tab-active {
+  @apply bg-white text-ink shadow-sm;
+}
+
+.auth-panel {
+  animation: auth-panel-in 160ms ease-out;
+}
+
+@keyframes auth-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-panel {
+    animation: none;
+  }
+}

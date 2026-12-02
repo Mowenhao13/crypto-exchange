@@ -56,6 +56,58 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAppendEncodeReusesBufferWithoutChangingPayload(t *testing.T) {
+	first := Command{
+		Kind:      KindPlaceLimit,
+		Market:    "ETH-USDT",
+		OrderID:   1,
+		UserID:    7,
+		Size:      2.5,
+		Price:     10_000,
+		Bid:       true,
+		Timestamp: 123,
+	}
+	second := Command{
+		Kind:      KindCancel,
+		Market:    "BTC-USDT",
+		OrderID:   1,
+		UserID:    7,
+		Timestamp: 124,
+	}
+
+	firstSize, err := EncodedSize(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := AppendEncode(nil, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(buffer) != firstSize {
+		t.Fatalf("encoded size = %d, want %d", len(buffer), firstSize)
+	}
+	firstPayload := buffer[:firstSize:firstSize]
+
+	buffer, err = AppendEncode(buffer, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedFirst, err := Decode(firstPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decodedFirst, first) {
+		t.Fatalf("first payload changed: %+v, want %+v", decodedFirst, first)
+	}
+	decodedSecond, err := Decode(buffer[firstSize:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decodedSecond, second) {
+		t.Fatalf("second payload = %+v, want %+v", decodedSecond, second)
+	}
+}
+
 func TestIngressCommandMayDeferTimestampAssignment(t *testing.T) {
 	command := Command{
 		Kind:      KindPlaceLimit,

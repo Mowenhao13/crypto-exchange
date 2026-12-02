@@ -1,0 +1,13 @@
+desktop_login_modal=ok
+desktop_register_modal=ok
+desktop_login_submit=ok
+session_reload_restore=ok
+logout=ok
+login_error_state=ok
+desktop_register_submit=ok
+frozen_user_interception_ui=ok
+mobile_dialog_bounds={'x': 16, 'y': 223, 'width': 358, 'height': 398}
+mobile_login_modal=ok
+mobile_register_dialog_bounds={'x': 16, 'y': 135, 'width': 358, 'height': 574}
+mobile_register_modal=ok
+playwright_result=PASS
