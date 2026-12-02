@@ -1,5 +1,11 @@
 package engine
 
+import (
+	"context"
+
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc"
+)
+
 // EventKind identifies the payload carried by an Event.
 type EventKind uint8
 
@@ -49,26 +55,85 @@ type TradeEvent struct {
 }
 
 // EventQueue is a bounded asynchronous handoff from the single-writer matching
-// core to persistence and broadcast workers. The channel element is Event, a
-// value type, so publishing never transfers ownership of an internal *Order.
+// core to persistence and broadcast workers. Event values live in an SPSC ring;
+// channels only provide blocking and wake-up signals.
 type EventQueue struct {
-	events chan Event
+	events    *spsc.Ring[Event]
+	available chan struct{}
+	space     chan struct{}
 }
 
 func NewEventQueue(capacity int) *EventQueue {
 	if capacity < 1 {
 		panic("engine: event queue capacity must be positive")
 	}
-	return &EventQueue{events: make(chan Event, capacity)}
+	return &EventQueue{
+		events:    spsc.New[Event](uint64(capacity)),
+		available: make(chan struct{}, 1),
+		space:     make(chan struct{}, 1),
+	}
 }
 
 // Publish applies backpressure when the queue is full. Callers must not mutate
-// an event after publishing it.
+// an event after publishing it. Only the matching-core goroutine may publish.
 func (q *EventQueue) Publish(event Event) {
-	q.events <- event
+	for {
+		if q.events.TryPush(event) {
+			notify(q.available)
+			return
+		}
+		<-q.space
+	}
 }
 
-// Events exposes the receive side of the value-carrying event channel.
-func (q *EventQueue) Events() <-chan Event {
-	return q.events
+// TryPublish publishes without blocking and reports whether space was available.
+func (q *EventQueue) TryPublish(event Event) bool {
+	if !q.events.TryPush(event) {
+		return false
+	}
+	notify(q.available)
+	return true
+}
+
+// Next waits for the oldest event or context cancellation. Only one goroutine
+// may consume from an EventQueue.
+func (q *EventQueue) Next(ctx context.Context) (Event, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return Event{}, false
+		}
+		if event, ok := q.TryNext(); ok {
+			return event, true
+		}
+		select {
+		case <-q.available:
+		case <-ctx.Done():
+			return Event{}, false
+		}
+	}
+}
+
+// TryNext returns the oldest event without blocking.
+func (q *EventQueue) TryNext() (Event, bool) {
+	event, ok := q.events.TryPop()
+	if !ok {
+		return Event{}, false
+	}
+	notify(q.space)
+	return event, true
+}
+
+// Len returns an upper-bound snapshot of the queued event count.
+func (q *EventQueue) Len() int {
+	return int(q.events.Len())
+}
+
+func notify(signal chan struct{}) {
+	select {
+	case signal <- struct{}{}:
+	default:
+	}
 }

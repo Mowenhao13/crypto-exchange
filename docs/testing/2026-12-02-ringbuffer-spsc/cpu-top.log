@@ -1,0 +1,49 @@
+File: engine.test
+Build ID: 5676feac1c571e732da4ce8ea36f6ee9dfc55115
+Type: cpu
+Time: 2026-12-02 22:54:33 CST
+Duration: 7.24s, Total samples = 13.89s (191.83%)
+Showing nodes accounting for 12.28s, 88.41% of 13.89s total
+Dropped 130 nodes (cum <= 0.07s)
+Showing top 40 nodes out of 92
+      flat  flat%   sum%        cum   cum%
+     3.91s 28.15% 28.15%      3.91s 28.15%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.(*Ring[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).TryPop
+     2.11s 15.19% 43.34%      2.11s 15.19%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.(*Ring[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).TryPush (inline)
+     1.14s  8.21% 51.55%      5.08s 36.57%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*EventQueue).TryNext
+     0.68s  4.90% 56.44%      3.90s 28.08%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).emitOrderState
+     0.60s  4.32% 60.76%      5.94s 42.76%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*EventQueue).Next
+     0.39s  2.81% 63.57%      2.95s 21.24%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).publish
+     0.30s  2.16% 65.73%      4.28s 30.81%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+     0.28s  2.02% 67.75%      0.28s  2.02%  sync/atomic.(*Int32).Add (inline)
+     0.23s  1.66% 69.40%      0.23s  1.66%  runtime.futex
+     0.20s  1.44% 70.84%      2.56s 18.43%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*EventQueue).Publish
+     0.18s  1.30% 72.14%      0.18s  1.30%  aeshashbody
+     0.18s  1.30% 73.43%      0.18s  1.30%  internal/sync.(*Mutex).Lock (inline)
+     0.17s  1.22% 74.66%      0.17s  1.22%  internal/sync.(*Mutex).Unlock (inline)
+     0.15s  1.08% 75.74%      0.27s  1.94%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.snapshotOrderWithStatus (inline)
+     0.13s  0.94% 76.67%      0.13s  0.94%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.normalizeShard (inline)
+     0.12s  0.86% 77.54%      0.12s  0.86%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.snapshotOrder (inline)
+     0.11s  0.79% 78.33%      0.36s  2.59%  runtime.mallocgcSmallScanNoHeader
+     0.10s  0.72% 79.05%      0.20s  1.44%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.alignedToStep
+     0.10s  0.72% 79.77%      0.10s  0.72%  runtime.memhash64
+     0.09s  0.65% 80.42%      0.10s  0.72%  context.(*cancelCtx).Err
+     0.09s  0.65% 81.07%      2.19s 15.77%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).cancelLocked
+     0.09s  0.65% 81.71%      0.09s  0.65%  internal/chacha8rand.block
+     0.08s  0.58% 82.29%      2.67s 19.22%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).CancelOrderByIDAt
+     0.08s  0.58% 82.87%      0.21s  1.51%  runtime.chansend
+     0.08s  0.58% 83.44%      0.14s  1.01%  runtime.lock2
+     0.08s  0.58% 84.02%      0.08s  0.58%  runtime.usleep
+     0.07s   0.5% 84.52%      0.17s  1.22%  runtime.rand
+     0.06s  0.43% 84.95%      0.08s  0.58%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*OrderPool).Release
+     0.06s  0.43% 85.39%      0.55s  3.96%  internal/runtime/maps.(*Map).Delete
+     0.06s  0.43% 85.82%      0.28s  2.02%  runtime.selectnbsend
+     0.04s  0.29% 86.11%      0.20s  1.44%  internal/runtime/maps.(*Map).deleteSmall
+     0.04s  0.29% 86.39%      0.26s  1.87%  runtime.mapassign
+     0.04s  0.29% 86.68%      0.18s  1.30%  runtime.stealWork
+     0.04s  0.29% 86.97%      0.08s  0.58%  runtime.unlock2
+     0.04s  0.29% 87.26%      0.32s  2.30%  sync.(*RWMutex).Lock
+     0.04s  0.29% 87.54%      0.39s  2.81%  sync.(*RWMutex).Unlock
+     0.03s  0.22% 87.76%      0.20s  1.44%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*OrderPool).Acquire
+     0.03s  0.22% 87.98%      5.97s 42.98%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.BenchmarkOrderbookEventQueuePool.func1
+     0.03s  0.22% 88.19%      0.42s  3.02%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewLimit (inline)
+     0.03s  0.22% 88.41%      0.12s  0.86%  internal/runtime/maps.(*Map).putSlotSmall

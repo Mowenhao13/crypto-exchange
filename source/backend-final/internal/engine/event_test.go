@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -49,16 +51,37 @@ func TestEventQueueCarriesStructValues(t *testing.T) {
 	}
 
 	queue.Publish(event)
-	received := <-queue.Events()
+	received := mustNextEvent(t, queue)
 	assert(t, received.Sequence, event.Sequence)
 	assert(t, received.Order.Order.ID, OrderID(7))
+}
 
-	channelType := reflect.TypeOf(queue.Events())
-	if channelType.Kind() != reflect.Chan || channelType.Elem().Kind() != reflect.Struct {
-		t.Fatalf("event queue must be a channel of struct values, got %s", channelType)
+func TestEventQueueTryPublishReportsFull(t *testing.T) {
+	queue := NewEventQueue(1)
+	first := Event{Sequence: 1}
+	second := Event{Sequence: 2}
+
+	if !queue.TryPublish(first) {
+		t.Fatal("first event was rejected")
 	}
-	if channelType.Elem() != reflect.TypeOf(Event{}) {
-		t.Fatalf("event queue carries %s, want %s", channelType.Elem(), reflect.TypeOf(Event{}))
+	if queue.TryPublish(second) {
+		t.Fatal("full queue accepted an event")
+	}
+	if got := mustNextEvent(t, queue); got.Sequence != first.Sequence {
+		t.Fatalf("first event sequence = %d, want %d", got.Sequence, first.Sequence)
+	}
+	if !queue.TryPublish(second) {
+		t.Fatal("queue rejected an event after space became available")
+	}
+}
+
+func TestEventQueueNextHonorsCanceledContext(t *testing.T) {
+	queue := NewEventQueue(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, ok := queue.Next(ctx); ok {
+		t.Fatal("canceled context returned an event")
 	}
 }
 
@@ -89,8 +112,8 @@ func TestOrderbookEmitsOrderedTradeAndStateEvents(t *testing.T) {
 
 	ask := NewOrderWithID(1, 10, 10, false, 100)
 	placeLimit(t, ob, 10_000, ask)
-	accepted := <-queue.Events()
-	opened := <-queue.Events()
+	accepted := mustNextEvent(t, queue)
+	opened := mustNextEvent(t, queue)
 
 	assert(t, accepted.Sequence, uint64(1))
 	assert(t, accepted.Kind, EventKindOrderState)
@@ -105,10 +128,10 @@ func TestOrderbookEmitsOrderedTradeAndStateEvents(t *testing.T) {
 	}
 	assert(t, len(trades), 1)
 
-	bidAccepted := <-queue.Events()
-	trade := <-queue.Events()
-	makerState := <-queue.Events()
-	bidFinal := <-queue.Events()
+	bidAccepted := mustNextEvent(t, queue)
+	trade := mustNextEvent(t, queue)
+	makerState := mustNextEvent(t, queue)
+	bidFinal := mustNextEvent(t, queue)
 
 	assert(t, bidAccepted.Sequence, uint64(3))
 	assert(t, bidAccepted.Order.Order.Status, OrderStatusAccepted)
@@ -133,13 +156,13 @@ func TestCancelOrderEmitsCanceledState(t *testing.T) {
 
 	order := NewOrderWithID(1, 10, 5, true, 100)
 	placeLimit(t, ob, 9_000, order)
-	<-queue.Events()
-	<-queue.Events()
+	mustNextEvent(t, queue)
+	mustNextEvent(t, queue)
 
 	if err := ob.CancelOrderByID(order.ID); err != nil {
 		t.Fatal(err)
 	}
-	event := <-queue.Events()
+	event := mustNextEvent(t, queue)
 	assert(t, event.Kind, EventKindOrderState)
 	assert(t, event.Order.Order.ID, order.ID)
 	assert(t, event.Order.Order.Price, 9_000.0)
@@ -151,8 +174,8 @@ func TestMarketOrderEmitsExpiredFinalState(t *testing.T) {
 	ob := NewOrderbookWithEventQueue("ETH-USDT", queue)
 
 	placeLimit(t, ob, 10_000, NewOrderWithID(1, 10, 1, false, 100))
-	<-queue.Events()
-	<-queue.Events()
+	mustNextEvent(t, queue)
+	mustNextEvent(t, queue)
 
 	market := NewOrderWithID(2, 20, 3, true, 200)
 	_, err := ob.PlaceMarketOrder(market)
@@ -162,7 +185,7 @@ func TestMarketOrderEmitsExpiredFinalState(t *testing.T) {
 
 	var final OrderStateEvent
 	for i := 0; i < 4; i++ {
-		event := <-queue.Events()
+		event := mustNextEvent(t, queue)
 		if event.Kind == EventKindOrderState && event.Order.Order.ID == market.ID && event.Order.Order.Status == OrderStatusExpired {
 			final = event.Order
 		}
@@ -188,8 +211,8 @@ func TestPublishedEventsSurviveOrderPoolReuse(t *testing.T) {
 	}
 
 	placeLimit(t, ob, 10_000, maker)
-	<-queue.Events()
-	<-queue.Events()
+	mustNextEvent(t, queue)
+	mustNextEvent(t, queue)
 
 	trades, err := ob.PlaceMarketOrder(taker)
 	if err != nil {
@@ -200,7 +223,7 @@ func TestPublishedEventsSurviveOrderPoolReuse(t *testing.T) {
 
 	var publishedTrade Event
 	for i := 0; i < 4; i++ {
-		event := <-queue.Events()
+		event := mustNextEvent(t, queue)
 		if event.Kind == EventKindTrade {
 			publishedTrade = event
 		}
@@ -238,20 +261,19 @@ func TestOrderbookPoolConcurrentEventIsolation(t *testing.T) {
 
 	var consumed uint64
 	var invalid uint64
-	stop := make(chan struct{})
+	consumerCtx, stopConsumer := context.WithCancel(context.Background())
 	var consumer sync.WaitGroup
 	consumer.Add(1)
 	go func() {
 		defer consumer.Done()
 		for {
-			select {
-			case event := <-queue.Events():
-				atomic.AddUint64(&consumed, 1)
-				if event.Sequence == 0 || event.Market != "ETH-USDT" {
-					atomic.AddUint64(&invalid, 1)
-				}
-			case <-stop:
+			event, ok := queue.Next(consumerCtx)
+			if !ok {
 				return
+			}
+			atomic.AddUint64(&consumed, 1)
+			if event.Sequence == 0 || event.Market != "ETH-USDT" {
+				atomic.AddUint64(&invalid, 1)
 			}
 		}
 	}()
@@ -287,10 +309,13 @@ func TestOrderbookPoolConcurrentEventIsolation(t *testing.T) {
 	}
 
 	producers.Wait()
-	close(stop)
+	stopConsumer()
 	consumer.Wait()
-	for len(queue.events) > 0 {
-		event := <-queue.Events()
+	for {
+		event, ok := queue.TryNext()
+		if !ok {
+			break
+		}
 		atomic.AddUint64(&consumed, 1)
 		if event.Sequence == 0 || event.Market != "ETH-USDT" {
 			atomic.AddUint64(&invalid, 1)
@@ -306,14 +331,12 @@ func BenchmarkOrderbookEventQueuePool(b *testing.B) {
 	ob := NewOrderbookWithEventQueue("ETH-USDT", queue)
 	pool := NewOrderPool(1, 1)
 
-	done := make(chan struct{})
+	consumerCtx, stopConsumer := context.WithCancel(context.Background())
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
 		for {
-			select {
-			case <-queue.Events():
-			case <-done:
+			if _, ok := queue.Next(consumerCtx); !ok {
 				return
 			}
 		}
@@ -338,8 +361,20 @@ func BenchmarkOrderbookEventQueuePool(b *testing.B) {
 		}
 	}
 	b.StopTimer()
-	close(done)
+	stopConsumer()
 	<-drained
+}
+
+func mustNextEvent(t *testing.T, queue *EventQueue) Event {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	event, ok := queue.Next(ctx)
+	if !ok {
+		t.Fatal("event queue returned no event")
+	}
+	return event
 }
 
 func assertValueOnlyType(t *testing.T, typ reflect.Type, seen map[reflect.Type]bool) {
