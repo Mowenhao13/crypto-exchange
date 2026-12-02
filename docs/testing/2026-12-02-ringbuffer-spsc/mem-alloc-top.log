@@ -1,0 +1,17 @@
+File: engine.test
+Build ID: 5676feac1c571e732da4ce8ea36f6ee9dfc55115
+Type: alloc_space
+Time: 2026-12-02 22:54:40 CST
+Showing nodes accounting for 390.62MB, 98.83% of 395.23MB total
+Dropped 33 nodes (cum <= 1.98MB)
+      flat  flat%   sum%        cum   cum%
+  376.52MB 95.27% 95.27%   376.52MB 95.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewLimit (inline)
+   11.58MB  2.93% 98.20%    11.58MB  2.93%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.New[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }] (inline)
+    2.52MB  0.64% 98.83%     2.52MB  0.64%  runtime.mallocgc
+         0     0% 98.83%   376.52MB 95.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0% 98.83%   388.10MB 98.20%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.BenchmarkOrderbookEventQueuePool
+         0     0% 98.83%    11.58MB  2.93%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewEventQueue
+         0     0% 98.83%     2.52MB  0.64%  runtime.newobject
+         0     0% 98.83%   385.38MB 97.51%  testing.(*B).launch
+         0     0% 98.83%     2.72MB  0.69%  testing.(*B).run1.func1
+         0     0% 98.83%   388.60MB 98.32%  testing.(*B).runN

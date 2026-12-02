@@ -569,11 +569,10 @@ func assertCommandTerms(t *testing.T, command Command) {
 func drainEngineEvents(queue *engine.EventQueue) []engine.Event {
 	events := make([]engine.Event, 0)
 	for {
-		select {
-		case event := <-queue.Events():
-			events = append(events, event)
-		default:
+		event, ok := queue.TryNext()
+		if !ok {
 			return events
 		}
+		events = append(events, event)
 	}
 }

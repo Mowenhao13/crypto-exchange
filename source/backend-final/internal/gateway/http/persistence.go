@@ -365,34 +365,31 @@ func pumpEvents(
 	orderIDs *engine.OrderIDSequencer,
 ) {
 	for {
-		select {
-		case <-ctx.Done():
+		event, ok := queue.Next(ctx)
+		if !ok {
 			return
-		case event := <-queue.Events():
-			batch := []engine.Event{event}
-			for len(batch) < 64 {
-				select {
-				case next := <-queue.Events():
-					batch = append(batch, next)
-				default:
-					goto persist
-				}
+		}
+		batch := []engine.Event{event}
+		for len(batch) < 64 {
+			next, ok := queue.TryNext()
+			if !ok {
+				break
 			}
-		persist:
-			if !assignTradeIDs(ctx, market, batch, orderIDs) {
+			batch = append(batch, next)
+		}
+		if !assignTradeIDs(ctx, market, batch, orderIDs) {
+			return
+		}
+		for {
+			if _, err := outbox.AppendBatch(batch); err == nil {
+				break
+			} else {
+				logrus.WithError(err).WithField("market", market).Error("persist matching events")
+			}
+			select {
+			case <-ctx.Done():
 				return
-			}
-			for {
-				if _, err := outbox.AppendBatch(batch); err == nil {
-					break
-				} else {
-					logrus.WithError(err).WithField("market", market).Error("persist matching events")
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(100 * time.Millisecond):
-				}
+			case <-time.After(100 * time.Millisecond):
 			}
 		}
 	}

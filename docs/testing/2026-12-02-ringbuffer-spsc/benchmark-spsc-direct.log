@@ -1,0 +1,13 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkTryPushTryPop-32    	23586770	        50.86 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTryPushTryPop-32    	21083715	        50.61 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTryPushTryPop-32    	23298398	        51.49 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTryPushTryPop-32    	23627322	        50.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTryPushTryPop-32    	21412338	        51.53 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc	6.064s

@@ -250,7 +250,7 @@ func TestOrderbookEventsPersistThroughOutbox(t *testing.T) {
 	if _, err := orderbook.PlaceLimitOrder(9_000, ask); err != nil {
 		t.Fatal(err)
 	}
-	firstBatch := []engine.Event{<-queue.Events(), <-queue.Events()}
+	firstBatch := []engine.Event{mustNextEngineEvent(t, queue), mustNextEngineEvent(t, queue)}
 	if _, err := outbox.AppendBatch(firstBatch); err != nil {
 		t.Fatal(err)
 	}
@@ -260,10 +260,10 @@ func TestOrderbookEventsPersistThroughOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	secondBatch := []engine.Event{
-		<-queue.Events(),
-		<-queue.Events(),
-		<-queue.Events(),
-		<-queue.Events(),
+		mustNextEngineEvent(t, queue),
+		mustNextEngineEvent(t, queue),
+		mustNextEngineEvent(t, queue),
+		mustNextEngineEvent(t, queue),
 	}
 	for i := range secondBatch {
 		if secondBatch[i].Kind == engine.EventKindTrade {
@@ -298,6 +298,18 @@ func TestOrderbookEventsPersistThroughOutbox(t *testing.T) {
 	if records[3].Event.Trade.AskOrder.ID != ask.ID || records[3].Event.Trade.BidOrder.ID != bid.ID {
 		t.Fatalf("unexpected trade sides: %+v", records[3].Event.Trade)
 	}
+}
+
+func mustNextEngineEvent(t *testing.T, queue *engine.EventQueue) engine.Event {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	event, ok := queue.Next(ctx)
+	if !ok {
+		t.Fatal("event queue returned no event")
+	}
+	return event
 }
 
 func TestOutboxHandlerFailureDoesNotAdvanceCursor(t *testing.T) {

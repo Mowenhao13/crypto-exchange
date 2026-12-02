@@ -1,0 +1,13 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkOrderbookEventQueuePool-32    	  849087	      1231 ns/op	      64 B/op	       1 allocs/op
+BenchmarkOrderbookEventQueuePool-32    	  834678	      1264 ns/op	      64 B/op	       1 allocs/op
+BenchmarkOrderbookEventQueuePool-32    	  857552	      1306 ns/op	      64 B/op	       1 allocs/op
+BenchmarkOrderbookEventQueuePool-32    	 1000000	      1280 ns/op	      64 B/op	       1 allocs/op
+BenchmarkOrderbookEventQueuePool-32    	 1000000	      1262 ns/op	      64 B/op	       1 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	5.866s
