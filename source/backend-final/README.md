@@ -16,7 +16,9 @@ The main goal is to trade ERC20 tokens from our Ganache sandboxed environment.
 cmd/exchange           # current integrated demo entry point
 internal/account       # exact balances, reservations, settlement, and ledger
 internal/auth          # JWT sessions, API keys, permissions, and active-user checks
+internal/custody       # replaceable custody adapter and local mock provider
 internal/engine        # in-memory order book and matching core
+internal/funding       # deposit/withdrawal request state machine and recovery
 internal/gateway/http  # REST API and exchange orchestration
 internal/messaging/kafka # TradeEvent dispatcher, consumers, DLQ, lag monitor
 internal/simulator     # HTTP client, market maker, and load-driving demo tools
@@ -54,6 +56,21 @@ curl -X POST http://localhost:3002/users/1/accounts/usdt/deposit \
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:3002/users/1/accounts
 
+curl -X POST http://localhost:3002/users/1/deposits \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: deposit-1' \
+  -d '{"currency":"USDT","amount":"1000000","network":"MOCK"}'
+
+curl -X POST http://localhost:3002/users/1/withdrawals \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: withdrawal-1' \
+  -d '{"currency":"USDT","amount":"250000","network":"MOCK","destination":"mock-wallet-1"}'
+
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3002/users/1/funding
+
 curl -X POST http://localhost:3002/api-keys \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
@@ -66,12 +83,15 @@ curl -X DELETE http://localhost:3002/order/123 \
 ```
 
 `amount` is a string expressed in the asset's smallest unit. HTTP amounts are
-encoded as strings so clients do not lose precision. The deposit endpoint is a
-permissioned demo funding path and still must not be exposed to an untrusted
-network. Limit and market orders freeze the required base or quote asset before
-matching. Market orders are immediate-or-cancel: available depth is consumed,
-then any remainder expires and its unused reservation is released. Market orders
-use a default 500 bps protection price unless the request supplies an explicit
+encoded as strings so clients do not lose precision. Deposit and withdrawal
+requests use a persisted state machine, idempotency keys, and a replaceable
+custody adapter. The legacy deposit endpoint remains as a compatibility wrapper
+around the same state machine. All funding routes require JWT or API key
+authentication. See `docs/business/user/deposit_withdrawal_state_machine.md`.
+Limit and market orders freeze the required base or quote asset before matching.
+Market orders are immediate-or-cancel: available depth is consumed, then any
+remainder expires and its unused reservation is released. Market orders use a
+default 500 bps protection price unless the request supplies an explicit
 `ProtectionPrice`. Market buys can use `"QuantityUnit": "QUOTE"` to spend a quote
 budget. Limit orders support `GTC`, `IOC`, and `FOK` through `"TimeInForce"`.
 Canceling an order removes it from the book and unfreezes its remaining
@@ -98,12 +118,14 @@ as SHA-256 digests. API key management requires a login session and the
 
 - `account:read`
 - `account:deposit`
+- `account:withdraw`
 - `order:read`
 - `order:write`
 
-An omitted `permissions` field grants all four API-key permissions. Account and
-order routes re-check the user's current `ACTIVE` status on every request, so an
-existing JWT or API key stops working immediately after the user is frozen.
+An omitted `permissions` field grants all API-key permissions. Account, funding,
+and order routes re-check the user's current `ACTIVE` status on every request,
+so an existing JWT or API key stops working immediately after the user is
+frozen.
 
 The authenticated principal is authoritative. A request body or path containing
 another user's ID is rejected with `403`; clients do not need to send `UserID`

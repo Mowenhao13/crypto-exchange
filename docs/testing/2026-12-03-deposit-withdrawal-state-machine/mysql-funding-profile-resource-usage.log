@@ -1,0 +1,23 @@
+	Command being timed: "go test -count=1 -v -race -tags=integration -run ^(TestFundingStateMachinePersistsAndIsIdempotentInMySQL|TestConcurrentFundingIdempotencyInMySQL)$ -cpuprofile=../../docs/testing/2026-12-03-deposit-withdrawal-state-machine/profiles/mysql-integration-cpu.pprof -memprofile=../../docs/testing/2026-12-03-deposit-withdrawal-state-machine/profiles/mysql-integration-mem.pprof ./internal/storage/mysql"
+	User time (seconds): 4.46
+	System time (seconds): 0.69
+	Percent of CPU this job got: 95%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:05.38
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 172236
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 8
+	Minor (reclaiming a frame) page faults: 50465
+	Voluntary context switches: 11714
+	Involuntary context switches: 66
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 24680
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

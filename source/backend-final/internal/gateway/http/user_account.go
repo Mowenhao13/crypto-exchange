@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/labstack/echo/v4"
 )
@@ -118,12 +119,25 @@ func (ex *Exchange) handleDeposit(c echo.Context) error {
 	if err != nil || amount <= 0 {
 		return c.JSON(http.StatusBadRequest, APIError{Error: account.ErrInvalidAmount.Error()})
 	}
-	currency := strings.ToUpper(strings.TrimSpace(c.Param("currency")))
-	if _, err := ex.accounts.EnsureAccount(c.Request().Context(), userID, currency); err != nil {
-		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
+
+	fundingRequest, err := ex.funding.Deposit(c.Request().Context(), funding.DepositInput{
+		UserID:         userID,
+		Currency:       c.Param("currency"),
+		Amount:         amount,
+		IdempotencyKey: idempotencyKey(c),
+	})
+	if err != nil {
+		return c.JSON(fundingHTTPStatus(err), APIError{Error: err.Error()})
+	}
+	if fundingRequest.Status != funding.StatusCompleted {
+		return c.JSON(http.StatusAccepted, newFundingResponse(fundingRequest))
 	}
 
-	balance, err := ex.accounts.Deposit(c.Request().Context(), userID, currency, account.Amount(amount))
+	balance, err := ex.accounts.Balance(
+		c.Request().Context(),
+		userID,
+		fundingRequest.Currency,
+	)
 	if err != nil {
 		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
 	}

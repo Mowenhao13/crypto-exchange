@@ -11,6 +11,8 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/labstack/echo/v4"
 )
@@ -147,10 +149,20 @@ func TestDepositRejectsInvalidAmount(t *testing.T) {
 func newUserAccountTestExchange(t *testing.T) *Exchange {
 	t.Helper()
 	users := userservice.NewService(userservice.NewMemoryStore())
+	accounts := account.NewService()
+	fundingService, err := funding.NewService(
+		funding.NewMemoryStore(),
+		accounts,
+		custody.NewMock(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &Exchange{
 		users:       users,
-		accounts:    account.NewService(),
+		accounts:    accounts,
 		authService: newHTTPTestAuthService(t, users),
+		funding:     fundingService,
 	}
 }
 
@@ -190,11 +202,27 @@ func performAuthenticatedRequest(
 	target string,
 	body string,
 ) *httptest.ResponseRecorder {
+	return performAuthenticatedRequestWithHeaders(t, e, ex, userID, method, target, body, nil)
+}
+
+func performAuthenticatedRequestWithHeaders(
+	t *testing.T,
+	e *echo.Echo,
+	ex *Exchange,
+	userID int64,
+	method string,
+	target string,
+	body string,
+	headers map[string]string,
+) *httptest.ResponseRecorder {
 	t.Helper()
 	token := issueTestBearerToken(t, ex, userID)
-	return performRequestWithHeaders(e, method, target, body, map[string]string{
-		echo.HeaderAuthorization: "Bearer " + token,
-	})
+	requestHeaders := make(map[string]string, len(headers)+1)
+	for name, value := range headers {
+		requestHeaders[name] = value
+	}
+	requestHeaders[echo.HeaderAuthorization] = "Bearer " + token
+	return performRequestWithHeaders(e, method, target, body, requestHeaders)
 }
 
 func issueTestBearerToken(t *testing.T, ex *Exchange, userID int64) string {

@@ -16,7 +16,9 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
@@ -86,6 +88,7 @@ func StartServer(
 	users *userservice.Service,
 	accounts *account.Service,
 	authService *auth.Service,
+	fundingService *funding.Service,
 	publishers ...kafka.EventPublisher,
 ) {
 	e := echo.New()
@@ -102,6 +105,7 @@ func StartServer(
 			echo.HeaderContentType,
 			echo.HeaderAuthorization,
 			"X-API-Key",
+			idempotencyHeader,
 		},
 	}))
 
@@ -113,6 +117,9 @@ func StartServer(
 	ex, err := NewExchange(exchangePrivateKey, client, users, accounts, authService, publishers...)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if fundingService != nil {
+		ex.funding = fundingService
 	}
 
 	ex.registerUser("829e924fdf021ba3dbbc4225edfece9aca04b929d6e75613329ca6f1d31c0bb4", 8)
@@ -138,6 +145,16 @@ func (ex *Exchange) registerRoutes(e *echo.Echo) {
 	e.POST(
 		"/users/:userID/accounts/:currency/deposit",
 		ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit),
+	)
+	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST(
+		"/users/:userID/withdrawals",
+		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+	)
+	e.GET("/users/:userID/funding", ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests))
+	e.GET(
+		"/users/:userID/funding/:requestID",
+		ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest),
 	)
 
 	e.GET("/trades/:market", ex.handleGetTrades)
@@ -201,6 +218,7 @@ type Exchange struct {
 	users        *userservice.Service
 	accounts     *account.Service
 	authService  *auth.Service
+	funding      *funding.Service
 	runtime      *exchangeRuntime
 }
 
@@ -220,6 +238,14 @@ func NewExchange(
 		return nil, err
 	}
 	orderIDs, err := engine.NewOrderIDSequencer(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	fundingService, err := funding.NewService(
+		funding.NewMemoryStore(),
+		accounts,
+		custody.NewMock(),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -249,6 +275,7 @@ func NewExchange(
 		users:        users,
 		accounts:     accounts,
 		authService:  authService,
+		funding:      fundingService,
 		runtime:      runtime,
 	}
 	if err := runtime.startIngest(exchangeDataDir(), exchange); err != nil {

@@ -11,11 +11,12 @@ import (
 type Permission string
 
 const (
-	PermissionAccountRead    Permission = "account:read"
-	PermissionAccountDeposit Permission = "account:deposit"
-	PermissionOrderRead      Permission = "order:read"
-	PermissionOrderWrite     Permission = "order:write"
-	PermissionAPIKeyManage   Permission = "api-key:manage"
+	PermissionAccountRead     Permission = "account:read"
+	PermissionAccountDeposit  Permission = "account:deposit"
+	PermissionAccountWithdraw Permission = "account:withdraw"
+	PermissionOrderRead       Permission = "order:read"
+	PermissionOrderWrite      Permission = "order:write"
+	PermissionAPIKeyManage    Permission = "api-key:manage"
 )
 
 const (
@@ -26,6 +27,7 @@ const (
 var apiKeyPermissionCatalog = []Permission{
 	PermissionAccountRead,
 	PermissionAccountDeposit,
+	PermissionAccountWithdraw,
 	PermissionOrderRead,
 	PermissionOrderWrite,
 }

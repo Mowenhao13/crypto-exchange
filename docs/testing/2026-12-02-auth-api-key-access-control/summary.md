@@ -6,6 +6,7 @@
 - API key create, list, authenticate, revoke, one-time secret exposure, and
   SHA-256 digest storage.
 - Account/order permission enforcement.
+- Funding route authentication, ownership checks, and withdrawal scope.
 - Authenticated principal ownership checks.
 - Immediate rejection of frozen users for both JWT and API keys.
 - MySQL migration and query-plan verification for API keys.
@@ -31,9 +32,9 @@ go test -race -count=1 -v ./...
 ```
 
 - Result: PASS.
-- Wall time: 45.95 s.
-- CPU utilization: 217%.
-- Maximum RSS: 240,024 KiB.
+- Wall time: 53.61 s.
+- CPU utilization: 216%.
+- Maximum RSS: 244,084 KiB.
 - No race reports, crashes, or deadlocks.
 - Log: `race-tests.log`.
 
@@ -46,9 +47,10 @@ go test -race -tags=integration -count=1 -v ./internal/storage/mysql
 ```
 
 - Result: PASS.
-- Wall time: 12.50 s.
-- CPU utilization: 82%.
-- Maximum RSS: 145,112 KiB.
+- Wall time: 16.03 s.
+- CPU utilization: 81%.
+- Maximum RSS: 147,476 KiB.
+- Includes the merged deposit/withdrawal state-machine tests.
 - API key primary-key lookup uses `PRIMARY`.
 - API key owner/list query uses `idx_api_keys_user_created`.
 - API key IDs use the case-sensitive `ascii_bin` collation.
@@ -68,12 +70,12 @@ GOMAXPROCS=4 go test -run '^$' \
 
 | Benchmark | Latency | Allocations |
 | --- | ---: | ---: |
-| JWT session, serial | 17,473 ns/op | 3,672 B/op, 52 allocs/op |
-| JWT session, parallel | 6,047 ns/op | 3,672 B/op, 52 allocs/op |
-| API key, serial | 1,053 ns/op | 64 B/op, 2 allocs/op |
-| API key, parallel | 332.4 ns/op | 64 B/op, 2 allocs/op |
+| JWT session, serial | 17,974 ns/op | 3,768 B/op, 53 allocs/op |
+| JWT session, parallel | 5,977 ns/op | 3,768 B/op, 53 allocs/op |
+| API key, serial | 1,034 ns/op | 64 B/op, 2 allocs/op |
+| API key, parallel | 352.7 ns/op | 64 B/op, 2 allocs/op |
 
-Benchmark wall time was 12.65 s with a 12,880 KiB maximum RSS. Heap stayed
+Benchmark wall time was 12.88 s with a 12,960 KiB maximum RSS. Heap stayed
 around 1-4 MiB during the run; GC completed normally and no swap was used.
 
 Profiles:
@@ -87,8 +89,8 @@ Profiles:
 
 ## Performance Analysis
 
-- The API key path is about 16.6x faster than serial JWT authentication and
-  allocates about 57x fewer bytes per request. API keys should be preferred for
+- The API key path is about 17.4x faster than serial JWT authentication and
+  allocates about 59x fewer bytes per request. API keys should be preferred for
   machine and high-frequency trading clients; JWT remains appropriate for
   interactive sessions.
 - Replacing per-request permission map construction with allocation-free

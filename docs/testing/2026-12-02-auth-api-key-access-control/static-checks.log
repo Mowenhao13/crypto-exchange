@@ -1,4 +1,4 @@
-recorded_at=2026-12-03T00:08:17,622921858+08:00
+recorded_at=2026-12-03T00:23:12,819559743+08:00
 
 --- go vet ./... ---
 
@@ -16,7 +16,9 @@ ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account
 ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture	(cached)
 ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth	(cached)
 ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing	(cached)
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody	(cached)
 ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	(cached)
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding	(cached)
 ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	(cached)
 ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka	(cached)
 ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command	(cached)

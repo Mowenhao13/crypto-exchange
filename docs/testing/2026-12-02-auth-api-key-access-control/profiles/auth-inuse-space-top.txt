@@ -1,7 +1,7 @@
 File: crypto-exchange-auth-bench.test
-Build ID: 27f81b36905a531e7391ba67541cc75ad0ec3a6e
+Build ID: 2b13f97b93c8f80a4e21d260c950e8396dfd48e1
 Type: inuse_space
-Time: 2026-12-03 00:01:14 CST
+Time: 2026-12-03 00:22:55 CST
 Showing nodes accounting for 513kB, 100% of 513kB total
       flat  flat%   sum%        cum   cum%
      513kB   100%   100%      513kB   100%  runtime.mallocgc

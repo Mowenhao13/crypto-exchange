@@ -81,6 +81,7 @@ credentials.
 | --- | --- |
 | `account:read` | Read the current user's profile and balances |
 | `account:deposit` | Deposit demo funds into the current user's account |
+| `account:withdraw` | Initiate withdrawals from the current user's account |
 | `order:read` | Read the current user's open orders |
 | `order:write` | Place and cancel orders |
 | `api-key:manage` | Create, list, and revoke API keys; session-only |

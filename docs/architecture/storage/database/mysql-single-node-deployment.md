@@ -110,7 +110,10 @@ source/backend-final/internal/storage/mysql/migrations/
 - `user_assets`：多币种可用余额与冻结余额。
 - `account_reservations`：订单资金预冻结。
 - `account_settlements`：成交结算幂等键。
+- `account_operations`：充值、提现成功和提现补偿的账户操作幂等键。
 - `trade_settlements`：双边成交结算幂等键和两侧预冻结记录。
+- `funding_requests`：充值/提现请求、外部托管引用和当前状态。
+- `funding_request_events`：资金请求状态迁移审计流水。
 - `ledger_entries`：只追加的资金流水。
 - `user_trades`：用户成交明细，按 `user_id + order_id` 查询，按 `trade_id`
   关联 ClickHouse 公共市场成交表。

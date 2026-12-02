@@ -12,7 +12,7 @@
    Collecting build traces ...
 
 Route (pages)                              Size     First Load JS
-┌ ○ / (505 ms)                             84.6 kB         197 kB
+┌ ○ / (493 ms)                             84.6 kB         197 kB
 ├   /_app                                  0 B             113 kB
 └ ○ /404                                   180 B           113 kB
 + First Load JS shared by all              117 kB
