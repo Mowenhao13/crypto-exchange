@@ -1,0 +1,21 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkMarketTradeQueries
+    market_trade_benchmark_test.go:53: building MySQL benchmark: rows=20000000 chunk_rows=1000000
+    market_trade_benchmark_test.go:53: helper tables ready in 10.378s
+    market_trade_benchmark_test.go:53: loaded 1000000/20000000 rows in 17s
+    market_trade_benchmark_test.go:53: loaded 11000000/20000000 rows in 2m44s
+    market_trade_benchmark_test.go:53: loaded 20000000/20000000 rows in 5m20s
+    market_trade_benchmark_test.go:53: data load complete in 5m20s
+    market_trade_benchmark_test.go:53: covering index complete in 3m35s
+    market_trade_benchmark_test.go:53: table ready: rows=19352985 data=2336.00 MiB index=1047.98 MiB
+BenchmarkMarketTradeQueries/Aggregate
+BenchmarkMarketTradeQueries/Aggregate-4         	       5	1836260425 ns/op	    5523 B/op	      52 allocs/op
+BenchmarkMarketTradeQueries/Point
+BenchmarkMarketTradeQueries/Point-4             	       5	    127611 ns/op	    3984 B/op	      32 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	570.810s

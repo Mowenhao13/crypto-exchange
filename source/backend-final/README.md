@@ -132,3 +132,16 @@ GOMAXPROCS=64 go test ./internal/engine \
 
 The full script writes race, allocation, GC, latency, `perf`, `goperf`, and
 `strace` logs under `docs/testing/2026-11-30-orderbook-pools/`.
+
+## Market storage benchmarks
+
+MySQL and ClickHouse can be compared with the same generated market data:
+
+```sh
+ROWS=20000000 make bench-mysql-market
+ROWS=20000000 make bench-clickhouse-market
+```
+
+MySQL keeps the covering index used by the aggregate query and records data,
+index, load, and query metrics. ClickHouse uses the production
+`market_trades` partition and sorting layout.
