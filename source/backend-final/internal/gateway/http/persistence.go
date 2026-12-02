@@ -15,6 +15,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
@@ -37,6 +38,7 @@ type exchangeRuntime struct {
 	outboxes    map[Market]*outbox.Outbox
 	snapshots   map[Market]*snapshotstore.Store
 	dispatchers []*kafka.Dispatcher
+	marketData  *marketdata.Aggregator
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -67,9 +69,10 @@ func openExchangeRuntime(
 		return nil, nil, err
 	}
 	runtime := &exchangeRuntime{
-		journal:   journal,
-		outboxes:  make(map[Market]*outbox.Outbox),
-		snapshots: make(map[Market]*snapshotstore.Store),
+		journal:    journal,
+		outboxes:   make(map[Market]*outbox.Outbox),
+		snapshots:  make(map[Market]*snapshotstore.Store),
+		marketData: marketdata.NewAggregator(marketdata.Options{}),
 	}
 	cleanup := true
 	defer func() {
@@ -97,6 +100,9 @@ func openExchangeRuntime(
 		}
 		queue := engine.NewEventQueue(eventQueueCapacity)
 		if err := book.SetEventQueue(string(market), queue); err != nil {
+			return nil, nil, err
+		}
+		if err := runtime.marketData.Seed(string(market), book); err != nil {
 			return nil, nil, err
 		}
 		marketOutbox, err := outbox.Open(filepath.Join(dataDir, "outbox", marketDir(market)), outbox.Options{})
@@ -127,10 +133,15 @@ func openExchangeRuntime(
 			}(market, dispatcher)
 		}
 		runtime.wg.Add(1)
-		go func(market Market, queue *engine.EventQueue, marketOutbox *outbox.Outbox) {
+		go func(
+			market Market,
+			queue *engine.EventQueue,
+			marketOutbox *outbox.Outbox,
+			aggregator *marketdata.Aggregator,
+		) {
 			defer runtime.wg.Done()
-			pumpEvents(ctx, market, queue, marketOutbox, orderIDs)
-		}(market, queue, marketOutbox)
+			pumpEvents(ctx, market, queue, marketOutbox, orderIDs, aggregator)
+		}(market, queue, marketOutbox, runtime.marketData)
 		consumer, err := clearing.NewConsumer(accounts)
 		if err != nil {
 			return nil, nil, err
@@ -363,6 +374,7 @@ func pumpEvents(
 	queue *engine.EventQueue,
 	outbox *outbox.Outbox,
 	orderIDs *engine.OrderIDSequencer,
+	aggregator *marketdata.Aggregator,
 ) {
 	for {
 		event, ok := queue.Next(ctx)
@@ -379,6 +391,11 @@ func pumpEvents(
 		}
 		if !assignTradeIDs(ctx, market, batch, orderIDs) {
 			return
+		}
+		for _, event := range batch {
+			if _, err := aggregator.Apply(event); err != nil {
+				logrus.WithError(err).WithField("market", market).Error("apply market-data event")
+			}
 		}
 		for {
 			if _, err := outbox.AppendBatch(batch); err == nil {
