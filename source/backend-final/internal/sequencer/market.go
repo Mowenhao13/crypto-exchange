@@ -17,7 +17,7 @@ type Result struct {
 type applyRequest struct {
 	index       uint64
 	command     command.Command
-	request     *submitRequest
+	request     submitRequest
 	advanceOnly bool
 }
 
@@ -66,7 +66,7 @@ func (m *Market) LastIndex() (uint64, error) {
 
 // begin enqueues one durable command. The market worker owns completion and
 // writes directly to the caller's response channel.
-func (m *Market) begin(index uint64, cmd command.Command, request *submitRequest) error {
+func (m *Market) begin(index uint64, cmd command.Command, request submitRequest) error {
 	select {
 	case m.applyCh <- applyRequest{index: index, command: cmd, request: request}:
 		return nil

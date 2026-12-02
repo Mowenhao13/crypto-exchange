@@ -1,0 +1,35 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkSequencerSubmit-32    	    5508	    258607 ns/op	     880 B/op	       2 allocs/op
+BenchmarkSequencerSubmit-32    	    5607	    217050 ns/op	     777 B/op	       2 allocs/op
+BenchmarkSequencerSubmit-32    	    5631	    213262 ns/op	     513 B/op	       2 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer	6.782s
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkTryEnqueueTryDequeue-32    	25312394	        47.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTryEnqueueTryDequeue-32    	25094704	        47.64 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTryEnqueueTryDequeue-32    	25255636	        47.80 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-1-32         	 9505822	       133.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-1-32         	10764532	       112.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-1-32         	10732854	       119.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-2-32         	 5538949	       299.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-2-32         	 5764604	       181.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-2-32         	 6971798	       186.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-4-32         	 3165495	       497.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-4-32         	 3057808	       490.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-4-32         	 2354288	       457.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-8-32         	 1788456	       695.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-8-32         	 1753674	       690.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-8-32         	 1896009	       655.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-16-32        	 1658529	       830.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-16-32        	 1510662	       757.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkQueueMultiProducer/producers-16-32        	 1975526	       641.6 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc	32.474s

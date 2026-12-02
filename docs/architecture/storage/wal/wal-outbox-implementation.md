@@ -119,15 +119,17 @@ same live order snapshots.
 The live `sequencer.Sequencer` is a bounded pipeline:
 
 ```text
-Submit -> admission -> ordering -> ordered batch queue
+Submit -> admission -> MPSC ingress ring -> ordering -> ordered batch queue
        -> WAL coalescing/write/sync -> per-market apply -> caller completion
 ```
 
 The ordering stage assigns `AcceptedAt`; the WAL stage coalesces ordered batches
-and never applies before durability; market workers apply in WAL index order and
-complete callers directly. Each market has its own worker and gate. Different
-markets execute concurrently. Commands above `MaxInFlight` fail fast with
-`ErrOverloaded` instead of entering an unbounded waiter queue.
+by both record count and encoded-byte watermark, and never applies before
+durability; market workers apply in WAL index order and complete callers
+directly. Each market has its own worker and gate. Different markets execute
+concurrently. The ingress ring and `MaxInFlight` are both bounded; requests that
+exceed either resource fail fast with `ErrOverloaded` instead of entering an
+unbounded waiter queue.
 
 ## Durable Outbox
 

@@ -26,3 +26,13 @@
 ## In-flight Request
 
 已经通过 admission、尚未收到最终完成结果的请求。该数量受硬上限保护。
+
+## Ingress Ring
+
+Stage 1 前的有界 MPSC 队列。多个提交者按 slot 预留顺序入队，只有 Stage 1
+consumer 负责 drain 和定序；队列满载会在定序前快速失败。
+
+## Batch Byte Watermark
+
+Stage 2 合并 WAL commit batch 时，除记录数外用于触发的命令编码字节软上限。
+它限制连续写缓冲的规模，但不替代 `fdatasync` 和 WAL segment 约束。
