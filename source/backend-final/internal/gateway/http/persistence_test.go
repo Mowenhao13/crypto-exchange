@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -14,9 +15,28 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	snapshotstore "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/labstack/echo/v4"
 )
+
+func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
+	cases := []struct {
+		err  error
+		code int
+	}{
+		{sequencer.ErrOverloaded, http.StatusTooManyRequests},
+		{sequencer.ErrUnavailable, http.StatusServiceUnavailable},
+		{sequencer.ErrClosed, http.StatusServiceUnavailable},
+		{context.DeadlineExceeded, http.StatusGatewayTimeout},
+		{errors.New("invalid command"), http.StatusBadRequest},
+	}
+	for _, test := range cases {
+		if got := sequencerHTTPStatus(test.err); got != test.code {
+			t.Fatalf("sequencerHTTPStatus(%v) = %d, want %d", test.err, got, test.code)
+		}
+	}
+}
 
 func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")

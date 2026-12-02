@@ -597,7 +597,7 @@ func BenchmarkGroupWriterAppend(b *testing.B) {
 }
 
 func BenchmarkWALAppendBatch(b *testing.B) {
-	for _, batchSize := range []int{1, 64} {
+	for _, batchSize := range []int{1, 64, 4_096} {
 		batchSize := batchSize
 		b.Run(fmt.Sprintf("batch-%d", batchSize), func(b *testing.B) {
 			log, err := Open(b.TempDir(), Options{MaxSegmentBytes: 64 << 20})

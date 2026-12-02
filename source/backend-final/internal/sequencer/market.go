@@ -15,14 +15,10 @@ type Result struct {
 }
 
 type applyRequest struct {
-	index    uint64
-	command  command.Command
-	response chan applyResponse
-}
-
-type applyResponse struct {
-	result Result
-	err    error
+	index       uint64
+	command     command.Command
+	request     *submitRequest
+	advanceOnly bool
 }
 
 // Market is the single-writer execution group for one market.
@@ -33,16 +29,17 @@ type Market struct {
 
 	applyCh chan applyRequest
 	done    chan struct{}
+	closeMu sync.Once
 
 	lastApplied uint64
 }
 
-func newMarket(name string, book *engine.Orderbook, initialIndex uint64) *Market {
+func newMarket(name string, book *engine.Orderbook, initialIndex uint64, applyQueueSize int) *Market {
 	market := &Market{
 		name:        name,
 		book:        book,
 		gate:        &sync.Mutex{},
-		applyCh:     make(chan applyRequest, 1024),
+		applyCh:     make(chan applyRequest, applyQueueSize),
 		done:        make(chan struct{}),
 		lastApplied: initialIndex,
 	}
@@ -67,30 +64,25 @@ func (m *Market) LastIndex() (uint64, error) {
 	return atomic.LoadUint64(&m.lastApplied), nil
 }
 
-func (m *Market) submit(index uint64, cmd command.Command) (Result, error) {
-	response, err := m.begin(index, cmd)
-	if err != nil {
-		return Result{}, err
-	}
-	applied := <-response
-	return applied.result, applied.err
-}
-
-func (m *Market) begin(index uint64, cmd command.Command) (<-chan applyResponse, error) {
-	response := make(chan applyResponse, 1)
+// begin enqueues one durable command. The market worker owns completion and
+// writes directly to the caller's response channel.
+func (m *Market) begin(index uint64, cmd command.Command, request *submitRequest) error {
 	select {
-	case m.applyCh <- applyRequest{index: index, command: cmd, response: response}:
+	case m.applyCh <- applyRequest{index: index, command: cmd, request: request}:
+		return nil
 	case <-m.done:
-		return nil, fmt.Errorf("sequencer: market %s is closed", m.name)
+		return fmt.Errorf("sequencer: market %s is closed", m.name)
 	}
-	return response, nil
 }
 
-func (m *Market) advance(index uint64) {
-	m.gate.Lock()
-	defer m.gate.Unlock()
-	if index > atomic.LoadUint64(&m.lastApplied) {
-		atomic.StoreUint64(&m.lastApplied, index)
+// advance enqueues a no-op barrier so a market with no commands in a batch still
+// records the global WAL index after all earlier market work is applied.
+func (m *Market) advance(index uint64) error {
+	select {
+	case m.applyCh <- applyRequest{index: index, advanceOnly: true}:
+		return nil
+	case <-m.done:
+		return fmt.Errorf("sequencer: market %s is closed", m.name)
 	}
 }
 
@@ -98,18 +90,29 @@ func (m *Market) run() {
 	defer close(m.done)
 	for request := range m.applyCh {
 		m.gate.Lock()
+		if request.advanceOnly {
+			if request.index > atomic.LoadUint64(&m.lastApplied) {
+				atomic.StoreUint64(&m.lastApplied, request.index)
+			}
+			m.gate.Unlock()
+			continue
+		}
+
 		result := Result{Index: request.index}
 		trades, err := applyCommand(m.book, request.command)
 		result.Trades = trades
 		atomic.StoreUint64(&m.lastApplied, request.index)
 		m.gate.Unlock()
-		request.response <- applyResponse{result: result, err: err}
+		request.request.finish(result, err)
 	}
 }
 
-func (m *Market) close() {
-	close(m.applyCh)
+func (m *Market) close() error {
+	m.closeMu.Do(func() {
+		close(m.applyCh)
+	})
 	<-m.done
+	return nil
 }
 
 func applyCommand(book *engine.Orderbook, cmd command.Command) ([]engine.TradeEvent, error) {

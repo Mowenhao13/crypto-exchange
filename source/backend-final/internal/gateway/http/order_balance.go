@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"strings"
+	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
@@ -199,7 +200,13 @@ func (ex *Exchange) releaseOrderReservation(ctx context.Context, reservationID s
 }
 
 func (ex *Exchange) releaseReservationAfterFailure(ctx context.Context, reservationID string) {
-	if _, err := ex.releaseOrderReservation(ctx, reservationID); err != nil {
+	releaseCtx := ctx
+	if releaseCtx == nil || releaseCtx.Err() != nil {
+		var cancel context.CancelFunc
+		releaseCtx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+	}
+	if _, err := ex.releaseOrderReservation(releaseCtx, reservationID); err != nil {
 		logrus.WithError(err).WithField("reservationID", reservationID).Error("failed to release rejected order reservation")
 	}
 }

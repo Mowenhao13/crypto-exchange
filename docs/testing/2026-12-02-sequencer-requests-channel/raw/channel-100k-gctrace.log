@@ -1,0 +1,42 @@
+gc 1 @0.007s 5%: 0.47+1.3+0.39 ms clock, 15+0.41/3.4/0.026+12 ms cpu, 4->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 8%: 0.40+1.5+0.47 ms clock, 12+0.50/2.6/0+15 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.015s 9%: 0.26+0.97+0.23 ms clock, 8.3+0.37/2.5/0.048+7.6 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.022s 8%: 0.39+0.94+0.069 ms clock, 12+0.16/2.1/0.12+2.2 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.025s 8%: 0.28+3.3+0.59 ms clock, 9.2+2.3/4.0/0+19 ms cpu, 3->7->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.030s 9%: 0.17+0.99+0.099 ms clock, 5.5+0.039/3.2/0.17+3.1 ms cpu, 4->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @0.041s 7%: 0.19+1.2+0.22 ms clock, 6.3+0.42/4.1/0.10+7.3 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 8 @0.046s 7%: 0.17+1.0+0.015 ms clock, 5.6+0.29/4.4/0.23+0.50 ms cpu, 5->6->3 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @0.049s 7%: 0.13+1.2+0.18 ms clock, 4.1+0.18/4.2/0.24+5.8 ms cpu, 5->6->3 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 10 @0.053s 7%: 0.11+1.1+0.055 ms clock, 3.7+0.057/3.5/0.74+1.7 ms cpu, 5->6->2 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 11 @0.067s 6%: 0.092+0.91+0.051 ms clock, 2.9+0/4.6/1.3+1.6 ms cpu, 5->5->2 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 12 @0.080s 5%: 0.11+1.0+0.060 ms clock, 3.5+0.093/4.3/0.96+1.9 ms cpu, 4->4->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 13 @0.090s 5%: 0.083+0.92+0.10 ms clock, 2.6+0.15/3.5/0.36+3.2 ms cpu, 4->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 14 @0.092s 5%: 0.20+1.3+0.18 ms clock, 6.4+0.14/3.7/0.065+5.8 ms cpu, 5->6->3 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 15 @0.099s 5%: 0.19+1.3+0.13 ms clock, 6.1+0.042/4.5/0.27+4.2 ms cpu, 6->7->3 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 16 @0.105s 5%: 0.11+1.0+0.091 ms clock, 3.7+0.23/3.1/0.91+2.9 ms cpu, 6->6->2 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 17 @0.110s 5%: 0.083+0.65+0.049 ms clock, 2.6+0/3.1/0.81+1.5 ms cpu, 5->5->2 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/sequencerbench
+gc 1 @0.004s 4%: 0.95+0.51+0.060 ms clock, 30+0/1.8/0.026+1.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.010s 3%: 0.076+0.68+0.026 ms clock, 2.4+0.039/2.7/0.22+0.83 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.023s 2%: 0.080+0.78+0.061 ms clock, 2.5+0.10/2.4/0.16+1.9 ms cpu, 12->13->12 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.106s 0%: 0.13+4.5+0.12 ms clock, 4.4+0/7.2/0.45+3.8 ms cpu, 23->24->14 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+mode=channel requests=100000 markets=2 gomaxprocs=32 gc_percent=100 gc_every=0s
+go_version=go1.26.11
+gc 1 @0.011s 6%: 0.064+6.1+0.16 ms clock, 2.0+0/34/24+5.4 ms cpu, 3->4->3 MB, 4 MB goal, 1 MB stacks, 0 MB globals, 32 P
+gc 2 @0.032s 9%: 0.078+12+0.24 ms clock, 2.5+2.9/86/118+7.7 ms cpu, 6->8->7 MB, 8 MB goal, 2 MB stacks, 0 MB globals, 32 P
+gc 3 @0.079s 10%: 0.099+25+0.055 ms clock, 3.1+0.73/199/375+1.7 ms cpu, 14->17->15 MB, 18 MB goal, 7 MB stacks, 0 MB globals, 32 P
+gc 4 @0.180s 10%: 0.12+59+0.090 ms clock, 4.0+6.6/469/844+2.8 ms cpu, 31->36->32 MB, 37 MB goal, 16 MB stacks, 0 MB globals, 32 P
+gc 5 @0.408s 21%: 0.098+129+0.83 ms clock, 3.1+1949/976/158+26 ms cpu, 67->68->59 MB, 81 MB goal, 35 MB stacks, 0 MB globals, 32 P
+gc 6 @1.510s 9%: 21+20+0.015 ms clock, 685+0/108/250+0.50 ms cpu, 79->79->48 MB, 155 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+completed=100000 errors=0 first_error=""
+elapsed_seconds=1.084798 throughput_requests_s=92183.03
+goroutines_at_start=100002
+latency_p50_us=811215.356 latency_p90_us=1035419.133 latency_p99_us=1081185.178 latency_p999_us=1084278.492 latency_p9999_us=1084599.531 latency_max_us=1084787.456
+gc_count=5 forced_gc=0 gc_pause_total_ms=1.830 gc_pause_max_ms=0.909
+total_alloc_delta_mb=90.360 alloc_per_request_b=947.50 mallocs_delta=589952 malloc_per_request=5.900
+heap_alloc_before_mb=0.564 heap_alloc_after_mb=79.206 heap_alloc_post_gc_mb=48.556
+heap_inuse_post_gc_mb=56.141 heap_sys_post_gc_mb=280.531 heap_idle_post_gc_mb=224.391 heap_released_post_gc_mb=12.195 heap_objects_post_gc=103800
+heap_fragmentation_proxy_pct=13.510
+rss_after_kb=300020 rss_hwm_kb=300020 maxrss_kb=295652
+minor_page_faults_delta=77680 major_page_faults_delta=0
+user_cpu_ms=7361.159 sys_cpu_ms=1544.894 cpu_cores_used=8.210

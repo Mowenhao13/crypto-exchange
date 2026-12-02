@@ -28,12 +28,14 @@ type Record struct {
 	Data      []byte
 }
 
-func marshalRecord(index uint64, timestamp int64, payload []byte) ([]byte, error) {
+func appendRecord(dst []byte, index uint64, timestamp int64, payload []byte) ([]byte, error) {
 	if len(payload) > maxPayloadSize {
-		return nil, ErrPayloadTooLarge
+		return dst, ErrPayloadTooLarge
 	}
 
-	frame := make([]byte, int(recordHeaderSize)+len(payload))
+	start := len(dst)
+	dst = append(dst, make([]byte, int(recordHeaderSize)+len(payload))...)
+	frame := dst[start:]
 	binary.LittleEndian.PutUint32(frame[0:4], recordMagic)
 	binary.LittleEndian.PutUint16(frame[4:6], recordVersion)
 	binary.LittleEndian.PutUint16(frame[6:8], recordHeaderSize)
@@ -45,7 +47,7 @@ func marshalRecord(index uint64, timestamp int64, payload []byte) ([]byte, error
 	checksum := crc32.Update(0, crc32.IEEETable, frame[:28])
 	checksum = crc32.Update(checksum, crc32.IEEETable, payload)
 	binary.LittleEndian.PutUint32(frame[28:32], checksum)
-	return frame, nil
+	return dst, nil
 }
 
 func readRecord(r io.Reader) (Record, int64, error) {

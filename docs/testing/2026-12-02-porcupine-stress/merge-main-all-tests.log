@@ -1,0 +1,21 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/exchange	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/migrate	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/poolbench	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/sequencerbench	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account	0.006s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture	0.190s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing	0.084s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	0.854s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	2.049s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command	0.046s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock	0.014s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest	0.070s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox	0.089s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot	0.395s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal	0.260s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer	0.068s
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user	0.735s

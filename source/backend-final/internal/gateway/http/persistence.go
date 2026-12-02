@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -475,6 +476,19 @@ func exchangeWALOptions() (wal.Options, error) {
 
 func marketDir(market Market) string {
 	return strings.ReplaceAll(strings.ToLower(string(market)), "/", "_")
+}
+
+func sequencerHTTPStatus(err error) int {
+	switch {
+	case errors.Is(err, sequencer.ErrOverloaded):
+		return http.StatusTooManyRequests
+	case errors.Is(err, sequencer.ErrClosed), errors.Is(err, sequencer.ErrUnavailable):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout
+	default:
+		return http.StatusBadRequest
+	}
 }
 
 // Append implements the UDS command ingress contract.

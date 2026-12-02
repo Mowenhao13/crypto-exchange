@@ -1,0 +1,23 @@
+2026-12-02T02:19:49+08:00
+2eb1ed586ab1dcfc3f08508086229968a6922d91
+feat/sequencer-request-loadtest
+go version go1.26.11 linux/amd64
+linux
+amd64
+
+v1
+32
+CPU(s):                                  32
+On-line CPU(s) list:                     0-31
+Model name:                              QEMU Virtual CPU version 2.5+
+Thread(s) per core:                      1
+Core(s) per socket:                      32
+Socket(s):                               1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+NUMA node0 CPU(s):                       0-31
+               total        used        free      shared  buff/cache   available
+Mem:            62Gi        14Gi       3.7Gi       283Mi        45Gi        48Gi
+Swap:          4.0Gi       4.0Ki       4.0Gi
+Linux Halllo-max-studio 7.0.0-28-generic #28~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Wed Jul  1 15:50:57 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+ 02:19:49 up 85 days, 11:45, 15 users,  load average: 0.72, 0.82, 0.65

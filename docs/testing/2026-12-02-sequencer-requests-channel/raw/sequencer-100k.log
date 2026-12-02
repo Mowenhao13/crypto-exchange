@@ -1,0 +1,14 @@
+mode=sequencer requests=100000 markets=2 gomaxprocs=32 gc_percent=100 gc_every=0s
+go_version=go1.26.11
+completed=100000 errors=0 first_error=""
+elapsed_seconds=2.815521 throughput_requests_s=35517.40
+goroutines_at_start=100004
+latency_p50_us=1860460.743 latency_p90_us=2665146.699 latency_p99_us=2800724.536 latency_p999_us=2813120.925 latency_p9999_us=2815512.391 latency_max_us=2815518.403
+gc_count=5 forced_gc=0 gc_pause_total_ms=13.648 gc_pause_max_ms=10.101
+total_alloc_delta_mb=219.742 alloc_per_request_b=2304.16 mallocs_delta=1308188 malloc_per_request=13.082
+heap_alloc_before_mb=0.564 heap_alloc_after_mb=154.077 heap_alloc_post_gc_mb=48.541
+heap_inuse_post_gc_mb=56.938 heap_sys_post_gc_mb=666.062 heap_idle_post_gc_mb=609.125 heap_released_post_gc_mb=86.078 heap_objects_post_gc=103554
+heap_fragmentation_proxy_pct=14.747
+rss_after_kb=687672 rss_hwm_kb=689892 maxrss_kb=689892
+minor_page_faults_delta=174665 major_page_faults_delta=0
+user_cpu_ms=10409.779 sys_cpu_ms=1905.669 cpu_cores_used=4.374
