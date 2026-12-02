@@ -39,6 +39,7 @@ type OrderStateEvent struct {
 // TradeEvent contains detached snapshots of both sides of a trade. AggressorBid
 // reports the taker side and retains the existing "Bid" JSON field.
 type TradeEvent struct {
+	TradeID      uint64
 	AskOrder     OrderSnapshot
 	BidOrder     OrderSnapshot
 	Size         float64

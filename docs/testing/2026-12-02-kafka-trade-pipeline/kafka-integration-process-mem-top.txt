@@ -1,0 +1,37 @@
+File: kafka-trade-pipeline.test
+Build ID: ca9f3f101a2d175cd99f2bfa9a9095ff809528bb
+Type: alloc_space
+Time: 2026-12-02 22:28:47 CST
+Showing nodes accounting for 57.58MB, 100% of 57.58MB total
+Showing top 30 nodes out of 176
+      flat  flat%   sum%        cum   cum%
+   21.44MB 37.24% 37.24%    27.79MB 48.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox.(*Outbox).ReadAfter
+    6.35MB 11.03% 48.27%     6.35MB 11.03%  bufio.NewReaderSize (inline)
+    4.27MB  7.42% 55.69%     4.85MB  8.42%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.(*Dispatcher).Run
+    4.02MB  6.98% 62.68%     4.02MB  6.98%  runtime.mallocgc
+    2.50MB  4.34% 67.02%     2.50MB  4.34%  github.com/segmentio/kafka-go.(*Conn).ApiVersions
+    2.50MB  4.34% 71.36%        3MB  5.21%  context.WithDeadlineCause
+    2.13MB  3.70% 75.06%     2.13MB  3.70%  bytes.growSlice
+       2MB  3.47% 78.53%        3MB  5.21%  github.com/segmentio/kafka-go.(*Conn).readPartitionsResponse
+    1.60MB  2.77% 81.30%     1.60MB  2.77%  github.com/segmentio/kafka-go/protocol.newPage
+    1.03MB  1.79% 83.09%     1.03MB  1.79%  github.com/segmentio/kafka-go/compress/snappy.(*xerialReader).readChunk
+       1MB  1.74% 84.83%        1MB  1.74%  context.(*cancelCtx).Done
+    0.64MB  1.10% 85.94%     0.64MB  1.10%  compress/flate.(*compressor).init
+    0.58MB  1.00% 86.94%     0.58MB  1.00%  github.com/segmentio/kafka-go.(*writeBatch).add
+    0.52MB   0.9% 87.83%     0.52MB   0.9%  regexp.(*bitState).reset
+    0.50MB  0.87% 88.71%     0.50MB  0.87%  database/sql.driverArgsConnLocked
+    0.50MB  0.87% 89.58%        3MB  5.21%  github.com/segmentio/kafka-go.(*Conn).loadVersions
+    0.50MB  0.87% 90.45%     1.08MB  1.87%  github.com/segmentio/kafka-go.(*partitionWriter).writeMessages
+    0.50MB  0.87% 91.32%     0.50MB  0.87%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.readRecord
+    0.50MB  0.87% 92.18%     0.50MB  0.87%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.appendRecord
+    0.50MB  0.87% 93.05%     3.13MB  5.43%  github.com/segmentio/kafka-go.(*Conn).ReadBatchWith
+    0.50MB  0.87% 93.92%     1.14MB  1.97%  runtime/pprof.(*profileBuilder).emitLocation
+    0.50MB  0.87% 94.79%     0.50MB  0.87%  context.(*cancelCtx).propagateCancel
+    0.50MB  0.87% 95.66%     0.50MB  0.87%  fmt.(*buffer).write (inline)
+    0.50MB  0.87% 96.53%     0.50MB  0.87%  github.com/segmentio/kafka-go.readNewString (inline)
+    0.50MB  0.87% 97.39%     0.50MB  0.87%  reflect.MakeSlice
+    0.50MB  0.87% 98.26%     1.50MB  2.61%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.(*Log).AppendBatch
+    0.50MB  0.87% 99.13%     5.50MB  9.55%  github.com/segmentio/kafka-go.(*Dialer).LookupPartition.func1
+    0.50MB  0.87%   100%     0.50MB  0.87%  internal/poll.runtime_pollSetDeadline
+         0     0%   100%     0.50MB  0.87%  bufio.NewReader
+         0     0%   100%     2.13MB  3.70%  bytes.(*Buffer).Grow (inline)

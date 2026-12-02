@@ -1,0 +1,10 @@
+crypto_exchange	market_trades	ReplacingMergeTree	(symbol, toYYYYMM(created_at))	symbol, created_at	symbol, created_at, trade_id
+trade_id	UInt64		
+symbol	LowCardinality(String)		
+price	Decimal(38, 8)		
+qty	Decimal(38, 8)		
+quote_qty	Decimal(38, 8)		
+maker_order_id	UInt64		
+taker_order_id	UInt64		
+aggressor_side	Enum8(\'BUY\' = 1, \'SELL\' = 2)		
+created_at	DateTime64(6, \'UTC\')		

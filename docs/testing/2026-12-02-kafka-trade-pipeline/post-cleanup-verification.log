@@ -1,0 +1,26 @@
+--- groups after cleanup ---
+--- offsets after cleanup ---
+trade-events:0:0
+trade-events:1:0
+trade-events:10:0
+trade-events:11:0
+trade-events:2:0
+trade-events:3:0
+trade-events:4:0
+trade-events:5:0
+trade-events:6:0
+trade-events:7:0
+trade-events:8:0
+trade-events:9:0
+trade-events.clickhouse.dlq:0:0
+trade-events.clickhouse.dlq:1:0
+trade-events.clickhouse.dlq:2:0
+trade-events.clickhouse.dlq:3:0
+trade-events.clickhouse.dlq:4:0
+trade-events.clickhouse.dlq:5:0
+trade-events.mysql.dlq:0:0
+trade-events.mysql.dlq:1:0
+trade-events.mysql.dlq:2:0
+trade-events.mysql.dlq:3:0
+trade-events.mysql.dlq:4:0
+trade-events.mysql.dlq:5:0

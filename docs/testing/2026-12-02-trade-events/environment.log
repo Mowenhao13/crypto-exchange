@@ -1,0 +1,121 @@
+timestamp: 2026-12-02T21:27:58+08:00
+hostname: Halllo-max-studio
+kernel: Linux 7.0.0-28-generic x86_64 GNU/Linux
+go: go version go1.26.11 linux/amd64
+mysql-client: mysql  Ver 8.0.46-0ubuntu0.24.04.5 for Linux on x86_64 ((Ubuntu))
+clickhouse-client: ClickHouse client version 24.8.14.39 (official build).
+
+--- memory ---
+               total        used        free      shared  buff/cache   available
+Mem:            62Gi        14Gi       2.2Gi       286Mi        47Gi        48Gi
+Swap:          4.0Gi          0B       4.0Gi
+
+--- disk ---
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/sda2      ext4  250G   97G  141G  41% /
+/dev/sda2      ext4  250G   97G  141G  41% /
+/dev/sda2      ext4  250G   97G  141G  41% /
+
+--- cpu ---
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           40 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  32
+On-line CPU(s) list:                     0-31
+Vendor ID:                               GenuineIntel
+Model name:                              QEMU Virtual CPU version 2.5+
+CPU family:                              15
+Model:                                   107
+Thread(s) per core:                      1
+Core(s) per socket:                      32
+Socket(s):                               1
+Stepping:                                1
+BogoMIPS:                                4399.99
+Flags:                                   fpu de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx lm rep_good nopl xtopology cpuid tsc_known_freq pni ssse3 cx16 sse4_1 sse4_2 x2apic popcnt aes hypervisor lahf_lm cpuid_fault pti
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+L1d cache:                               1 MiB (32 instances)
+L1i cache:                               1 MiB (32 instances)
+L2 cache:                                128 MiB (32 instances)
+L3 cache:                                16 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-31
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Ghostwrite:                Not affected
+Vulnerability Indirect target selection: Mitigation; Aligned branch/return thunks
+Vulnerability Itlb multihit:             KVM: Mitigation: VMX unsupported
+Vulnerability L1tf:                      Mitigation; PTE Inversion
+Vulnerability Mds:                       Vulnerable: Clear CPU buffers attempted, no microcode; SMT Host state unknown
+Vulnerability Meltdown:                  Mitigation; PTI
+Vulnerability Mmio stale data:           Not affected
+Vulnerability Old microcode:             Not affected
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Not affected
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Vulnerable
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; Retpolines; STIBP disabled; RSB filling; PBRSB-eIBRS Not affected; BHI Retpoline
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Not affected
+Vulnerability Vmscape:                   Not affected
+
+--- mysql service ---
+● mysql.service - MySQL Community Server
+     Loaded: loaded (/usr/lib/systemd/system/mysql.service; enabled; preset: enabled)
+     Active: active (running) since Tue 2026-12-01 13:46:01 CST; 1 day 7h ago
+   Main PID: 7826 (mysqld)
+     Status: "Server is operational"
+      Tasks: 53 (limit: 71047)
+     Memory: 3.7G (peak: 3.7G)
+        CPU: 11min 14.228s
+     CGroup: /system.slice/mysql.service
+             └─7826 /usr/sbin/mysqld
+
+Dec 01 13:45:53 Halllo-max-studio systemd[1]: Starting mysql.service - MySQL Community Server...
+Dec 01 13:46:01 Halllo-max-studio systemd[1]: Started mysql.service - MySQL Community Server.
+
+--- clickhouse service ---
+● clickhouse-server.service - ClickHouse Server (analytic DBMS for big data)
+     Loaded: loaded (/usr/lib/systemd/system/clickhouse-server.service; enabled; preset: enabled)
+     Active: active (running) since Wed 2026-12-02 21:24:10 CST; 3min 47s ago
+   Main PID: 622485 (clickhouse-serv)
+      Tasks: 216 (limit: 71047)
+     Memory: 214.0M (peak: 295.5M)
+        CPU: 17.160s
+     CGroup: /system.slice/clickhouse-server.service
+             ├─622482 clickhouse-watchdog "" "" "" "" "" "" "" --config=/etc/clickhouse-server/config.xml --pid-file=/run/clickhouse-server/clickhouse-server.pid
+             └─622485 /usr/bin/clickhouse-server --config=/etc/clickhouse-server/config.xml --pid-file=/run/clickhouse-server/clickhouse-server.pid
+
+Dec 02 21:24:09 Halllo-max-studio systemd[1]: Starting clickhouse-server.service - ClickHouse Server (analytic DBMS for big data)...
+Dec 02 21:24:09 Halllo-max-studio clickhouse-server[622482]: Processing configuration file '/etc/clickhouse-server/config.xml'.
+Dec 02 21:24:09 Halllo-max-studio clickhouse-server[622482]: Merging configuration file '/etc/clickhouse-server/config.d/99-crypto-exchange.xml'.
+Dec 02 21:24:09 Halllo-max-studio clickhouse-server[622482]: Logging trace to /var/log/clickhouse-server/clickhouse-server.log
+Dec 02 21:24:09 Halllo-max-studio clickhouse-server[622482]: Logging errors to /var/log/clickhouse-server/clickhouse-server.err.log
+Dec 02 21:24:09 Halllo-max-studio systemd[1]: clickhouse-server.service: Supervising process 622485 which is not our child. We'll most likely not notice when it exits.
+Dec 02 21:24:10 Halllo-max-studio systemd[1]: Started clickhouse-server.service - ClickHouse Server (analytic DBMS for big data).
+
+--- clickhouse packages ---
+Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name                     Version      Architecture Description
++++-========================-============-============-=================================
+hi  clickhouse-client        24.8.14.39   amd64        Client binary for ClickHouse
+hi  clickhouse-common-static 24.8.14.39   amd64        Common files for ClickHouse
+hi  clickhouse-server        24.8.14.39   amd64        Server binary for ClickHouse
+
+--- clickhouse apt holds ---
+clickhouse-client
+clickhouse-common-static
+clickhouse-server
+
+--- clickhouse paths ---
+drwx------ 4 clickhouse clickhouse 4096 Dec  2 21:23 /etc/clickhouse-server
+dr-x------ 2 clickhouse clickhouse 4096 Dec  2 21:24 /etc/clickhouse-server/config.d
+dr-x------ 2 clickhouse clickhouse 4096 Dec  2 21:23 /etc/clickhouse-server/users.d
+-rw-r--r-- 1 root root 916 Dec  2 21:24 /etc/clickhouse-server/config.d/99-crypto-exchange.xml
+-rw-r----- 1 root clickhouse 1000 Dec  2 21:23 /etc/clickhouse-server/users.d/99-crypto-exchange.xml
+drwx------ 11 clickhouse clickhouse 4096 Dec  2 21:24 /var/lib/clickhouse
+drwxrwx---  2 clickhouse clickhouse 4096 Dec  2 21:23 /var/log/clickhouse-server

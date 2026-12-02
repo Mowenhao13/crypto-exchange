@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<!--
+  Render to /etc/clickhouse-server/users.d/99-crypto-exchange.xml.
+  Replace __PASSWORD_SHA256_HEX__ with:
+    printf '%s' "$CLICKHOUSE_PASSWORD" | sha256sum | awk '{print $1}'
+-->
+<clickhouse>
+    <profiles>
+        <crypto_exchange>
+            <max_memory_usage>2147483648</max_memory_usage>
+            <max_threads>8</max_threads>
+            <log_queries>1</log_queries>
+            <log_query_threads>0</log_query_threads>
+        </crypto_exchange>
+    </profiles>
+
+    <users>
+        <crypto_exchange>
+            <password_sha256_hex>__PASSWORD_SHA256_HEX__</password_sha256_hex>
+            <networks>
+                <ip>127.0.0.1</ip>
+                <ip>::1</ip>
+            </networks>
+            <profile>crypto_exchange</profile>
+            <quota>default</quota>
+            <access_management>0</access_management>
+        </crypto_exchange>
+    </users>
+</clickhouse>

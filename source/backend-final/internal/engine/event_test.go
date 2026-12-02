@@ -24,13 +24,13 @@ func TestEventDTOValueSizeBudget(t *testing.T) {
 		unsafe.Sizeof(TradeEvent{}),
 		unsafe.Sizeof(OrderStateEvent{}),
 	)
-	// The envelope carries both union members by value. Full quantity fields add
-	// eight bytes while preserving pointer-free asynchronous delivery.
+	// The envelope carries both union members by value. TradeID adds eight bytes
+	// while preserving pointer-free asynchronous delivery.
 	if size := unsafe.Sizeof(Event{}); size > 272 {
 		t.Fatalf("event envelope is %d bytes, want at most 272", size)
 	}
-	if size := unsafe.Sizeof(TradeEvent{}); size > 160 {
-		t.Fatalf("trade event is %d bytes, want at most 160", size)
+	if size := unsafe.Sizeof(TradeEvent{}); size > 168 {
+		t.Fatalf("trade event is %d bytes, want at most 168", size)
 	}
 	if size := unsafe.Sizeof(OrderStateEvent{}); size > 72 {
 		t.Fatalf("order state event is %d bytes, want at most 72", size)

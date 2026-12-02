@@ -112,9 +112,18 @@ source/backend-final/internal/storage/mysql/migrations/
 - `account_settlements`：成交结算幂等键。
 - `trade_settlements`：双边成交结算幂等键和两侧预冻结记录。
 - `ledger_entries`：只追加的资金流水。
+- `user_trades`：用户成交明细，按 `user_id + order_id` 查询，按 `trade_id`
+  关联 ClickHouse 公共市场成交表。
 - `schema_migrations`：迁移版本。
 
 金额列当前使用 `DECIMAL(36, 0)`，对应 Go 侧 `int64` 的整数最小单位。生产环境接入 18 位小数资产时，应改为明确的固定精度金额类型，不能继续用 `float64`。
+
+`user_trades` 使用更宽的定点数列：价格和基础币数量为
+`DECIMAL(28, 8)`，计价币总额为 `DECIMAL(38, 8)`，手续费为
+`DECIMAL(38, 18)`。当前手续费固定为 `0`，`fee_asset` 默认为空字符串；
+字段已经保留，未来启用收费无需改表。
+
+成交双表设计见 `docs/architecture/storage/database/trade-events-design.md`。
 
 执行迁移：
 
@@ -210,3 +219,6 @@ go test -v -race -tags=integration ./internal/storage/mysql
 ```
 
 测试日志、内存、CPU 和 GC 指标记录在 `docs/testing/2026-12-01-mysql-dao/`。
+
+`user_trades` 双表拆分、零手续费字段和索引验证记录在
+`docs/testing/2026-12-02-trade-events/`。

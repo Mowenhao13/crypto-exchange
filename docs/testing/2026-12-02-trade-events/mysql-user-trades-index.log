@@ -1,0 +1,29 @@
++-----------------------------+---------+----------+----------+
+| Table                       | Op      | Msg_type | Msg_text |
++-----------------------------+---------+----------+----------+
+| crypto_exchange.user_trades | analyze | status   | OK       |
++-----------------------------+---------+----------+----------+
++------------+----------+-----------+
+| TABLE_ROWS | data_mib | index_mib |
++------------+----------+-----------+
+|      99245 |    13.52 |     14.55 |
++------------+----------+-----------+
++-------------+------------+------------------------------+--------------+-------------+-----------+-------------+----------+--------+------+------------+---------+---------------+---------+------------+
+| Table       | Non_unique | Key_name                     | Seq_in_index | Column_name | Collation | Cardinality | Sub_part | Packed | Null | Index_type | Comment | Index_comment | Visible | Expression |
++-------------+------------+------------------------------+--------------+-------------+-----------+-------------+----------+--------+------+------------+---------+---------------+---------+------------+
+| user_trades |          0 | PRIMARY                      |            1 | id          | A         |       99245 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          0 | uk_user_trades_trade_order   |            1 | trade_id    | A         |       99245 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          0 | uk_user_trades_trade_order   |            2 | order_id    | A         |       94519 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          1 | idx_user_trades_user_order   |            1 | user_id     | A         |       10034 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          1 | idx_user_trades_user_order   |            2 | order_id    | A         |       99245 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          1 | idx_user_trades_user_order   |            3 | id          | A         |       99245 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          1 | idx_user_trades_user_created |            1 | user_id     | A         |       10005 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          1 | idx_user_trades_user_created |            2 | created_at  | A         |       99245 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
+| user_trades |          1 | idx_user_trades_user_created |            3 | id          | A         |       99245 |     NULL |   NULL |      | BTREE      |         |               | YES     | NULL       |
++-------------+------------+------------------------------+--------------+-------------+-----------+-------------+----------+--------+------+------------+---------+---------------+---------+------------+
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| EXPLAIN                                                                                                                                                           |
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| -> Index lookup on user_trades using idx_user_trades_user_order (user_id=1234, order_id=2000234)  (cost=0.35 rows=1) (actual time=0.0259..0.0275 rows=1 loops=1)
+ |
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------+

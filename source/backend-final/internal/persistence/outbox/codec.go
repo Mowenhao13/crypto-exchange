@@ -12,12 +12,14 @@ import (
 const (
 	eventEncodingVersionV1 uint8 = 1
 	eventEncodingVersionV2 uint8 = 2
+	eventEncodingVersionV3 uint8 = 3
 
 	orderSnapshotSizeV1 = 42
 	orderSnapshotSizeV2 = 62
 
 	tradePayloadSizeV1 = orderSnapshotSizeV1*2 + 8 + 8 + 1 + 8
 	tradePayloadSizeV2 = orderSnapshotSizeV2*2 + 8 + 8 + 1 + 8
+	tradePayloadSizeV3 = orderSnapshotSizeV2*2 + 8 + 8 + 8 + 1 + 8
 
 	orderStatePayloadSizeV1 = orderSnapshotSizeV1 + 8
 	orderStatePayloadSizeV2 = orderSnapshotSizeV2 + 8
@@ -36,13 +38,13 @@ func encodeEvent(event engine.Event) ([]byte, error) {
 	case engine.EventKindOrderState:
 		payloadSize = orderStatePayloadSizeV2
 	case engine.EventKindTrade:
-		payloadSize = tradePayloadSizeV2
+		payloadSize = tradePayloadSizeV3
 	default:
 		return nil, fmt.Errorf("%w: unknown event kind %d", ErrInvalidEventEncoding, event.Kind)
 	}
 
 	payload := make([]byte, 12+marketLen+payloadSize)
-	payload[0] = eventEncodingVersionV2
+	payload[0] = eventEncodingVersionV3
 	payload[1] = byte(event.Kind)
 	binary.LittleEndian.PutUint16(payload[2:4], uint16(marketLen))
 	binary.LittleEndian.PutUint64(payload[4:12], event.Sequence)
@@ -54,16 +56,20 @@ func encodeEvent(event engine.Event) ([]byte, error) {
 		encodeOrderSnapshotV2(payload[offset:offset+orderSnapshotSizeV2], event.Order.Order)
 		binary.LittleEndian.PutUint64(payload[offset+orderSnapshotSizeV2:], uint64(event.Order.Timestamp))
 	case engine.EventKindTrade:
+		if event.Trade.TradeID == 0 {
+			return nil, fmt.Errorf("%w: trade ID is zero", ErrInvalidEventEncoding)
+		}
 		encodeOrderSnapshotV2(payload[offset:offset+orderSnapshotSizeV2], event.Trade.AskOrder)
 		offset += orderSnapshotSizeV2
 		encodeOrderSnapshotV2(payload[offset:offset+orderSnapshotSizeV2], event.Trade.BidOrder)
 		offset += orderSnapshotSizeV2
-		binary.LittleEndian.PutUint64(payload[offset:offset+8], math.Float64bits(event.Trade.Size))
-		binary.LittleEndian.PutUint64(payload[offset+8:offset+16], math.Float64bits(event.Trade.Price))
+		binary.LittleEndian.PutUint64(payload[offset:offset+8], event.Trade.TradeID)
+		binary.LittleEndian.PutUint64(payload[offset+8:offset+16], math.Float64bits(event.Trade.Size))
+		binary.LittleEndian.PutUint64(payload[offset+16:offset+24], math.Float64bits(event.Trade.Price))
 		if event.Trade.AggressorBid {
-			payload[offset+16] = 1
+			payload[offset+24] = 1
 		}
-		binary.LittleEndian.PutUint64(payload[offset+17:offset+25], uint64(event.Trade.Timestamp))
+		binary.LittleEndian.PutUint64(payload[offset+25:offset+33], uint64(event.Trade.Timestamp))
 	}
 	return payload, nil
 }
@@ -84,6 +90,10 @@ func decodeEvent(payload []byte) (engine.Event, error) {
 		orderSnapshotSize = orderSnapshotSizeV2
 		orderStatePayloadSize = orderStatePayloadSizeV2
 		tradePayloadSize = tradePayloadSizeV2
+	case eventEncodingVersionV3:
+		orderSnapshotSize = orderSnapshotSizeV2
+		orderStatePayloadSize = orderStatePayloadSizeV2
+		tradePayloadSize = tradePayloadSizeV3
 	default:
 		return engine.Event{}, ErrInvalidEventEncoding
 	}
@@ -126,6 +136,10 @@ func decodeEvent(payload []byte) (engine.Event, error) {
 		}
 		event.Trade.BidOrder = bidOrder
 		offset += orderSnapshotSize
+		if version == eventEncodingVersionV3 {
+			event.Trade.TradeID = binary.LittleEndian.Uint64(payload[offset : offset+8])
+			offset += 8
+		}
 		event.Trade.Size = math.Float64frombits(binary.LittleEndian.Uint64(payload[offset : offset+8]))
 		event.Trade.Price = math.Float64frombits(binary.LittleEndian.Uint64(payload[offset+8 : offset+16]))
 		if payload[offset+16] > 1 {
@@ -166,6 +180,8 @@ func decodeOrderSnapshot(payload []byte, version uint8) (engine.OrderSnapshot, e
 	case eventEncodingVersionV1:
 		return decodeOrderSnapshotV1(payload)
 	case eventEncodingVersionV2:
+		return decodeOrderSnapshotV2(payload)
+	case eventEncodingVersionV3:
 		return decodeOrderSnapshotV2(payload)
 	default:
 		return engine.OrderSnapshot{}, ErrInvalidEventEncoding

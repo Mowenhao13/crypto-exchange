@@ -44,6 +44,7 @@ func TestEventCodecRoundTrip(t *testing.T) {
 			Market:   "ETH-USDT",
 			Kind:     engine.EventKindTrade,
 			Trade: engine.TradeEvent{
+				TradeID: 9001,
 				AskOrder: engine.OrderSnapshot{
 					ID:           11,
 					UserID:       30,
@@ -189,6 +190,53 @@ func TestOutboxPersistsAndResumesCursor(t *testing.T) {
 	}
 }
 
+func TestNamedCursorIsIndependentFromDefaultConsumer(t *testing.T) {
+	dir := t.TempDir()
+	outbox, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+
+	if _, err := outbox.AppendBatch([]engine.Event{
+		limitEvent(1, 1),
+		limitEvent(2, 2),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := outbox.OpenCursor("kafka-dispatcher", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := cursor.ReadAfter(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("records = %d, want 2", len(records))
+	}
+	if err := cursor.AckThrough(records[1].Index); err != nil {
+		t.Fatal(err)
+	}
+	if cursor.Index() != 2 {
+		t.Fatalf("named cursor = %d", cursor.Index())
+	}
+	if outbox.Cursor() != 0 {
+		t.Fatalf("default cursor advanced to %d", outbox.Cursor())
+	}
+
+	reopenedCursor, err := outbox.OpenCursor("kafka-dispatcher", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopenedCursor.Index() != 2 {
+		t.Fatalf("reopened cursor = %d", reopenedCursor.Index())
+	}
+	if _, err := outbox.OpenCursor("../invalid", false); err == nil {
+		t.Fatal("expected invalid cursor name rejection")
+	}
+}
+
 func TestOrderbookEventsPersistThroughOutbox(t *testing.T) {
 	dir := t.TempDir()
 	outbox, err := Open(dir, Options{})
@@ -216,6 +264,11 @@ func TestOrderbookEventsPersistThroughOutbox(t *testing.T) {
 		<-queue.Events(),
 		<-queue.Events(),
 		<-queue.Events(),
+	}
+	for i := range secondBatch {
+		if secondBatch[i].Kind == engine.EventKindTrade {
+			secondBatch[i].Trade.TradeID = 9002
+		}
 	}
 	if _, err := outbox.AppendBatch(secondBatch); err != nil {
 		t.Fatal(err)
@@ -497,6 +550,7 @@ func tradeEvent(sequence uint64, askID, bidID engine.OrderID) engine.Event {
 		Market:   "ETH-USDT",
 		Kind:     engine.EventKindTrade,
 		Trade: engine.TradeEvent{
+			TradeID: sequence + 1_000,
 			AskOrder: engine.OrderSnapshot{
 				ID:           askID,
 				UserID:       2,

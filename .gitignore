@@ -3,3 +3,4 @@ source.zip
 source/frontend/node_modules/
 source/frontend/.next/
 source/backend-final/data/
+source/backend-final/*.test

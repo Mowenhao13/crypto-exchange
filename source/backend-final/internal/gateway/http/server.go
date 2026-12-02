@@ -16,6 +16,7 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/ethereum/go-ethereum/common"
@@ -80,7 +81,11 @@ type (
 	}
 )
 
-func StartServer(users *userservice.Service, accounts *account.Service) {
+func StartServer(
+	users *userservice.Service,
+	accounts *account.Service,
+	publishers ...kafka.EventPublisher,
+) {
 	e := echo.New()
 	e.HTTPErrorHandler = httpErrorHandler
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
@@ -99,7 +104,7 @@ func StartServer(users *userservice.Service, accounts *account.Service) {
 		log.Fatal(err)
 	}
 
-	ex, err := NewExchange(exchangePrivateKey, client, users, accounts)
+	ex, err := NewExchange(exchangePrivateKey, client, users, accounts, publishers...)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -180,7 +185,13 @@ type Exchange struct {
 	runtime      *exchangeRuntime
 }
 
-func NewExchange(privateKey string, client *ethclient.Client, users *userservice.Service, accounts *account.Service) (*Exchange, error) {
+func NewExchange(
+	privateKey string,
+	client *ethclient.Client,
+	users *userservice.Service,
+	accounts *account.Service,
+	publishers ...kafka.EventPublisher,
+) (*Exchange, error) {
 	nodeID, err := sequencerNodeID()
 	if err != nil {
 		return nil, err
@@ -194,7 +205,11 @@ func NewExchange(privateKey string, client *ethclient.Client, users *userservice
 	if err != nil {
 		return nil, err
 	}
-	orderbooks, runtime, err := openExchangeRuntime(orderIDs, accounts)
+	var tradePublisher kafka.EventPublisher
+	if len(publishers) > 0 {
+		tradePublisher = publishers[0]
+	}
+	orderbooks, runtime, err := openExchangeRuntime(orderIDs, accounts, tradePublisher)
 	if err != nil {
 		return nil, err
 	}

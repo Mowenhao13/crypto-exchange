@@ -1,0 +1,22 @@
+=== RUN   TestTradeDAOIdempotentlyWritesClickHouse
+--- PASS: TestTradeDAOIdempotentlyWritesClickHouse (0.04s)
+=== RUN   TestTradeDAOInsertsJSONEachRowBatch
+--- PASS: TestTradeDAOInsertsJSONEachRowBatch (0.00s)
+=== RUN   TestConfigFromEnvBuildsHTTPURL
+--- PASS: TestConfigFromEnvBuildsHTTPURL (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse	1.074s
+=== RUN   TestUserAndAccountDAOs
+--- PASS: TestUserAndAccountDAOs (2.67s)
+=== RUN   TestDemoWalletsCanOwnPersistentAccounts
+--- PASS: TestDemoWalletsCanOwnPersistentAccounts (0.37s)
+=== RUN   TestConcurrentReservationsNeverOverdrawInMySQL
+--- PASS: TestConcurrentReservationsNeverOverdrawInMySQL (1.59s)
+=== RUN   TestSettleTradeIsAtomicAndIdempotentInMySQL
+--- PASS: TestSettleTradeIsAtomicAndIdempotentInMySQL (2.77s)
+=== RUN   TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields
+--- PASS: TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields (0.22s)
+=== RUN   TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery
+--- PASS: TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery (0.25s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	8.902s

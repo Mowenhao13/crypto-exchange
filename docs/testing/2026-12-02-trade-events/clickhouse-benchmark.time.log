@@ -1,0 +1,56 @@
+	Command being timed: "bash -c 
+set -euo pipefail
+set -a
+source /etc/crypto-exchange/clickhouse.env
+set +a
+client=(clickhouse-client --host "$CLICKHOUSE_HOST" --port "$CLICKHOUSE_TCP_PORT" --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD")
+"${client[@]}" --query "TRUNCATE TABLE crypto_exchange.market_trades"
+"${client[@]}" --query "
+INSERT INTO crypto_exchange.market_trades
+SELECT
+    number + 1,
+    if(number % 2 = 0, 'BTCUSDT', 'ETHUSDT'),
+    toDecimal128(100000 + number % 1000, 8),
+    toDecimal128(1, 8),
+    toDecimal128(100000 + number % 1000, 8),
+    number * 2 + 1,
+    number * 2 + 2,
+    if(number % 2 = 0, 'BUY', 'SELL'),
+    toDateTime64('2026-01-01 00:00:00.000000', 6, 'UTC') + toIntervalSecond(number * 60)
+FROM numbers(200000)"
+"${client[@]}" --query "SELECT count(), uniqExact(trade_id) FROM crypto_exchange.market_trades"
+"${client[@]}" --query "SYSTEM FLUSH LOGS"
+printf '\n--- aggregate benchmark ---\n'
+clickhouse-benchmark --host "$CLICKHOUSE_HOST" --port "$CLICKHOUSE_TCP_PORT" --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "SELECT count(), sum(quote_qty) FROM crypto_exchange.market_trades WHERE symbol = 'BTCUSDT' AND created_at >= '2026-01-01 00:00:00' AND created_at < '2026-03-01 00:00:00'" --iterations 20 --concurrency 4 --delay 0
+printf '\n--- point benchmark ---\n'
+clickhouse-benchmark --host "$CLICKHOUSE_HOST" --port "$CLICKHOUSE_TCP_PORT" --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "SELECT trade_id, price, qty FROM crypto_exchange.market_trades WHERE symbol = 'BTCUSDT' AND created_at >= '2026-01-01 00:00:00' AND created_at < '2026-06-01 00:00:00' AND trade_id = 199999" --iterations 50 --concurrency 4 --delay 0
+printf '\n--- query log ---\n'
+"${client[@]}" --query "SELECT query_kind, tables, query_duration_ms, read_rows, read_bytes, memory_usage FROM system.query_log WHERE event_time >= now() - INTERVAL 10 MINUTE AND has(tables, 'crypto_exchange.market_trades') AND type = 'QueryFinish' ORDER BY event_time_microseconds DESC LIMIT 20 FORMAT PrettyCompact"
+printf '\n--- parts ---\n'
+"${client[@]}" --query "SELECT database, table, count() AS active_parts, sum(rows) AS rows, formatReadableSize(sum(bytes_on_disk)) AS disk FROM system.parts WHERE database = 'crypto_exchange' AND table = 'market_trades' AND active GROUP BY database, table FORMAT PrettyCompact"
+printf '\n--- metrics ---\n'
+"${client[@]}" --query "SELECT metric, value FROM system.metrics WHERE metric IN ('MemoryTracking', 'Query', 'Merge', 'PartMutation', 'BackgroundMergesAndMutationsPoolTask') ORDER BY metric FORMAT PrettyCompact"
+"${client[@]}" --query "TRUNCATE TABLE crypto_exchange.market_trades"
+"
+	User time (seconds): 0.48
+	System time (seconds): 0.28
+	Percent of CPU this job got: 53%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:01.42
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 128660
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 64970
+	Voluntary context switches: 891
+	Involuntary context switches: 36
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 16
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

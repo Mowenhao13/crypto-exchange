@@ -149,6 +149,7 @@ func tradeEvent(sequence uint64) engine.Event {
 		Market:   "ETH",
 		Kind:     engine.EventKindTrade,
 		Trade: engine.TradeEvent{
+			TradeID: sequence + 1_000,
 			AskOrder: engine.OrderSnapshot{
 				ID:     1,
 				UserID: 1,

@@ -1,0 +1,86 @@
+
+--- trade-events-mysql-v1-integration-1796220841429957603 ---
+
+Consumer group 'trade-events-mysql-v1-integration-1796220841429957603' has no active members.
+
+GROUP                                                 TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-mysql-v1-integration-1796220841429957603 trade-events    4          1               9               8               -               -               -
+
+--- trade-events-mysql-v1-pipeline-1796220935723715029 ---
+
+Consumer group 'trade-events-mysql-v1-pipeline-1796220935723715029' has no active members.
+
+GROUP                                              TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-mysql-v1-pipeline-1796220935723715029 trade-events    4          7               9               2               -               -               -
+trade-events-mysql-v1-pipeline-1796220935723715029 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-clickhouse-v1-pipeline-1796220936911280288 ---
+
+Consumer group 'trade-events-clickhouse-v1-pipeline-1796220936911280288' has no active members.
+
+GROUP                                                   TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-clickhouse-v1-pipeline-1796220936911280288 trade-events    4          9               9               0               -               -               -
+trade-events-clickhouse-v1-pipeline-1796220936911280288 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-mysql-v1-dlq-integration-1796220842583329030 ---
+
+Consumer group 'trade-events-mysql-v1-dlq-integration-1796220842583329030' has no active members.
+
+GROUP                                                     TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-mysql-v1-dlq-integration-1796220842583329030 trade-events    4          1               9               8               -               -               -
+trade-events-mysql-v1-dlq-integration-1796220842583329030 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-clickhouse-v1-pipeline-1796220935723715029 ---
+
+Consumer group 'trade-events-clickhouse-v1-pipeline-1796220935723715029' has no active members.
+
+GROUP                                                   TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-clickhouse-v1-pipeline-1796220935723715029 trade-events    4          7               9               2               -               -               -
+trade-events-clickhouse-v1-pipeline-1796220935723715029 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-mysql-v1-pipeline-1796220934334557830 ---
+
+Consumer group 'trade-events-mysql-v1-pipeline-1796220934334557830' has no active members.
+
+GROUP                                              TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-mysql-v1-pipeline-1796220934334557830 trade-events    4          5               9               4               -               -               -
+trade-events-mysql-v1-pipeline-1796220934334557830 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-mysql-v1-pipeline-1796220936911280288 ---
+
+Consumer group 'trade-events-mysql-v1-pipeline-1796220936911280288' has no active members.
+
+GROUP                                              TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-mysql-v1-pipeline-1796220936911280288 trade-events    4          9               9               0               -               -               -
+trade-events-mysql-v1-pipeline-1796220936911280288 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-clickhouse-v1-integration-1796220841429957603 ---
+
+Consumer group 'trade-events-clickhouse-v1-integration-1796220841429957603' has no active members.
+
+GROUP                                                      TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-clickhouse-v1-integration-1796220841429957603 trade-events    4          1               9               8               -               -               -
+
+--- trade-events-mysql-v1-pipeline-1796220843354940226 ---
+
+Consumer group 'trade-events-mysql-v1-pipeline-1796220843354940226' has no active members.
+
+GROUP                                              TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-mysql-v1-pipeline-1796220843354940226 trade-events    4          3               9               6               -               -               -
+trade-events-mysql-v1-pipeline-1796220843354940226 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-clickhouse-v1-pipeline-1796220843354940226 ---
+
+Consumer group 'trade-events-clickhouse-v1-pipeline-1796220843354940226' has no active members.
+
+GROUP                                                   TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-clickhouse-v1-pipeline-1796220843354940226 trade-events    4          3               9               6               -               -               -
+trade-events-clickhouse-v1-pipeline-1796220843354940226 trade-events    8          1               1               0               -               -               -
+
+--- trade-events-clickhouse-v1-pipeline-1796220934334557830 ---
+
+Consumer group 'trade-events-clickhouse-v1-pipeline-1796220934334557830' has no active members.
+
+GROUP                                                   TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+trade-events-clickhouse-v1-pipeline-1796220934334557830 trade-events    4          5               9               4               -               -               -
+trade-events-clickhouse-v1-pipeline-1796220934334557830 trade-events    8          1               1               0               -               -               -
