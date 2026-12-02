@@ -1,0 +1,38 @@
+File: marketdata.test
+Build ID: 2f7dbc346d856a965d188436fb17b860bce6c703
+Type: cpu
+Time: 2026-12-03 00:32:07 CST
+Duration: 211.86ms, Total samples = 240ms (113.28%)
+Showing nodes accounting for 240ms, 100% of 240ms total
+Showing top 30 nodes out of 63
+      flat  flat%   sum%        cum   cum%
+      30ms 12.50% 12.50%       30ms 12.50%  aeshashbody
+      20ms  8.33% 20.83%      160ms 66.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*Aggregator).Apply
+      10ms  4.17% 25.00%       40ms 16.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).adjustLevelLocked
+      10ms  4.17% 29.17%       10ms  4.17%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).applyTradeLocked
+      10ms  4.17% 33.33%       50ms 20.83%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.BenchmarkAggregatorTradesBySize.func1
+      10ms  4.17% 37.50%       10ms  4.17%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.sortedLevels.func1
+      10ms  4.17% 41.67%       10ms  4.17%  internal/runtime/maps.(*ctrlGroup).setEmpty (inline)
+      10ms  4.17% 45.83%       10ms  4.17%  internal/runtime/maps.(*table).grow
+      10ms  4.17% 50.00%       30ms 12.50%  internal/runtime/maps.(*table).split
+      10ms  4.17% 54.17%       10ms  4.17%  internal/sync.(*Mutex).Lock (inline)
+      10ms  4.17% 58.33%       10ms  4.17%  runtime.(*spanInlineMarkBits).init
+      10ms  4.17% 62.50%       20ms  8.33%  runtime.mallocgcSmallNoscan
+      10ms  4.17% 66.67%       20ms  8.33%  runtime.mapaccess2_fast64
+      10ms  4.17% 70.83%       10ms  4.17%  runtime.memhash64
+      10ms  4.17% 75.00%       10ms  4.17%  runtime.memmove
+      10ms  4.17% 79.17%       10ms  4.17%  runtime.spanClass.sizeclass (inline)
+      10ms  4.17% 83.33%       30ms 12.50%  runtime.systemstack
+      10ms  4.17% 87.50%       10ms  4.17%  runtime.wbBufFlush.func1
+      10ms  4.17% 91.67%       10ms  4.17%  sort.insertionSort_func
+      10ms  4.17% 95.83%       10ms  4.17%  sort.median_func
+      10ms  4.17%   100%       10ms  4.17%  time.Time.Add
+         0     0%   100%       30ms 12.50%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*Aggregator).Snapshot
+         0     0%   100%      100ms 41.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).applyOrderLocked
+         0     0%   100%       10ms  4.17%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).levelQuantityLocked (inline)
+         0     0%   100%       30ms 12.50%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).snapshotLocked
+         0     0%   100%      160ms 66.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.BenchmarkAggregatorDepthBySize.func1
+         0     0%   100%       30ms 12.50%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.sortedLevels
+         0     0%   100%       40ms 16.67%  internal/runtime/maps.(*table).rehash
+         0     0%   100%       10ms  4.17%  internal/runtime/maps.(*table).reset
+         0     0%   100%       10ms  4.17%  internal/runtime/maps.(*table).uncheckedPutSlot

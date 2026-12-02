@@ -19,6 +19,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
@@ -162,6 +163,8 @@ func (ex *Exchange) registerRoutes(e *echo.Echo) {
 	e.GET("/book/:market", ex.handleGetBook)
 	e.GET("/book/:market/bid", ex.handleGetBestBid)
 	e.GET("/book/:market/ask", ex.handleGetBestAsk)
+	e.GET("/market/:market/snapshot", ex.handleMarketSnapshot)
+	e.GET("/ws/market/:market", ex.handleMarketWebSocket)
 
 	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
 }
@@ -220,6 +223,7 @@ type Exchange struct {
 	authService  *auth.Service
 	funding      *funding.Service
 	runtime      *exchangeRuntime
+	marketData   *marketdata.Aggregator
 }
 
 func NewExchange(
@@ -277,6 +281,7 @@ func NewExchange(
 		authService:  authService,
 		funding:      fundingService,
 		runtime:      runtime,
+		marketData:   runtime.marketData,
 	}
 	if err := runtime.startIngest(exchangeDataDir(), exchange); err != nil {
 		_ = runtime.close()

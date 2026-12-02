@@ -1,0 +1,57 @@
+gc 1 @0.011s 11%: 2.6+6.5+0.028 ms clock, 83+0.33/13/0.12+0.89 ms cpu, 4->6->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.029s 9%: 0.51+2.8+0.12 ms clock, 16+1.1/4.8/0.006+4.0 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.035s 14%: 4.2+3.9+0.020 ms clock, 136+0.43/2.9/0+0.66 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.050s 12%: 1.3+3.5+0.017 ms clock, 41+1.5/4.5/0.009+0.57 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.063s 10%: 1.7+1.4+0.021 ms clock, 55+0.29/4.7/0+0.70 ms cpu, 3->6->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.069s 9%: 2.2+15+0.12 ms clock, 70+0.14/9.8/0+4.1 ms cpu, 4->9->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @0.092s 8%: 0.15+6.1+0.072 ms clock, 4.8+0/7.1/0.053+2.3 ms cpu, 6->7->3 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 8 @0.116s 7%: 0.54+3.2+0.15 ms clock, 17+0.072/8.6/0+4.8 ms cpu, 7->9->6 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @0.123s 7%: 0.98+2.6+0.53 ms clock, 31+0.080/10/0.035+17 ms cpu, 10->13->6 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 10 @0.132s 7%: 0.16+3.2+0.086 ms clock, 5.2+0/10/0.98+2.7 ms cpu, 11->12->5 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 11 @0.175s 5%: 3.8+4.0+0.052 ms clock, 122+0/5.2/7.0+1.6 ms cpu, 9->10->5 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 12 @0.197s 6%: 2.3+6.8+0.41 ms clock, 76+0.19/10/0+13 ms cpu, 9->12->6 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 13 @0.212s 6%: 2.5+9.5+0.046 ms clock, 81+1.3/15/0.004+1.5 ms cpu, 12->16->8 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 14 @0.239s 6%: 0.22+2.5+0.14 ms clock, 7.2+2.4/11/0.69+4.6 ms cpu, 14->14->5 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 15 @0.246s 6%: 0.22+4.1+0.058 ms clock, 7.0+0.76/10/0.86+1.8 ms cpu, 9->11->6 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 16 @0.253s 6%: 0.62+5.0+0.027 ms clock, 20+1.6/10/0.047+0.88 ms cpu, 12->15->7 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 17 @0.262s 6%: 0.39+6.7+0.24 ms clock, 12+0.22/10/0.10+7.9 ms cpu, 13->17->8 MB, 16 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.test
+gc 1 @0.006s 2%: 0.96+0.69+0.034 ms clock, 30+0/2.2/0+1.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.013s 3%: 0.18+0.96+0.087 ms clock, 6.0+0/3.9/0.60+2.7 ms cpu, 6->7->6 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.045s 1%: 0.17+2.8+0.056 ms clock, 5.4+0.091/6.3/0.11+1.7 ms cpu, 14->16->13 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.210s 0%: 0.16+4.4+0.076 ms clock, 5.2+0/9.4/0.83+2.4 ms cpu, 28->28->19 MB, 28 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.424s 0%: 0.19+1.2+0.065 ms clock, 6.2+0/4.8/0.92+2.1 ms cpu, 37->37->20 MB, 38 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 1 @0.002s 4%: 1.4+0.30+0.023 ms clock, 45+0/1.2/0.016+0.75 ms cpu, 1->1->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+gc 2 @0.005s 5%: 0.14+0.35+0.016 ms clock, 4.5+0/1.5/0.25+0.52 ms cpu, 0->0->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+gc 3 @0.007s 5%: 0.13+0.26+0.022 ms clock, 4.3+0/1.5/0.33+0.71 ms cpu, 0->0->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkAggregatorTradesBySize/1000_events-32         	       1	    762268 ns/op	   1395999 events/s	  177224 B/op	    2514 allocs/op
+gc 4 @0.009s 5%: 0.13+0.26+0.016 ms clock, 4.2+0/0.81/0.16+0.53 ms cpu, 1->1->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+BenchmarkAggregatorTradesBySize/10000_events-32        	       1	   5900058 ns/op	   1696229 events/s	 1566280 B/op	   23536 allocs/op
+gc 5 @0.016s 4%: 0.086+0.26+0.013 ms clock, 2.7+0/0.71/0.10+0.44 ms cpu, 2->2->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+gc 6 @0.026s 2%: 0.10+0.46+0.041 ms clock, 3.2+0.049/0.98/0.10+1.3 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @0.038s 2%: 0.24+2.0+0.040 ms clock, 7.9+0/0.87/0.027+1.2 ms cpu, 3->4->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 8 @0.054s 1%: 0.097+0.50+0.040 ms clock, 3.1+0.053/0.92/0.017+1.3 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @0.063s 1%: 0.098+4.4+0.064 ms clock, 3.1+0.23/0.92/0.021+2.0 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+BenchmarkAggregatorTradesBySize/100000_events-32       	       1	  63114429 ns/op	   1584578 events/s	15464704 B/op	  233767 allocs/op
+gc 10 @0.080s 1%: 0.21+2.4+0.026 ms clock, 6.9+0/0.44/0.31+0.83 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+gc 11 @0.083s 1%: 0.077+0.42+0.089 ms clock, 2.4+0/0.81/0.16+2.8 ms cpu, 0->0->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+BenchmarkAggregatorDepthBySize/1000_levels-32          	       1	   2122699 ns/op	    472561 levels/s	  395256 B/op	    2073 allocs/op
+gc 12 @0.087s 1%: 0.11+0.27+0.013 ms clock, 3.7+0/0.86/0.081+0.43 ms cpu, 1->1->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+gc 13 @0.097s 1%: 0.11+0.54+0.073 ms clock, 3.7+0/1.1/0+2.3 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+BenchmarkAggregatorDepthBySize/10000_levels-32         	       1	  15267946 ns/op	    655286 levels/s	 3445288 B/op	   20193 allocs/op
+gc 14 @0.103s 1%: 0.082+0.17+0.015 ms clock, 2.6+0/0.76/0.080+0.48 ms cpu, 2->2->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P (forced)
+gc 15 @0.111s 1%: 0.092+0.52+0.060 ms clock, 2.9+0/1.0/0.15+1.9 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 16 @0.118s 1%: 0.084+0.58+0.061 ms clock, 2.6+0/1.1/0.047+1.9 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 17 @0.129s 1%: 0.11+0.61+0.080 ms clock, 3.5+0.13/1.7/0.14+2.5 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 18 @0.135s 1%: 0.11+0.85+0.087 ms clock, 3.6+0.015/1.8/0.092+2.8 ms cpu, 6->6->4 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 19 @0.163s 1%: 0.13+1.3+0.066 ms clock, 4.3+0.10/3.1/0.31+2.1 ms cpu, 9->9->5 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 20 @0.174s 1%: 0.095+1.3+0.062 ms clock, 3.0+0.019/2.5/0.037+1.9 ms cpu, 11->11->8 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+BenchmarkAggregatorDepthBySize/100000_levels-32        	       1	 147068453 ns/op	    679989 levels/s	30129648 B/op	  201107 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata	0.260s
