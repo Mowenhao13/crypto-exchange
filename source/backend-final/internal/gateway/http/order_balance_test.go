@@ -3,9 +3,11 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/labstack/echo/v4"
@@ -14,8 +16,8 @@ import (
 func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
-	e.DELETE("/order/:id", ex.cancelOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
 
 	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "trader",
@@ -32,8 +34,7 @@ func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := performRequest(e, http.MethodPost, "/order", `{
-		"UserID": 1,
+	response := performAuthenticatedRequest(t, e, ex, user.ID, http.MethodPost, "/order", `{
 		"Type": "LIMIT",
 		"Bid": true,
 		"Size": 2,
@@ -50,14 +51,30 @@ func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
 	assertHTTPBalance(t, balance.Available, 800_000_000)
 	assertHTTPBalance(t, balance.Frozen, 200_000_000)
 
-	response = performRequest(e, http.MethodDelete, "/order/"+placed.OrderID.String()+"?userID=2", "")
+	response = performAuthenticatedRequest(
+		t,
+		e,
+		ex,
+		user.ID,
+		http.MethodDelete,
+		"/order/"+placed.OrderID.String()+"?userID=2",
+		"",
+	)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("owner check status: got %d body %s", response.Code, response.Body.String())
 	}
 	balance = mustHTTPBalance(t, ex, user.ID, assetUSDT)
 	assertHTTPBalance(t, balance.Frozen, 200_000_000)
 
-	response = performRequest(e, http.MethodDelete, "/order/"+placed.OrderID.String()+"?userID=1", "")
+	response = performAuthenticatedRequest(
+		t,
+		e,
+		ex,
+		user.ID,
+		http.MethodDelete,
+		"/order/"+placed.OrderID.String()+"?userID=1",
+		"",
+	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("cancel status: got %d body %s", response.Code, response.Body.String())
 	}
@@ -69,10 +86,56 @@ func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
 	}
 }
 
+func TestOrderRejectsMismatchedAuthenticatedUser(t *testing.T) {
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+
+	first, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "first",
+		Email:    "first@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "second",
+		Email:    "second@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response := performAuthenticatedRequest(
+		t,
+		e,
+		ex,
+		first.ID,
+		http.MethodPost,
+		"/order",
+		`{
+			"UserID": `+strconv.FormatInt(second.ID, 10)+`,
+			"Type": "LIMIT",
+			"Bid": true,
+			"Size": 1,
+			"Price": 100,
+			"Market": "ETH"
+		}`,
+	)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("impersonated order status: got %d body %s", response.Code, response.Body.String())
+	}
+	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
+		t.Fatal("impersonated order entered the orderbook")
+	}
+}
+
 func TestLimitOrderRejectsInsufficientFrozenFunds(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
 	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "trader",
@@ -89,7 +152,7 @@ func TestLimitOrderRejectsInsufficientFrozenFunds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, user.ID, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": true,
@@ -108,7 +171,7 @@ func TestLimitOrderRejectsInsufficientFrozenFunds(t *testing.T) {
 func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -139,7 +202,7 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, seller.ID, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": false,
@@ -150,7 +213,7 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
 	}
-	response = performRequest(e, http.MethodPost, "/order", `{
+	response = performAuthenticatedRequest(t, e, ex, buyer.ID, http.MethodPost, "/order", `{
 		"UserID": 2,
 		"Type": "LIMIT",
 		"Bid": true,
@@ -183,8 +246,8 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
-	e.DELETE("/order/:id", ex.cancelOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -215,7 +278,7 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, seller.ID, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": false,
@@ -229,7 +292,7 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 	var ask PlaceOrderResponse
 	decodeResponse(t, response, &ask)
 
-	response = performRequest(e, http.MethodPost, "/order", `{
+	response = performAuthenticatedRequest(t, e, ex, buyer.ID, http.MethodPost, "/order", `{
 		"UserID": 2,
 		"Type": "LIMIT",
 		"Bid": true,
@@ -241,7 +304,15 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 		t.Fatalf("place bid status: got %d body %s", response.Code, response.Body.String())
 	}
 
-	response = performRequest(e, http.MethodDelete, "/order/"+ask.OrderID.String()+"?userID=1", "")
+	response = performAuthenticatedRequest(
+		t,
+		e,
+		ex,
+		seller.ID,
+		http.MethodDelete,
+		"/order/"+ask.OrderID.String()+"?userID=1",
+		"",
+	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("cancel status: got %d body %s", response.Code, response.Body.String())
 	}
@@ -259,7 +330,7 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 func TestMarketOrderPartialFillChargesOnlyFilledAmount(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -290,7 +361,7 @@ func TestMarketOrderPartialFillChargesOnlyFilledAmount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, seller.ID, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": false,
@@ -301,7 +372,7 @@ func TestMarketOrderPartialFillChargesOnlyFilledAmount(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
 	}
-	response = performRequest(e, http.MethodPost, "/order", `{
+	response = performAuthenticatedRequest(t, e, ex, buyer.ID, http.MethodPost, "/order", `{
 		"UserID": 2,
 		"Type": "MARKET",
 		"Bid": true,
@@ -331,7 +402,7 @@ func TestMarketOrderPartialFillChargesOnlyFilledAmount(t *testing.T) {
 func TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -362,7 +433,7 @@ func TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, seller.ID, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": false,
@@ -373,7 +444,7 @@ func TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
 	}
-	response = performRequest(e, http.MethodPost, "/order", `{
+	response = performAuthenticatedRequest(t, e, ex, buyer.ID, http.MethodPost, "/order", `{
 		"UserID": 2,
 		"Type": "MARKET",
 		"Bid": true,
@@ -396,7 +467,7 @@ func TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve(t *testing.T) {
 func TestLimitFOKUnfillableReleasesReservation(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.handlePlaceOrder)
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -427,7 +498,7 @@ func TestLimitFOKUnfillableReleasesReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := performRequest(e, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequest(t, e, ex, seller.ID, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
 		"Bid": false,
@@ -438,7 +509,7 @@ func TestLimitFOKUnfillableReleasesReservation(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
 	}
-	response = performRequest(e, http.MethodPost, "/order", `{
+	response = performAuthenticatedRequest(t, e, ex, buyer.ID, http.MethodPost, "/order", `{
 		"UserID": 2,
 		"Type": "LIMIT",
 		"Bid": true,
@@ -492,7 +563,8 @@ func newOrderTestExchange(t *testing.T) *Exchange {
 	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "1h")
 	users := userservice.NewService(userservice.NewMemoryStore())
 	accounts := account.NewService()
-	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts)
+	authService := newHTTPTestAuthService(t, users)
+	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts, authService)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,48 @@
+File: crypto-exchange-auth-bench.test
+Build ID: 2b13f97b93c8f80a4e21d260c950e8396dfd48e1
+Type: alloc_space
+Time: 2026-12-03 00:22:55 CST
+Showing nodes accounting for 2.49GB, 99.28% of 2.51GB total
+Dropped 33 nodes (cum <= 0.01GB)
+Showing top 40 nodes out of 56
+      flat  flat%   sum%        cum   cum%
+    0.51GB 20.50% 20.50%     0.69GB 27.64%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.(*Service).AuthenticateAPIKey
+    0.25GB  9.90% 30.40%     0.25GB  9.90%  encoding/json.(*Decoder).refill
+    0.18GB  7.14% 37.54%     0.18GB  7.14%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.(*MemoryAPIKeyStore).ByID
+    0.17GB  6.81% 44.35%     0.43GB 17.22%  github.com/golang-jwt/jwt.(*SigningMethodHMAC).Verify
+    0.15GB  5.97% 50.32%     0.15GB  5.97%  encoding/json.NewDecoder (inline)
+    0.15GB  5.86% 56.18%     0.15GB  5.86%  internal/bytealg.MakeNoZero
+    0.14GB  5.74% 61.92%     0.14GB  5.74%  reflect.mapassign_faststr0
+    0.13GB  5.02% 66.94%     0.13GB  5.02%  encoding/base64.(*Encoding).DecodeString
+    0.12GB  4.73% 71.66%     0.12GB  4.73%  crypto/internal/fips140/sha256.New (inline)
+    0.12GB  4.61% 76.27%     0.12GB  4.61%  reflect.growslice
+    0.11GB  4.47% 80.75%     0.23GB  9.20%  crypto/internal/fips140/hmac.New[go.shape.interface { BlockSize int; Reset; Size int; Sum []uint8; Write  }]
+    0.08GB  3.17% 83.92%     0.08GB  3.17%  encoding/json.(*decodeState).literalStore
+    0.06GB  2.47% 86.39%     1.81GB 72.13%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.(*Service).AuthenticateSession
+    0.06GB  2.30% 88.68%     0.27GB 10.56%  encoding/json.Unmarshal
+    0.04GB  1.75% 90.43%     1.11GB 44.35%  github.com/golang-jwt/jwt.(*Parser).ParseUnverified
+    0.04GB  1.75% 92.18%     0.43GB 17.14%  encoding/json.(*decodeState).object
+    0.03GB  1.32% 93.51%     0.03GB  1.32%  encoding/json.(*scanner).pushParseState
+    0.02GB  0.93% 94.44%     0.02GB  0.93%  reflect.makemap
+    0.02GB  0.93% 95.37%     0.02GB  0.93%  strings.genSplit
+    0.02GB  0.91% 96.29%     1.75GB 69.66%  github.com/golang-jwt/jwt.(*Parser).ParseWithClaims
+    0.02GB  0.84% 97.12%     0.02GB  0.84%  bytes.NewBuffer (inline)
+    0.02GB  0.84% 97.96%     0.02GB  0.84%  github.com/golang-jwt/jwt.StandardClaims.Valid
+    0.02GB   0.7% 98.66%     0.02GB   0.7%  crypto/internal/fips140/sha256.(*Digest).Sum
+    0.02GB  0.62% 99.28%     0.02GB  0.62%  reflect.unsafe_New
+         0     0% 99.28%     0.12GB  4.73%  crypto.Hash.New
+         0     0% 99.28%     0.23GB  9.20%  crypto/hmac.New
+         0     0% 99.28%     0.12GB  4.73%  crypto/hmac.New.UnwrapNew[go.shape.interface { BlockSize int; Reset; Size int; Sum []uint8; Write  }].func1
+         0     0% 99.28%     0.02GB   0.7%  crypto/internal/fips140/hmac.(*HMAC).Sum
+         0     0% 99.28%     0.12GB  4.73%  crypto/sha256.New
+         0     0% 99.28%     0.50GB 19.78%  encoding/json.(*Decoder).Decode
+         0     0% 99.28%     0.26GB 10.53%  encoding/json.(*Decoder).readValue
+         0     0% 99.28%     0.17GB  6.73%  encoding/json.(*decodeState).array
+         0     0% 99.28%     0.01GB  0.56%  encoding/json.(*decodeState).scanWhile
+         0     0% 99.28%     0.44GB 17.39%  encoding/json.(*decodeState).unmarshal
+         0     0% 99.28%     0.43GB 17.14%  encoding/json.(*decodeState).value
+         0     0% 99.28%     0.03GB  1.32%  encoding/json.stateBeginValue
+         0     0% 99.28%     0.19GB  7.62%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.BenchmarkAuthenticateAPIKey
+         0     0% 99.28%     0.50GB 20.01%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.BenchmarkAuthenticateAPIKeyParallel.func1
+         0     0% 99.28%     0.51GB 20.15%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.BenchmarkAuthenticateSession
+         0     0% 99.28%     1.30GB 51.98%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.BenchmarkAuthenticateSessionParallel.func1

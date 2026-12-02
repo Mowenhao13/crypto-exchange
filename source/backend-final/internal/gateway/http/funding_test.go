@@ -1,21 +1,29 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/labstack/echo/v4"
 )
 
 func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
-	ex := newUserAccountTestExchange()
+	ex := newUserAccountTestExchange(t)
 	e := echo.New()
 	e.POST("/users", ex.handleCreateUser)
-	e.GET("/users/:userID/accounts", ex.handleGetUserAccounts)
-	e.POST("/users/:userID/deposits", ex.handleInitiateDeposit)
-	e.POST("/users/:userID/withdrawals", ex.handleInitiateWithdrawal)
-	e.GET("/users/:userID/funding", ex.handleListFundingRequests)
-	e.GET("/users/:userID/funding/:requestID", ex.handleGetFundingRequest)
+	e.GET("/users/:userID/accounts", ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts))
+	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST(
+		"/users/:userID/withdrawals",
+		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+	)
+	e.GET("/users/:userID/funding", ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests))
+	e.GET(
+		"/users/:userID/funding/:requestID",
+		ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest),
+	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
 		"username": "funding_trader",
@@ -27,8 +35,11 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 	}
 
 	depositHeaders := map[string]string{idempotencyHeader: "deposit-1"}
-	response = performRequestWithHeaders(
+	response = performAuthenticatedRequestWithHeaders(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/deposits",
 		`{"currency":"USDT","amount":"1000","network":"MOCK"}`,
@@ -43,8 +54,11 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 		t.Fatalf("unexpected deposit response: %+v", deposit)
 	}
 
-	response = performRequestWithHeaders(
+	response = performAuthenticatedRequestWithHeaders(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/deposits",
 		`{"currency":"USDT","amount":"1000","network":"MOCK"}`,
@@ -60,8 +74,11 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 	}
 
 	withdrawalHeaders := map[string]string{idempotencyHeader: "withdrawal-1"}
-	response = performRequestWithHeaders(
+	response = performAuthenticatedRequestWithHeaders(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/withdrawals",
 		`{"currency":"USDT","amount":"400","network":"MOCK","destination":"mock-wallet-1"}`,
@@ -76,8 +93,11 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 		t.Fatalf("unexpected withdrawal response: %+v", withdrawal)
 	}
 
-	response = performRequestWithHeaders(
+	response = performAuthenticatedRequestWithHeaders(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/withdrawals",
 		`{"currency":"USDT","amount":"400","network":"MOCK","destination":"mock-wallet-1"}`,
@@ -96,7 +116,7 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 		)
 	}
 
-	response = performRequest(e, http.MethodGet, "/users/1/accounts", "")
+	response = performAuthenticatedRequest(t, e, ex, 1, http.MethodGet, "/users/1/accounts", "")
 	if response.Code != http.StatusOK {
 		t.Fatalf("accounts status: got %d body %s", response.Code, response.Body.String())
 	}
@@ -106,7 +126,7 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 		t.Fatalf("unexpected balances after funding flow: %+v", balances)
 	}
 
-	response = performRequest(e, http.MethodGet, "/users/1/funding", "")
+	response = performAuthenticatedRequest(t, e, ex, 1, http.MethodGet, "/users/1/funding", "")
 	if response.Code != http.StatusOK {
 		t.Fatalf("list funding status: got %d body %s", response.Code, response.Body.String())
 	}
@@ -116,8 +136,11 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 		t.Fatalf("funding request count: got %d want 2", len(requests))
 	}
 
-	response = performRequest(
+	response = performAuthenticatedRequest(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodGet,
 		"/users/1/funding/"+withdrawal.ID,
 		"",
@@ -128,11 +151,14 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 }
 
 func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
-	ex := newUserAccountTestExchange()
+	ex := newUserAccountTestExchange(t)
 	e := echo.New()
 	e.POST("/users", ex.handleCreateUser)
-	e.POST("/users/:userID/deposits", ex.handleInitiateDeposit)
-	e.POST("/users/:userID/withdrawals", ex.handleInitiateWithdrawal)
+	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST(
+		"/users/:userID/withdrawals",
+		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
 		"username": "small_trader",
@@ -142,8 +168,11 @@ func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
 	if response.Code != http.StatusCreated {
 		t.Fatalf("create user status: got %d body %s", response.Code, response.Body.String())
 	}
-	response = performRequestWithHeaders(
+	response = performAuthenticatedRequestWithHeaders(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/deposits",
 		`{"currency":"USDT","amount":"100"}`,
@@ -153,8 +182,11 @@ func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
 		t.Fatalf("deposit status: got %d body %s", response.Code, response.Body.String())
 	}
 
-	response = performRequestWithHeaders(
+	response = performAuthenticatedRequestWithHeaders(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/withdrawals",
 		`{"currency":"USDT","amount":"101","destination":"mock-wallet-1"}`,
@@ -166,11 +198,14 @@ func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
 }
 
 func TestFundingInitiationRequiresIdempotencyKey(t *testing.T) {
-	ex := newUserAccountTestExchange()
+	ex := newUserAccountTestExchange(t)
 	e := echo.New()
 	e.POST("/users", ex.handleCreateUser)
-	e.POST("/users/:userID/deposits", ex.handleInitiateDeposit)
-	e.POST("/users/:userID/withdrawals", ex.handleInitiateWithdrawal)
+	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST(
+		"/users/:userID/withdrawals",
+		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
 		"username": "idempotent_trader",
@@ -181,8 +216,11 @@ func TestFundingInitiationRequiresIdempotencyKey(t *testing.T) {
 		t.Fatalf("create user status: got %d body %s", response.Code, response.Body.String())
 	}
 
-	response = performRequest(
+	response = performAuthenticatedRequest(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/deposits",
 		`{"currency":"USDT","amount":"100"}`,
@@ -191,13 +229,71 @@ func TestFundingInitiationRequiresIdempotencyKey(t *testing.T) {
 		t.Fatalf("deposit without idempotency key status: got %d body %s", response.Code, response.Body.String())
 	}
 
-	response = performRequest(
+	response = performAuthenticatedRequest(
+		t,
 		e,
+		ex,
+		1,
 		http.MethodPost,
 		"/users/1/withdrawals",
 		`{"currency":"USDT","amount":"100","destination":"mock-wallet-1"}`,
 	)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("withdrawal without idempotency key status: got %d body %s", response.Code, response.Body.String())
+	}
+}
+
+func TestFundingRoutesRequireAuthenticationAndOwnership(t *testing.T) {
+	ex := newUserAccountTestExchange(t)
+	e := echo.New()
+	ex.registerRoutes(e)
+	first := registerHTTPTestUser(t, ex, "funding_owner", "funding-owner@example.com")
+	second := registerHTTPTestUser(t, ex, "funding_other", "funding-other@example.com")
+
+	response := performRequest(e, http.MethodPost, "/users/1/deposits", `{
+		"currency": "USDT",
+		"amount": "100"
+	}`)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated funding status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	key, secret, err := ex.authService.CreateAPIKey(
+		context.Background(),
+		first.ID,
+		"read-only",
+		[]auth.Permission{auth.PermissionAccountRead},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.ID == "" {
+		t.Fatal("api key was not created")
+	}
+	response = performRequestWithHeaders(
+		e,
+		http.MethodPost,
+		"/users/"+itoa(first.ID)+"/withdrawals",
+		`{"currency":"USDT","amount":"100","destination":"mock-wallet"}`,
+		map[string]string{
+			"X-API-Key":       secret,
+			idempotencyHeader: "withdraw-permission-check",
+		},
+	)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("withdraw permission status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	response = performAuthenticatedRequest(
+		t,
+		e,
+		ex,
+		first.ID,
+		http.MethodGet,
+		"/users/"+itoa(second.ID)+"/funding",
+		"",
+	)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("cross-user funding status: got %d body %s", response.Code, response.Body.String())
 	}
 }

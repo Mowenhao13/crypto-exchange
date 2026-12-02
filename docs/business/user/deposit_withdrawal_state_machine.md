@@ -16,7 +16,8 @@
 - 提现失败：解冻剩余余额，写入释放流水。
 
 当前没有实现角色权限、KYC/AML、提现地址白名单和人工审核。这些属于接入层
-授权策略，不应写入状态机内部。现有 HTTP 路由仍以路径中的 `userID` 为目标，
+授权策略，不应写入状态机内部。HTTP 路由仍以路径中的 `userID` 为目标，
+但网关现在会先验证 JWT/API Key，并拒绝与认证主体不一致的用户 ID，
 在接入认证前只能用于本地或受信网络。
 
 ## 状态图
@@ -89,6 +90,7 @@ type Adapter interface {
 
 ```sh
 curl -X POST http://localhost:3002/users/1/deposits \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: deposit-20261202-1' \
   -d '{"currency":"USDT","amount":"1000","network":"MOCK"}'
@@ -101,6 +103,7 @@ curl -X POST http://localhost:3002/users/1/deposits \
 
 ```sh
 curl -X POST http://localhost:3002/users/1/withdrawals \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: withdrawal-20261202-1' \
   -d '{"currency":"USDT","amount":"400","network":"MOCK","destination":"mock-wallet-1"}'
@@ -109,8 +112,10 @@ curl -X POST http://localhost:3002/users/1/withdrawals \
 查询：
 
 ```sh
-curl http://localhost:3002/users/1/funding
-curl http://localhost:3002/users/1/funding/<request-id>
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3002/users/1/funding
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3002/users/1/funding/<request-id>
 ```
 
 `POST` 返回 `202 Accepted`，响应中的 `status` 表示当前状态。金额仍使用字符串
@@ -119,12 +124,18 @@ curl http://localhost:3002/users/1/funding/<request-id>
 旧的 `/users/:userID/accounts/:currency/deposit` 保留兼容：请求内部走相同的
 充值状态机；同步完成时返回余额，仍需异步处理时返回 `202` 和 funding request。
 
-## 后续授权接入点
+## 鉴权与授权
 
-认证和权限设计完成后，应在路由进入 handler 前确定授权主体，并校验：
+网关在进入 handler 前完成以下校验：
 
 - 当前主体只能操作自己的资金请求。
-- 提现是否需要二次认证、角色审批或风险等级限制。
+- 充值需要 `account:deposit`，提现需要 `account:withdraw`，查询需要
+  `account:read`。
+- JWT 和 API Key 每次请求都会重新检查用户是否处于 `ACTIVE` 状态。
+
+仍需在后续阶段补充：
+
+- 提现二次认证、角色审批或风险等级限制。
 - 托管回调是否携带可信签名和重放保护。
 - 管理端补偿、人工重试是否需要独立权限。
 
