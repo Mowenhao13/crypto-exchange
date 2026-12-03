@@ -1,0 +1,23 @@
+File: marketdata.test
+Build ID: 2f7dbc346d856a965d188436fb17b860bce6c703
+Type: inuse_space
+Time: 2026-12-03 00:32:07 CST
+Showing nodes accounting for 2571.29kB, 100% of 2571.29kB total
+      flat  flat%   sum%        cum   cum%
+ 2571.29kB   100%   100%  2571.29kB   100%  runtime.mallocgc
+         0     0%   100%     1539kB 59.85%  runtime.allocm
+         0     0%   100%   512.25kB 19.92%  runtime.gcBgMarkWorker
+         0     0%   100%      513kB 19.95%  runtime.mcall
+         0     0%   100%     1026kB 39.90%  runtime.mstart
+         0     0%   100%     1026kB 39.90%  runtime.mstart0
+         0     0%   100%     1026kB 39.90%  runtime.mstart1
+         0     0%   100%     1539kB 59.85%  runtime.newm
+         0     0%   100%  2571.29kB   100%  runtime.newobject
+         0     0%   100%      513kB 19.95%  runtime.park_m
+         0     0%   100%   520.04kB 20.22%  runtime.procresize
+         0     0%   100%     1026kB 39.90%  runtime.resetspinning
+         0     0%   100%   520.04kB 20.22%  runtime.rt0_go
+         0     0%   100%   520.04kB 20.22%  runtime.schedinit
+         0     0%   100%     1539kB 59.85%  runtime.schedule
+         0     0%   100%     1539kB 59.85%  runtime.startm
+         0     0%   100%     1539kB 59.85%  runtime.wakep

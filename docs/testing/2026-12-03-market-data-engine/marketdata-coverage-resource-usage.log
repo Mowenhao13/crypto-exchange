@@ -1,0 +1,23 @@
+	Command being timed: "go test -coverprofile=/home/halllo-max/projects/crypto-exchange-worktrees/market-data-engine/docs/testing/2026-12-03-market-data-engine/marketdata-cover.out -cover ./internal/marketdata"
+	User time (seconds): 2.03
+	System time (seconds): 0.72
+	Percent of CPU this job got: 214%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:01.28
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 150016
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 6
+	Minor (reclaiming a frame) page faults: 56724
+	Voluntary context switches: 6726
+	Involuntary context switches: 637
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 20032
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
