@@ -1,0 +1,37 @@
+File: marketdata-differential.test
+Build ID: 59096b6d1b30872b2843e735b025a424fc0c57a4
+Type: alloc_space
+Time: 2026-12-03 15:05:49 CST
+Showing nodes accounting for 16801.24kB, 100% of 16801.24kB total
+Showing top 30 nodes out of 51
+      flat  flat%   sum%        cum   cum%
+ 4102.44kB 24.42% 24.42%  4102.44kB 24.42%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).snapshotLocked
+ 3083.06kB 18.35% 42.77%  3083.06kB 18.35%  runtime.mallocgc
+ 1536.19kB  9.14% 51.91%  1536.19kB  9.14%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewOrderWithSpec
+ 1184.27kB  7.05% 58.96%  1184.27kB  7.05%  runtime/pprof.StartCPUProfile
+ 1024.17kB  6.10% 65.06%  1615.93kB  9.62%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).match
+ 1024.08kB  6.10% 71.15%  2048.11kB 12.19%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*Aggregator).Apply
+ 1024.03kB  6.09% 77.25%  1024.03kB  6.09%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).applyOrderLocked
+  902.59kB  5.37% 82.62%  2136.21kB 12.71%  compress/flate.NewWriter (inline)
+  650.62kB  3.87% 86.49%  1233.63kB  7.34%  compress/flate.(*compressor).init
+  591.75kB  3.52% 90.01%   591.75kB  3.52%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).applyMatch
+  583.01kB  3.47% 93.48%   583.01kB  3.47%  compress/flate.newDeflateFast (inline)
+  583.01kB  3.47% 96.95%   583.01kB  3.47%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).TradesSnapshot
+  512.02kB  3.05%   100%   512.02kB  3.05%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceTree).levels.func1
+         0     0%   100%  2136.21kB 12.71%  compress/gzip.(*Writer).Write
+         0     0%   100%   512.09kB  3.05%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0%   100%  1103.84kB  6.57%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceMarketOrder
+         0     0%   100%   512.02kB  3.05%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).Snapshot
+         0     0%   100%   512.02kB  3.05%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceTree).levels
+         0     0%   100%  4102.44kB 24.42%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*Aggregator).Snapshot
+         0     0%   100% 10397.69kB 61.89%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.TestAggregatorMatchesOrderbookDifferential.func1
+         0     0%   100%  2048.11kB 12.19%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.applyQueuedEvents
+         0     0%   100%  4614.46kB 27.47%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.assertAggregatorMatchesOrderbook
+         0     0%   100% 10397.69kB 61.89%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.runOrderbookDifferential
+         0     0%   100%  1184.27kB  7.05%  main.main
+         0     0%   100%  1024.02kB  6.09%  runtime.(*scavengerState).sleep
+         0     0%   100%  1024.02kB  6.09%  runtime.(*timer).maybeAdd
+         0     0%   100%  1024.02kB  6.09%  runtime.(*timer).modify
+         0     0%   100%  1024.02kB  6.09%  runtime.(*timer).reset (inline)
+         0     0%   100%  1024.02kB  6.09%  runtime.(*timers).addHeap
+         0     0%   100%     1539kB  9.16%  runtime.allocm

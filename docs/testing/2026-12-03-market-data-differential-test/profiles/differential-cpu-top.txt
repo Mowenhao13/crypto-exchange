@@ -1,0 +1,38 @@
+File: marketdata-differential.test
+Build ID: 59096b6d1b30872b2843e735b025a424fc0c57a4
+Type: cpu
+Time: 2026-12-03 15:05:48 CST
+Duration: 315.45ms, Total samples = 300ms (95.10%)
+Showing nodes accounting for 300ms, 100% of 300ms total
+Showing top 30 nodes out of 58
+      flat  flat%   sum%        cum   cum%
+      40ms 13.33% 13.33%       40ms 13.33%  __tsan::MemoryAccessRangeT
+      30ms 10.00% 23.33%       30ms 10.00%  __tsan::VectorClock::Acquire
+      30ms 10.00% 33.33%       30ms 10.00%  __tsan_read
+      20ms  6.67% 40.00%       20ms  6.67%  __tsan_go_atomic64_load
+      20ms  6.67% 46.67%       20ms  6.67%  __tsan_write
+      20ms  6.67% 53.33%       30ms 10.00%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).snapshotLocked
+      10ms  3.33% 56.67%       10ms  3.33%  __tsan::ShadowSet
+      10ms  3.33% 60.00%       10ms  3.33%  __tsan::SlotLock
+      10ms  3.33% 63.33%       10ms  3.33%  __tsan_func_exit
+      10ms  3.33% 66.67%       10ms  3.33%  __tsan_malloc
+      10ms  3.33% 70.00%       20ms  6.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).applyOrderLocked
+      10ms  3.33% 73.33%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).levels.func1
+      10ms  3.33% 76.67%       10ms  3.33%  internal/sync.(*HashTrieMap[go.shape.interface {},go.shape.interface {}]).init
+      10ms  3.33% 80.00%       10ms  3.33%  racecall
+      10ms  3.33% 83.33%       10ms  3.33%  racecalladdr
+      10ms  3.33% 86.67%       20ms  6.67%  runtime.callers.func1
+      10ms  3.33% 90.00%       10ms  3.33%  runtime.checkptrBase
+      10ms  3.33% 93.33%       10ms  3.33%  runtime.newBucket
+      10ms  3.33% 96.67%       10ms  3.33%  runtime.pcvalue
+      10ms  3.33%   100%       10ms  3.33%  runtime.racefuncenter
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceMarketOrder
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).Snapshot
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).emitOrderState
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).publish
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceTree).levels
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceTree).levels.func1
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.validateOrder
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream.(*Queue[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).Publish
+         0     0%   100%       10ms  3.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream.(*Queue[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).PublishContext
