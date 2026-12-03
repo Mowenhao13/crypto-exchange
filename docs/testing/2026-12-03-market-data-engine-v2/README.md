@@ -124,7 +124,7 @@ Rebase 后全量 race 暴露出既有测试时序问题：所有网关测试默�
 
 ## GC And Memory
 
-- Full race max RSS: 243984 KiB。
+- Full race max RSS: 247388 KiB。
 - Router benchmark max RSS: 95436 KiB。
 - Aggregator benchmark max RSS: 167896 KiB。
 - Snapshot benchmark max RSS: 46692 KiB。
