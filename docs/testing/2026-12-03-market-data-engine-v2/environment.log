@@ -1,0 +1,13 @@
+go version go1.26.11 linux/amd64
+Linux Halllo-max-studio 7.0.0-28-generic #28~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Wed Jul  1 15:50:57 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+32
+               total        used        free      shared  buff/cache   available
+Mem:            62Gi        28Gi       2.2Gi       286Mi        33Gi        34Gi
+Swap:          4.0Gi       452Ki       4.0Gi
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda2       250G  115G  123G  49% /
+linux
+amd64
+
+
+auto

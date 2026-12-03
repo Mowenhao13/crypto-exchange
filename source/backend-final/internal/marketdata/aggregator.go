@@ -44,10 +44,14 @@ func (o Options) normalized() Options {
 }
 
 type Aggregator struct {
-	mu      sync.RWMutex
-	markets map[string]*marketState
+	markets sync.Map
 	hub     *hub
 	options Options
+}
+
+type marketAggregator struct {
+	mu    sync.RWMutex
+	state marketState
 }
 
 type marketState struct {
@@ -56,8 +60,8 @@ type marketState struct {
 	timestamp int64
 
 	orders  map[engine.OrderID]restingOrder
-	bids    map[float64]float64
-	asks    map[float64]float64
+	bids    *priceBook
+	asks    *priceBook
 	bestBid float64
 	bestAsk float64
 
@@ -74,7 +78,6 @@ type restingOrder struct {
 
 func NewAggregator(options Options) *Aggregator {
 	return &Aggregator{
-		markets: make(map[string]*marketState),
 		hub:     newHub(),
 		options: options.normalized(),
 	}
@@ -90,17 +93,10 @@ func (a *Aggregator) Seed(market string, book *engine.Orderbook) error {
 		return fmt.Errorf("marketdata: orderbook must not be nil")
 	}
 
-	state := &marketState{
-		market:    market,
-		timestamp: a.options.Now().UnixMilli(),
-		orders:    make(map[engine.OrderID]restingOrder),
-		bids:      make(map[float64]float64),
-		asks:      make(map[float64]float64),
-		candles:   make(map[int64]*Candle),
-	}
+	state := newMarketState(market, a.options.Now().UnixMilli())
 	bookSnapshot := book.Snapshot()
 	for _, level := range bookSnapshot.Bids {
-		state.bids[level.Price] = level.TotalVolume
+		state.bids.set(level.Price, level.TotalVolume)
 		for _, order := range level.Orders {
 			state.orders[order.ID] = restingOrder{
 				side:     SideBid,
@@ -109,9 +105,9 @@ func (a *Aggregator) Seed(market string, book *engine.Orderbook) error {
 			}
 		}
 	}
-	state.bestBid = bestPrice(state.bids, true)
+	state.bestBid = state.bids.bestPrice()
 	for _, level := range bookSnapshot.Asks {
-		state.asks[level.Price] = level.TotalVolume
+		state.asks.set(level.Price, level.TotalVolume)
 		for _, order := range level.Orders {
 			state.orders[order.ID] = restingOrder{
 				side:     SideAsk,
@@ -120,14 +116,12 @@ func (a *Aggregator) Seed(market string, book *engine.Orderbook) error {
 			}
 		}
 	}
-	state.bestAsk = bestPrice(state.asks, false)
+	state.bestAsk = state.asks.bestPrice()
 	for _, trade := range book.TradesSnapshot() {
 		state.applyTradeLocked(trade, a.options.Now, a.options.MaxCandles)
 	}
 
-	a.mu.Lock()
-	a.markets[market] = state
-	a.mu.Unlock()
+	a.markets.Store(market, &marketAggregator{state: *state})
 	return nil
 }
 
@@ -142,10 +136,11 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 		return false, fmt.Errorf("marketdata: unsupported event kind %s", event.Kind)
 	}
 
-	a.mu.Lock()
-	state := a.ensureMarketLocked(event.Market)
+	marketState := a.ensureMarket(event.Market)
+	marketState.mu.Lock()
+	state := &marketState.state
 	if event.Sequence != 0 && event.Sequence <= state.sequence {
-		a.mu.Unlock()
+		marketState.mu.Unlock()
 		return false, nil
 	}
 
@@ -180,22 +175,22 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 		Trade:     trade,
 	}
 	market := state.market
-	a.mu.Unlock()
+	marketState.mu.Unlock()
 
 	a.hub.publish(market, message)
 	return true, nil
 }
 
 func (a *Aggregator) Snapshot(market string, depth int) (Snapshot, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	state, ok := a.markets[market]
+	marketState, ok := a.market(market)
 	if !ok {
 		return Snapshot{}, false
 	}
+	marketState.mu.RLock()
+	defer marketState.mu.RUnlock()
+
 	depth = normalizeDepth(depth, a.options.DefaultDepth, a.options.MaxDepth)
-	return state.snapshotLocked(depth), true
+	return marketState.state.snapshotLocked(depth), true
 }
 
 // SnapshotAndSubscribe registers the subscriber before reading the snapshot.
@@ -205,26 +200,23 @@ func (a *Aggregator) SnapshotAndSubscribe(
 	depth int,
 	buffer int,
 ) (Snapshot, *Subscription, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	state, ok := a.markets[market]
+	marketState, ok := a.market(market)
 	if !ok {
 		return Snapshot{}, nil, false
 	}
+	marketState.mu.RLock()
+	defer marketState.mu.RUnlock()
+
 	depth = normalizeDepth(depth, a.options.DefaultDepth, a.options.MaxDepth)
 	if buffer <= 0 {
 		buffer = a.options.SubscriptionBuffer
 	}
 	subscription := a.hub.subscribe(market, buffer)
-	return state.snapshotLocked(depth), subscription, true
+	return marketState.state.snapshotLocked(depth), subscription, true
 }
 
 func (a *Aggregator) Subscribe(market string, buffer int) (*Subscription, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	if _, ok := a.markets[market]; !ok {
+	if _, ok := a.market(market); !ok {
 		return nil, false
 	}
 	if buffer <= 0 {
@@ -241,21 +233,34 @@ func (a *Aggregator) MaxDepth() int {
 	return a.options.MaxDepth
 }
 
-func (a *Aggregator) ensureMarketLocked(market string) *marketState {
-	state, ok := a.markets[market]
+func (a *Aggregator) market(market string) (*marketAggregator, bool) {
+	value, ok := a.markets.Load(market)
 	if ok {
+		return value.(*marketAggregator), true
+	}
+	return nil, false
+}
+
+func (a *Aggregator) ensureMarket(market string) *marketAggregator {
+	if state, ok := a.market(market); ok {
 		return state
 	}
-	state = &marketState{
+	state := &marketAggregator{
+		state: *newMarketState(market, a.options.Now().UnixMilli()),
+	}
+	actual, _ := a.markets.LoadOrStore(market, state)
+	return actual.(*marketAggregator)
+}
+
+func newMarketState(market string, timestamp int64) *marketState {
+	return &marketState{
 		market:    market,
-		timestamp: a.options.Now().UnixMilli(),
+		timestamp: timestamp,
 		orders:    make(map[engine.OrderID]restingOrder),
-		bids:      make(map[float64]float64),
-		asks:      make(map[float64]float64),
+		bids:      newPriceBook(true),
+		asks:      newPriceBook(false),
 		candles:   make(map[int64]*Candle),
 	}
-	a.markets[market] = state
-	return state
 }
 
 func (s *marketState) applyOrderLocked(order engine.OrderSnapshot) []DepthDelta {
@@ -321,22 +326,22 @@ func (s *marketState) applyOrderLocked(order engine.OrderSnapshot) []DepthDelta 
 }
 
 func (s *marketState) adjustLevelLocked(side Side, price, delta float64) {
-	levels := s.bids
+	book := s.bids
 	if side == SideAsk {
-		levels = s.asks
+		book = s.asks
 	}
-	quantity := levels[price] + delta
+	quantity := book.quantity(price) + delta
 	if quantity <= 1e-12 {
-		delete(levels, price)
+		book.remove(price)
 		if side == SideBid && price == s.bestBid {
-			s.bestBid = bestPrice(s.bids, true)
+			s.bestBid = s.bids.bestPrice()
 		}
 		if side == SideAsk && price == s.bestAsk {
-			s.bestAsk = bestPrice(s.asks, false)
+			s.bestAsk = s.asks.bestPrice()
 		}
 		return
 	}
-	levels[price] = quantity
+	book.set(price, quantity)
 	if side == SideBid && (s.bestBid == 0 || price > s.bestBid) {
 		s.bestBid = price
 	}
@@ -347,9 +352,9 @@ func (s *marketState) adjustLevelLocked(side Side, price, delta float64) {
 
 func (s *marketState) levelQuantityLocked(side Side, price float64) float64 {
 	if side == SideBid {
-		return s.bids[price]
+		return s.bids.quantity(price)
 	}
-	return s.asks[price]
+	return s.asks.quantity(price)
 }
 
 func (s *marketState) applyTradeLocked(trade engine.TradeEvent, now func() time.Time, maxCandles int) {
@@ -439,41 +444,10 @@ func (s *marketState) snapshotLocked(depth int) Snapshot {
 		Sequence:  s.sequence,
 		Timestamp: s.timestamp,
 		Ticker:    s.currentTickerLocked(),
-		Bids:      sortedLevels(s.bids, true, depth),
-		Asks:      sortedLevels(s.asks, false, depth),
+		Bids:      s.bids.levels(depth),
+		Asks:      s.asks.levels(depth),
 		Candles:   candles,
 	}
-}
-
-func sortedLevels(levels map[float64]float64, descending bool, limit int) []Level {
-	result := make([]Level, 0, len(levels))
-	for price, quantity := range levels {
-		result = append(result, Level{Price: price, Quantity: quantity})
-	}
-	sort.Slice(result, func(i, j int) bool {
-		if descending {
-			return result[i].Price > result[j].Price
-		}
-		return result[i].Price < result[j].Price
-	})
-	if len(result) > limit {
-		result = result[:limit]
-	}
-	return result
-}
-
-func bestPrice(levels map[float64]float64, bid bool) float64 {
-	var (
-		best  float64
-		found bool
-	)
-	for price := range levels {
-		if !found || (bid && price > best) || (!bid && price < best) {
-			best = price
-			found = true
-		}
-	}
-	return best
 }
 
 func publicTrade(trade engine.TradeEvent, timestamp int64) *Trade {
