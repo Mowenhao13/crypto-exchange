@@ -1,0 +1,723 @@
+{
+  "scenario": {
+    "id": "avalanche_multi_symbol_medium",
+    "family": "avalanche",
+    "description": "medium avalanche IOC",
+    "plan": {
+      "name": "medium",
+      "symbols": 2000,
+      "users": 1000000,
+      "accounts": 3300000,
+      "prefill_orders": 1000000,
+      "benchmark_commands": 3000000,
+      "symbol_mode": "mixed",
+      "prefill_mode": "orders-number",
+      "avalanche_ioc": true,
+      "journaling": false,
+      "snapshot": false,
+      "expected_orderbook_depth": 100
+    },
+    "performance": {
+      "name": "latency",
+      "ring_buffer_size": 65536,
+      "matching_engines": 1,
+      "risk_engines": 4,
+      "messages_in_group_limit": 256,
+      "max_group_duration": 10000,
+      "send_l2_for_every_command": false,
+      "l2_refresh_depth": 8,
+      "wait_strategy": "busy-spin",
+      "order_book_implementation": "direct"
+    },
+    "iterations": 1,
+    "warmup_cycles": 1,
+    "command_iterations": 1,
+    "latency_start_rate": 0,
+    "latency_rate_step": 0,
+    "latency_warmup_rate": 0,
+    "max_latency_rates": 1,
+    "hiccup_rate": 0,
+    "hiccup_threshold": 0,
+    "hiccup_cycles": 1
+  },
+  "scale": "full",
+  "workload": {
+    "gtc": 1000000,
+    "ioc": 3000000,
+    "fok_budget": 0,
+    "cancel": 0,
+    "move": 0,
+    "reduce": 0,
+    "trade_candidates": 3000000
+  },
+  "started_at": "2026-12-03T15:02:16.822394406+08:00",
+  "duration": 25368805767,
+  "memory": {
+    "before": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 313914048,
+      "heap_inuse": 315613184,
+      "heap_idle": 21834014720,
+      "heap_released": 21828247552,
+      "heap_objects": 336948,
+      "sys": 22533176384,
+      "num_gc": 205,
+      "pause_total_ns": 34849826,
+      "gc_cpu_fraction": 0.06095801492548748
+    },
+    "after": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 746416,
+      "heap_inuse": 2351104,
+      "heap_idle": 22147276800,
+      "heap_released": 22145982464,
+      "heap_objects": 1714,
+      "sys": 22533176384,
+      "num_gc": 214,
+      "pause_total_ns": 35981555,
+      "gc_cpu_fraction": 0.059762940595167055
+    }
+  },
+  "validation": {
+    "passed": true,
+    "expected_hash": 4229421045896574649,
+    "observed_hash": 4229421045896574649,
+    "command_errors": 0,
+    "crossed_books": 0,
+    "balance_check": "not_available_in_standalone_matching_core",
+    "final_state_check": "deterministic_snapshot_hash_and_uncrossed_books"
+  },
+  "command_latency": {
+    "overall": {
+      "count": 3000000,
+      "min_ns": 1890,
+      "mean_ns": 6080,
+      "max_ns": 2062505,
+      "p50_ns": 3511,
+      "p90_ns": 11516,
+      "p95_ns": 14348,
+      "p99_ns": 38704,
+      "p999_ns": 96992,
+      "p9999_ns": 132672
+    },
+    "by_operation": {
+      "place_IOC": {
+        "count": 3000000,
+        "min_ns": 1890,
+        "mean_ns": 6080,
+        "max_ns": 2062505,
+        "p50_ns": 3511,
+        "p90_ns": 11516,
+        "p95_ns": 14348,
+        "p99_ns": 38704,
+        "p999_ns": 96992,
+        "p9999_ns": 132672
+      }
+    },
+    "top_slow": [
+      {
+        "sequence": 3015164,
+        "operation": "place_IOC",
+        "symbol": 482,
+        "latency_ns": 2062505
+      },
+      {
+        "sequence": 1683748,
+        "operation": "place_IOC",
+        "symbol": 572,
+        "latency_ns": 796433
+      },
+      {
+        "sequence": 2339016,
+        "operation": "place_IOC",
+        "symbol": 1796,
+        "latency_ns": 750929
+      },
+      {
+        "sequence": 1009675,
+        "operation": "place_IOC",
+        "symbol": 94,
+        "latency_ns": 716993
+      },
+      {
+        "sequence": 1000397,
+        "operation": "place_IOC",
+        "symbol": 1678,
+        "latency_ns": 441373
+      },
+      {
+        "sequence": 3054903,
+        "operation": "place_IOC",
+        "symbol": 6,
+        "latency_ns": 430650
+      },
+      {
+        "sequence": 3682966,
+        "operation": "place_IOC",
+        "symbol": 1627,
+        "latency_ns": 422500
+      },
+      {
+        "sequence": 1028647,
+        "operation": "place_IOC",
+        "symbol": 1971,
+        "latency_ns": 356050
+      },
+      {
+        "sequence": 1481448,
+        "operation": "place_IOC",
+        "symbol": 1937,
+        "latency_ns": 350419
+      },
+      {
+        "sequence": 2539421,
+        "operation": "place_IOC",
+        "symbol": 1068,
+        "latency_ns": 339448
+      },
+      {
+        "sequence": 3768964,
+        "operation": "place_IOC",
+        "symbol": 1936,
+        "latency_ns": 338360
+      },
+      {
+        "sequence": 1021469,
+        "operation": "place_IOC",
+        "symbol": 277,
+        "latency_ns": 335728
+      },
+      {
+        "sequence": 1092917,
+        "operation": "place_IOC",
+        "symbol": 1587,
+        "latency_ns": 326989
+      },
+      {
+        "sequence": 1008129,
+        "operation": "place_IOC",
+        "symbol": 94,
+        "latency_ns": 325678
+      },
+      {
+        "sequence": 1010082,
+        "operation": "place_IOC",
+        "symbol": 1678,
+        "latency_ns": 316901
+      },
+      {
+        "sequence": 1020256,
+        "operation": "place_IOC",
+        "symbol": 400,
+        "latency_ns": 312119
+      },
+      {
+        "sequence": 1473892,
+        "operation": "place_IOC",
+        "symbol": 1088,
+        "latency_ns": 312039
+      },
+      {
+        "sequence": 1308635,
+        "operation": "place_IOC",
+        "symbol": 1111,
+        "latency_ns": 310046
+      },
+      {
+        "sequence": 1179785,
+        "operation": "place_IOC",
+        "symbol": 592,
+        "latency_ns": 308090
+      },
+      {
+        "sequence": 2718038,
+        "operation": "place_IOC",
+        "symbol": 1207,
+        "latency_ns": 308035
+      },
+      {
+        "sequence": 1048316,
+        "operation": "place_IOC",
+        "symbol": 1627,
+        "latency_ns": 307668
+      },
+      {
+        "sequence": 1403163,
+        "operation": "place_IOC",
+        "symbol": 821,
+        "latency_ns": 304541
+      },
+      {
+        "sequence": 1544557,
+        "operation": "place_IOC",
+        "symbol": 1236,
+        "latency_ns": 301892
+      },
+      {
+        "sequence": 1007534,
+        "operation": "place_IOC",
+        "symbol": 924,
+        "latency_ns": 301317
+      },
+      {
+        "sequence": 1226244,
+        "operation": "place_IOC",
+        "symbol": 1422,
+        "latency_ns": 298553
+      },
+      {
+        "sequence": 1022306,
+        "operation": "place_IOC",
+        "symbol": 692,
+        "latency_ns": 297717
+      },
+      {
+        "sequence": 1080601,
+        "operation": "place_IOC",
+        "symbol": 968,
+        "latency_ns": 296977
+      },
+      {
+        "sequence": 1006401,
+        "operation": "place_IOC",
+        "symbol": 224,
+        "latency_ns": 296892
+      },
+      {
+        "sequence": 1023672,
+        "operation": "place_IOC",
+        "symbol": 1607,
+        "latency_ns": 296868
+      },
+      {
+        "sequence": 1006966,
+        "operation": "place_IOC",
+        "symbol": 1563,
+        "latency_ns": 292107
+      },
+      {
+        "sequence": 1011213,
+        "operation": "place_IOC",
+        "symbol": 1191,
+        "latency_ns": 291800
+      },
+      {
+        "sequence": 1292951,
+        "operation": "place_IOC",
+        "symbol": 1563,
+        "latency_ns": 291379
+      },
+      {
+        "sequence": 1206828,
+        "operation": "place_IOC",
+        "symbol": 1454,
+        "latency_ns": 291256
+      },
+      {
+        "sequence": 1283352,
+        "operation": "place_IOC",
+        "symbol": 2,
+        "latency_ns": 290036
+      },
+      {
+        "sequence": 1140821,
+        "operation": "place_IOC",
+        "symbol": 1304,
+        "latency_ns": 288735
+      },
+      {
+        "sequence": 1002227,
+        "operation": "place_IOC",
+        "symbol": 345,
+        "latency_ns": 286286
+      },
+      {
+        "sequence": 1003289,
+        "operation": "place_IOC",
+        "symbol": 1041,
+        "latency_ns": 285500
+      },
+      {
+        "sequence": 1004417,
+        "operation": "place_IOC",
+        "symbol": 232,
+        "latency_ns": 284797
+      },
+      {
+        "sequence": 1034693,
+        "operation": "place_IOC",
+        "symbol": 1304,
+        "latency_ns": 282280
+      },
+      {
+        "sequence": 1036163,
+        "operation": "place_IOC",
+        "symbol": 824,
+        "latency_ns": 281215
+      },
+      {
+        "sequence": 1004993,
+        "operation": "place_IOC",
+        "symbol": 615,
+        "latency_ns": 278069
+      },
+      {
+        "sequence": 1010574,
+        "operation": "place_IOC",
+        "symbol": 1694,
+        "latency_ns": 273894
+      },
+      {
+        "sequence": 1008730,
+        "operation": "place_IOC",
+        "symbol": 1074,
+        "latency_ns": 262617
+      },
+      {
+        "sequence": 1000001,
+        "operation": "place_IOC",
+        "symbol": 76,
+        "latency_ns": 241500
+      },
+      {
+        "sequence": 1025368,
+        "operation": "place_IOC",
+        "symbol": 1487,
+        "latency_ns": 240041
+      },
+      {
+        "sequence": 3709516,
+        "operation": "place_IOC",
+        "symbol": 454,
+        "latency_ns": 239364
+      },
+      {
+        "sequence": 1031444,
+        "operation": "place_IOC",
+        "symbol": 1351,
+        "latency_ns": 224173
+      },
+      {
+        "sequence": 3763184,
+        "operation": "place_IOC",
+        "symbol": 420,
+        "latency_ns": 223571
+      },
+      {
+        "sequence": 3850822,
+        "operation": "place_IOC",
+        "symbol": 1507,
+        "latency_ns": 221579
+      },
+      {
+        "sequence": 3874429,
+        "operation": "place_IOC",
+        "symbol": 1563,
+        "latency_ns": 214355
+      },
+      {
+        "sequence": 2962899,
+        "operation": "place_IOC",
+        "symbol": 1518,
+        "latency_ns": 209977
+      },
+      {
+        "sequence": 3875493,
+        "operation": "place_IOC",
+        "symbol": 812,
+        "latency_ns": 209629
+      },
+      {
+        "sequence": 3741411,
+        "operation": "place_IOC",
+        "symbol": 415,
+        "latency_ns": 206531
+      },
+      {
+        "sequence": 3741508,
+        "operation": "place_IOC",
+        "symbol": 303,
+        "latency_ns": 205522
+      },
+      {
+        "sequence": 3793749,
+        "operation": "place_IOC",
+        "symbol": 396,
+        "latency_ns": 203901
+      },
+      {
+        "sequence": 3721858,
+        "operation": "place_IOC",
+        "symbol": 694,
+        "latency_ns": 203651
+      },
+      {
+        "sequence": 3739583,
+        "operation": "place_IOC",
+        "symbol": 1323,
+        "latency_ns": 203114
+      },
+      {
+        "sequence": 1020078,
+        "operation": "place_IOC",
+        "symbol": 1553,
+        "latency_ns": 201723
+      },
+      {
+        "sequence": 3716375,
+        "operation": "place_IOC",
+        "symbol": 986,
+        "latency_ns": 201569
+      },
+      {
+        "sequence": 3815213,
+        "operation": "place_IOC",
+        "symbol": 1089,
+        "latency_ns": 197663
+      },
+      {
+        "sequence": 1015632,
+        "operation": "place_IOC",
+        "symbol": 1509,
+        "latency_ns": 197046
+      },
+      {
+        "sequence": 2817616,
+        "operation": "place_IOC",
+        "symbol": 1975,
+        "latency_ns": 197039
+      },
+      {
+        "sequence": 3749881,
+        "operation": "place_IOC",
+        "symbol": 1491,
+        "latency_ns": 193635
+      },
+      {
+        "sequence": 3696158,
+        "operation": "place_IOC",
+        "symbol": 919,
+        "latency_ns": 192506
+      },
+      {
+        "sequence": 3753045,
+        "operation": "place_IOC",
+        "symbol": 1908,
+        "latency_ns": 191826
+      },
+      {
+        "sequence": 3800850,
+        "operation": "place_IOC",
+        "symbol": 1341,
+        "latency_ns": 191571
+      },
+      {
+        "sequence": 3941695,
+        "operation": "place_IOC",
+        "symbol": 571,
+        "latency_ns": 189518
+      },
+      {
+        "sequence": 3973640,
+        "operation": "place_IOC",
+        "symbol": 1240,
+        "latency_ns": 189084
+      },
+      {
+        "sequence": 3873127,
+        "operation": "place_IOC",
+        "symbol": 593,
+        "latency_ns": 186123
+      },
+      {
+        "sequence": 3770548,
+        "operation": "place_IOC",
+        "symbol": 836,
+        "latency_ns": 185316
+      },
+      {
+        "sequence": 3726423,
+        "operation": "place_IOC",
+        "symbol": 735,
+        "latency_ns": 184283
+      },
+      {
+        "sequence": 1003021,
+        "operation": "place_IOC",
+        "symbol": 176,
+        "latency_ns": 180339
+      },
+      {
+        "sequence": 1005457,
+        "operation": "place_IOC",
+        "symbol": 701,
+        "latency_ns": 179658
+      },
+      {
+        "sequence": 3724267,
+        "operation": "place_IOC",
+        "symbol": 807,
+        "latency_ns": 177858
+      },
+      {
+        "sequence": 3803360,
+        "operation": "place_IOC",
+        "symbol": 530,
+        "latency_ns": 177109
+      },
+      {
+        "sequence": 3710717,
+        "operation": "place_IOC",
+        "symbol": 1573,
+        "latency_ns": 176728
+      },
+      {
+        "sequence": 3814968,
+        "operation": "place_IOC",
+        "symbol": 197,
+        "latency_ns": 176163
+      },
+      {
+        "sequence": 3759061,
+        "operation": "place_IOC",
+        "symbol": 173,
+        "latency_ns": 176058
+      },
+      {
+        "sequence": 2430142,
+        "operation": "place_IOC",
+        "symbol": 1678,
+        "latency_ns": 175705
+      },
+      {
+        "sequence": 3795558,
+        "operation": "place_IOC",
+        "symbol": 415,
+        "latency_ns": 175575
+      },
+      {
+        "sequence": 3775251,
+        "operation": "place_IOC",
+        "symbol": 256,
+        "latency_ns": 174034
+      },
+      {
+        "sequence": 3948879,
+        "operation": "place_IOC",
+        "symbol": 294,
+        "latency_ns": 174003
+      },
+      {
+        "sequence": 1003847,
+        "operation": "place_IOC",
+        "symbol": 1343,
+        "latency_ns": 173908
+      },
+      {
+        "sequence": 3813267,
+        "operation": "place_IOC",
+        "symbol": 1250,
+        "latency_ns": 173436
+      },
+      {
+        "sequence": 3838371,
+        "operation": "place_IOC",
+        "symbol": 735,
+        "latency_ns": 172920
+      },
+      {
+        "sequence": 3845335,
+        "operation": "place_IOC",
+        "symbol": 1373,
+        "latency_ns": 172787
+      },
+      {
+        "sequence": 1016568,
+        "operation": "place_IOC",
+        "symbol": 1857,
+        "latency_ns": 172633
+      },
+      {
+        "sequence": 3843766,
+        "operation": "place_IOC",
+        "symbol": 735,
+        "latency_ns": 172470
+      },
+      {
+        "sequence": 3756819,
+        "operation": "place_IOC",
+        "symbol": 1441,
+        "latency_ns": 171551
+      },
+      {
+        "sequence": 3811533,
+        "operation": "place_IOC",
+        "symbol": 464,
+        "latency_ns": 169935
+      },
+      {
+        "sequence": 3715339,
+        "operation": "place_IOC",
+        "symbol": 1829,
+        "latency_ns": 169818
+      },
+      {
+        "sequence": 3948754,
+        "operation": "place_IOC",
+        "symbol": 1429,
+        "latency_ns": 169055
+      },
+      {
+        "sequence": 3727420,
+        "operation": "place_IOC",
+        "symbol": 1915,
+        "latency_ns": 167298
+      },
+      {
+        "sequence": 3725580,
+        "operation": "place_IOC",
+        "symbol": 409,
+        "latency_ns": 167267
+      },
+      {
+        "sequence": 3818802,
+        "operation": "place_IOC",
+        "symbol": 573,
+        "latency_ns": 166129
+      },
+      {
+        "sequence": 3762690,
+        "operation": "place_IOC",
+        "symbol": 1190,
+        "latency_ns": 165635
+      },
+      {
+        "sequence": 1011052,
+        "operation": "place_IOC",
+        "symbol": 1651,
+        "latency_ns": 165314
+      },
+      {
+        "sequence": 3725807,
+        "operation": "place_IOC",
+        "symbol": 666,
+        "latency_ns": 165248
+      },
+      {
+        "sequence": 1156145,
+        "operation": "place_IOC",
+        "symbol": 1010,
+        "latency_ns": 165247
+      },
+      {
+        "sequence": 1002837,
+        "operation": "place_IOC",
+        "symbol": 1252,
+        "latency_ns": 164978
+      }
+    ],
+    "iterations": 1
+  }
+}

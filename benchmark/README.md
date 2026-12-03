@@ -166,7 +166,8 @@ coordinated-omission 特性。
 - prefill 后创建 snapshot。
 - benchmark 期间每个 worker 写入 WAL。
 - 吞吐 journaling 使用 group batch，每次 group 一次 AppendBatch/fsync。
-- latency journaling 保持逐命令 WAL 同步语义。
+- latency journaling 也按 `MessagesInGroupLimit` 聚合 WAL 批次，再统一完成命令；
+  延迟仍从计划发送时间计算到整批完成，保留 coordinated omission。
 - 恢复时 Restore snapshot，再从 snapshot 后 WAL index replay。
 - 校验 replay state hash。
 

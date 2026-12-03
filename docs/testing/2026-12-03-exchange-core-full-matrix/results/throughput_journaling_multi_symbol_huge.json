@@ -1,0 +1,109 @@
+{
+  "scenario": {
+    "id": "throughput_journaling_multi_symbol_huge",
+    "family": "throughput-journaling",
+    "description": "huge journaled throughput",
+    "plan": {
+      "name": "huge",
+      "symbols": 100000,
+      "users": 10000000,
+      "accounts": 33000000,
+      "prefill_orders": 30000000,
+      "benchmark_commands": 10000000,
+      "symbol_mode": "mixed",
+      "prefill_mode": "orders-number",
+      "avalanche_ioc": false,
+      "journaling": true,
+      "snapshot": false,
+      "expected_orderbook_depth": 300
+    },
+    "performance": {
+      "name": "throughput",
+      "ring_buffer_size": 65536,
+      "matching_engines": 4,
+      "risk_engines": 2,
+      "messages_in_group_limit": 4096,
+      "max_group_duration": 4000000,
+      "send_l2_for_every_command": false,
+      "l2_refresh_depth": 8,
+      "wait_strategy": "busy-spin",
+      "order_book_implementation": "direct"
+    },
+    "iterations": 1,
+    "warmup_cycles": 0,
+    "command_iterations": 0,
+    "latency_start_rate": 0,
+    "latency_rate_step": 0,
+    "latency_warmup_rate": 0,
+    "max_latency_rates": 0,
+    "hiccup_rate": 0,
+    "hiccup_threshold": 0,
+    "hiccup_cycles": 0
+  },
+  "scale": "full",
+  "workload": {
+    "gtc": 30899046,
+    "ioc": 289521,
+    "fok_budget": 4888,
+    "cancel": 601209,
+    "move": 8181040,
+    "reduce": 24296,
+    "trade_candidates": 294409
+  },
+  "started_at": "2026-12-03T23:07:22.895639254+08:00",
+  "duration": 173549686447,
+  "memory": {
+    "before": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 3835098360,
+      "heap_inuse": 3852976128,
+      "heap_idle": 2274410496,
+      "heap_released": 2274377728,
+      "heap_objects": 11655286,
+      "sys": 6195703880,
+      "num_gc": 53,
+      "pause_total_ns": 234723367,
+      "gc_cpu_fraction": 0.028432159373817555
+    },
+    "after": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 705720,
+      "heap_inuse": 1130496,
+      "heap_idle": 31975751680,
+      "heap_released": 31975751680,
+      "heap_objects": 1345,
+      "sys": 32412804264,
+      "num_gc": 62,
+      "pause_total_ns": 258367432,
+      "gc_cpu_fraction": 0.07079787956603532
+    }
+  },
+  "validation": {
+    "passed": true,
+    "expected_hash": 14723667921950652811,
+    "observed_hash": 14723667921950652811,
+    "command_errors": 0,
+    "crossed_books": 0,
+    "balance_check": "not_available_in_standalone_matching_core",
+    "final_state_check": "deterministic_snapshot_hash_and_uncrossed_books"
+  },
+  "throughput": {
+    "iterations": [
+      {
+        "iteration": 0,
+        "commands": 10000000,
+        "duration_ns": 62557269242,
+        "million_per_sec": 0.15985352495671523,
+        "state_hash": 14723667921950652811,
+        "num_gc": 59
+      }
+    ],
+    "average_million_per_sec": 0.15985352495671523,
+    "median_million_per_sec": 0.15985352495671523,
+    "stdev_million_per_sec": 0,
+    "min_million_per_sec": 0.15985352495671523,
+    "max_million_per_sec": 0.15985352495671523
+  }
+}

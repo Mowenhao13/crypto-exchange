@@ -193,7 +193,7 @@ worst: 14.319 ms
 
 ### Latency journaling
 
-逐命令 WAL 同步是当前最明显瓶颈：
+初版逐命令 WAL 同步是当时最明显瓶颈：
 
 ```text
 target: 20,000/s
@@ -202,8 +202,10 @@ p50: 约 6.8s - 8.2s
 worst: 约 13.4s - 14.9s
 ```
 
-该行为来自每个命令一次 WAL fsync。吞吐 journaling 使用 group batch，因此达到
-`0.26 - 0.63 M/s`。
+该行为来自每个命令一次 WAL fsync。后续已让 latency worker 按
+`MessagesInGroupLimit` 聚合命令，每批一次 `AppendBatch/fsync`；延迟仍按计划发送
+时间到整批完成时间计算。修复后的 full 矩阵结果见
+`docs/testing/2026-12-03-exchange-core-full-matrix/`。
 
 ## Workload 生成热点修复
 

@@ -1,0 +1,30 @@
+File: perfbench
+Build ID: a4052dc56c90428f5cbb1870f112c6feae79dd5f
+Type: inuse_space
+Time: 2026-12-03 23:13:21 CST
+Showing nodes accounting for 3753.49kB, 100% of 3753.49kB total
+      flat  flat%   sum%        cum   cum%
+ 1545.09kB 41.16% 41.16%  1545.09kB 41.16%  runtime.mallocgc
+ 1184.27kB 31.55% 72.72%  1184.27kB 31.55%  runtime/pprof.StartCPUProfile
+  512.08kB 13.64% 86.36%   512.08kB 13.64%  compress/gzip.NewWriterLevel
+  512.05kB 13.64%   100%   512.05kB 13.64%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*engineWorker).run
+         0     0%   100%  1184.27kB 31.55%  main.main
+         0     0%   100%  1184.27kB 31.55%  main.startCPUProfile
+         0     0%   100%   512.05kB 13.64%  runtime.(*scavengerState).init
+         0     0%   100%      513kB 13.67%  runtime.allocm
+         0     0%   100%   512.05kB 13.64%  runtime.bgscavenge
+         0     0%   100%  1184.27kB 31.55%  runtime.main
+         0     0%   100%      513kB 13.67%  runtime.mstart
+         0     0%   100%      513kB 13.67%  runtime.mstart0
+         0     0%   100%      513kB 13.67%  runtime.mstart1
+         0     0%   100%      513kB 13.67%  runtime.newm
+         0     0%   100%  1545.09kB 41.16%  runtime.newobject
+         0     0%   100%   520.04kB 13.85%  runtime.procresize
+         0     0%   100%      513kB 13.67%  runtime.resetspinning
+         0     0%   100%   520.04kB 13.85%  runtime.rt0_go
+         0     0%   100%   520.04kB 13.85%  runtime.schedinit
+         0     0%   100%      513kB 13.67%  runtime.schedule
+         0     0%   100%      513kB 13.67%  runtime.startm
+         0     0%   100%      513kB 13.67%  runtime.wakep
+         0     0%   100%   512.08kB 13.64%  runtime/pprof.newProfileBuilder
+         0     0%   100%   512.08kB 13.64%  runtime/pprof.profileWriter
