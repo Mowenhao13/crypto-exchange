@@ -1,0 +1,26 @@
+running journaling_margin family=journaling scale=full ...
+  status=true duration=18.176858721s workload={GTC:270367 IOC:87204 FOKBudget:1558 Cancel:179743 Move:2454989 Reduce:7389 TradeCandidates:88762} output=/tmp/exchangecore-perf-full/journaling_margin.json
+  journaling iter=0 bytes=486262900 original=0.268M/s replay=0.445M/s ratio=1.66
+	Command being timed: "env GOMAXPROCS=4 go run ./cmd/perfbench -scenario journaling_margin -scale full -iterations 1 -out /tmp/exchangecore-perf-full"
+	User time (seconds): 17.64
+	System time (seconds): 1.39
+	Percent of CPU this job got: 87%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:21.69
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 528512
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 146781
+	Voluntary context switches: 18973
+	Involuntary context switches: 134
+	Swaps: 0
+	File system inputs: 8
+	File system outputs: 955800
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

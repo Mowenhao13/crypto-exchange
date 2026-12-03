@@ -1,0 +1,59 @@
+File: perfbench
+Build ID: 2e3ba6f4207f47df1bd11c42c4962ed1e693d183
+Type: cpu
+Time: 2026-12-03 14:05:52 CST
+Duration: 9.10s, Total samples = 9.28s (102.00%)
+Showing nodes accounting for 8.26s, 89.01% of 9.28s total
+Dropped 133 nodes (cum <= 0.05s)
+Showing top 50 nodes out of 90
+      flat  flat%   sum%        cum   cum%
+     2.54s 27.37% 27.37%      2.54s 27.37%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).removeActive (inline)
+     0.84s  9.05% 36.42%      0.84s  9.05%  internal/runtime/maps.ctrlGroup.matchH2 (inline)
+     0.54s  5.82% 42.24%      5.35s 57.65%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*bookExecutor).execute
+     0.37s  3.99% 46.23%      0.68s  7.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).cancelLocked
+     0.35s  3.77% 50.00%      3.37s 36.31%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.GenerateWorkload
+     0.28s  3.02% 53.02%      5.63s 60.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*engineWorker).run
+     0.28s  3.02% 56.03%      0.28s  3.02%  internal/sync.(*Mutex).Lock (inline)
+     0.21s  2.26% 58.30%      0.31s  3.34%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).moveCommand
+     0.18s  1.94% 60.24%      0.71s  7.65%  runtime.mapassign_fast64
+     0.18s  1.94% 62.18%      0.18s  1.94%  runtime.memclrNoHeapPointers
+     0.17s  1.83% 64.01%      0.17s  1.83%  sync/atomic.(*Int32).Add (inline)
+     0.16s  1.72% 65.73%      0.17s  1.83%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Limit).unlink (inline)
+     0.15s  1.62% 67.35%      0.91s  9.81%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.compileCommand
+     0.15s  1.62% 68.97%      0.15s  1.62%  runtime.memequal64
+     0.14s  1.51% 70.47%      0.14s  1.51%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Limit).add (inline)
+     0.13s  1.40% 71.88%      0.52s  5.60%  internal/runtime/maps.(*table).Delete
+     0.13s  1.40% 73.28%      0.46s  4.96%  runtime.mapaccess2_fast64
+     0.10s  1.08% 74.35%      0.58s  6.25%  runtime.mallocgcSmallScanNoHeader
+     0.09s  0.97% 75.32%      0.30s  3.23%  runtime.concatstrings
+     0.08s  0.86% 76.19%      0.08s  0.86%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*splitMix64).Uint64 (inline)
+     0.08s  0.86% 77.05%      0.08s  0.86%  runtime.memmove
+     0.07s  0.75% 77.80%      3.02s 32.54%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).nextBenchmarkCommand
+     0.07s  0.75% 78.56%      0.31s  3.34%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.compilePlace
+     0.07s  0.75% 79.31%      0.07s  0.75%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Order).prepare (inline)
+     0.07s  0.75% 80.06%      0.79s  8.51%  runtime.mallocgc
+     0.06s  0.65% 80.71%      1.16s 12.50%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+     0.06s  0.65% 81.36%      0.60s  6.47%  internal/runtime/maps.(*Map).Delete
+     0.06s  0.65% 82.00%      0.06s  0.65%  internal/sync.(*Mutex).Unlock (inline)
+     0.06s  0.65% 82.65%      0.06s  0.65%  runtime.(*mspan).writeHeapBitsSmall
+     0.06s  0.65% 83.30%      0.06s  0.65%  runtime.madvise
+     0.06s  0.65% 83.94%      0.06s  0.65%  runtime.nextFreeFast (inline)
+     0.05s  0.54% 84.48%      0.05s  0.54%  internal/runtime/maps.h1 (inline)
+     0.05s  0.54% 85.02%      0.10s  1.08%  runtime.mallocgcTiny
+     0.04s  0.43% 85.45%      0.34s  3.66%  runtime.concatstring2
+     0.03s  0.32% 85.78%      0.05s  0.54%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).pickActive
+     0.03s  0.32% 86.10%      1.06s 11.42%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).CancelOrderByIDAt
+     0.03s  0.32% 86.42%      0.37s  3.99%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewOrderWithSpec
+     0.03s  0.32% 86.75%      0.40s  4.31%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.Command.Order
+     0.03s  0.32% 87.07%      0.07s  0.75%  internal/runtime/maps.typedmemclr
+     0.02s  0.22% 87.28%      2.56s 27.59%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).cancelCommand
+     0.02s  0.22% 87.50%      0.32s  3.45%  runtime.(*mcache).refill
+     0.02s  0.22% 87.72%      0.09s  0.97%  runtime.(*mheap).alloc.func1
+     0.02s  0.22% 87.93%      0.11s  1.19%  runtime.(*sweepLocked).sweep
+     0.02s  0.22% 88.15%      0.16s  1.72%  runtime.mapaccess1
+     0.02s  0.22% 88.36%      0.34s  3.66%  sync.(*RWMutex).Lock
+     0.02s  0.22% 88.58%      0.21s  2.26%  sync.(*RWMutex).Unlock
+     0.01s  0.11% 88.69%      0.07s  0.75%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*splitMix64).Intn (inline)
+     0.01s  0.11% 88.79%      0.07s  0.75%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).newLifecycleOrder
+     0.01s  0.11% 88.90%      0.07s  0.75%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).match
+     0.01s  0.11% 89.01%      0.05s  0.54%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.alignedToStep

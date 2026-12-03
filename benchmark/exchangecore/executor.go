@@ -1,0 +1,737 @@
+package exchangecore
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"hash/fnv"
+	"math"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	persistencecommand "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+)
+
+type trackedOrder struct {
+	id        engine.OrderID
+	symbol    int
+	bid       bool
+	price     float64
+	remaining float64
+}
+
+type bookExecutor struct {
+	workerID     int
+	books        map[int]*engine.Orderbook
+	active       map[engine.OrderID]trackedOrder
+	orderSymbols map[engine.OrderID]int
+	journal      *persistencecommand.Journal
+	journalPath  string
+}
+
+func newBookExecutor(workerID, workers int, symbols int) *bookExecutor {
+	books := make(map[int]*engine.Orderbook)
+	for symbol := 0; symbol < symbols; symbol++ {
+		if symbol%workers != workerID {
+			continue
+		}
+		book := engine.NewOrderbookWithTradeHistory(false)
+		if err := book.SetMarketRules(engine.MarketRules{
+			PriceTick:   1,
+			BaseLotSize: 1,
+			QuoteStep:   1,
+		}); err != nil {
+			panic(fmt.Sprintf("benchmark: configure orderbook: %v", err))
+		}
+		books[symbol] = book
+	}
+	return &bookExecutor{
+		workerID:     workerID,
+		books:        books,
+		active:       make(map[engine.OrderID]trackedOrder),
+		orderSymbols: make(map[engine.OrderID]int),
+	}
+}
+
+func (e *bookExecutor) enableJournaling(root string) error {
+	if root == "" {
+		return fmt.Errorf("benchmark: journal root is required")
+	}
+	path := filepath.Join(root, fmt.Sprintf("worker-%03d", e.workerID))
+	journal, err := persistencecommand.Open(path, wal.Options{MaxSegmentBytes: 256 << 20})
+	if err != nil {
+		return err
+	}
+	e.journal = journal
+	e.journalPath = path
+	return nil
+}
+
+func (e *bookExecutor) execute(benchmarkCommand Command) error {
+	if e.books[benchmarkCommand.Symbol] == nil {
+		return fmt.Errorf(
+			"benchmark: symbol %d is not assigned to worker %d",
+			benchmarkCommand.Symbol,
+			e.workerID,
+		)
+	}
+	timestamp := benchmarkCommand.Timestamp
+	if timestamp <= 0 {
+		timestamp = int64(benchmarkCommand.Seq) + 1
+	}
+	benchmarkCommand.Timestamp = timestamp
+	e.orderSymbols[benchmarkCommand.OrderID] = benchmarkCommand.Symbol
+
+	primitives, err := compileCommand(benchmarkCommand)
+	if err != nil {
+		return err
+	}
+	if e.journal != nil {
+		if _, err := e.journal.AppendBatch(primitives); err != nil {
+			return fmt.Errorf("benchmark: append journal: %w", err)
+		}
+	}
+	for _, primitive := range primitives {
+		if err := e.applyPrimitive(primitive); err != nil {
+			return fmt.Errorf(
+				"benchmark: command seq=%d kind=%s order=%d: %w",
+				benchmarkCommand.Seq,
+				benchmarkCommand.Kind,
+				benchmarkCommand.OrderID,
+				err,
+			)
+		}
+	}
+	return nil
+}
+
+func (e *bookExecutor) executeBatch(commands []Command) error {
+	if e.journal == nil {
+		for _, benchmarkCommand := range commands {
+			if err := e.execute(benchmarkCommand); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	primitives := make([]persistencecommand.Command, 0, len(commands)*2)
+	for _, benchmarkCommand := range commands {
+		if e.books[benchmarkCommand.Symbol] == nil {
+			return fmt.Errorf(
+				"benchmark: symbol %d is not assigned to worker %d",
+				benchmarkCommand.Symbol,
+				e.workerID,
+			)
+		}
+		timestamp := benchmarkCommand.Timestamp
+		if timestamp <= 0 {
+			timestamp = int64(benchmarkCommand.Seq) + 1
+		}
+		benchmarkCommand.Timestamp = timestamp
+		e.orderSymbols[benchmarkCommand.OrderID] = benchmarkCommand.Symbol
+		compiled, err := compileCommand(benchmarkCommand)
+		if err != nil {
+			return err
+		}
+		primitives = append(primitives, compiled...)
+	}
+	if _, err := e.journal.AppendBatch(primitives); err != nil {
+		return fmt.Errorf("benchmark: append journal batch: %w", err)
+	}
+	for _, primitive := range primitives {
+		if err := e.applyPrimitive(primitive); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *bookExecutor) applyPrimitive(command persistencecommand.Command) error {
+	symbol, ok := e.orderSymbols[command.OrderID]
+	if !ok {
+		return fmt.Errorf("benchmark: missing symbol for order %d", command.OrderID)
+	}
+	book := e.books[symbol]
+	if book == nil {
+		return fmt.Errorf("benchmark: missing book for %s", command.Market)
+	}
+	switch command.Kind {
+	case persistencecommand.KindPlaceLimit:
+		order := command.Order()
+		trades, err := book.PlaceLimitOrder(command.Price, order)
+		if err != nil {
+			return fmt.Errorf("benchmark: place %d: %w", command.OrderID, err)
+		}
+		e.applyMakerFills(trades)
+		if command.TimeInForce == engine.TimeInForceGTC && order.Size > 0 {
+			e.active[command.OrderID] = trackedOrder{
+				id:        command.OrderID,
+				symbol:    symbol,
+				bid:       command.Bid,
+				price:     command.Price,
+				remaining: order.Size,
+			}
+		}
+		return nil
+	case persistencecommand.KindCancel:
+		if err := book.CancelOrderByIDAt(command.OrderID, command.Timestamp); err != nil {
+			return fmt.Errorf("benchmark: cancel %d: %w", command.OrderID, err)
+		}
+		delete(e.active, command.OrderID)
+		return nil
+	default:
+		return fmt.Errorf("benchmark: unsupported primitive kind %d", command.Kind)
+	}
+}
+
+func compileCommand(benchmarkCommand Command) ([]persistencecommand.Command, error) {
+	timestamp := benchmarkCommand.Timestamp
+	if timestamp <= 0 {
+		timestamp = int64(benchmarkCommand.Seq) + 1
+	}
+	market := marketName(benchmarkCommand.Symbol)
+
+	switch benchmarkCommand.Kind {
+	case CommandPlace:
+		place, err := compilePlace(benchmarkCommand, timestamp, benchmarkCommand.Size)
+		if err != nil {
+			return nil, err
+		}
+		return []persistencecommand.Command{place}, nil
+	case CommandCancel:
+		return []persistencecommand.Command{{
+			Kind:      persistencecommand.KindCancel,
+			Market:    market,
+			OrderID:   benchmarkCommand.OrderID,
+			UserID:    benchmarkCommand.UserID,
+			Timestamp: timestamp,
+		}}, nil
+	case CommandMove, CommandReduce:
+		place, err := compilePlace(benchmarkCommand, timestamp, benchmarkCommand.NewSize)
+		if err != nil {
+			return nil, err
+		}
+		return []persistencecommand.Command{
+			{
+				Kind:      persistencecommand.KindCancel,
+				Market:    market,
+				OrderID:   benchmarkCommand.OrderID,
+				UserID:    benchmarkCommand.UserID,
+				Timestamp: timestamp,
+			},
+			place,
+		}, nil
+	default:
+		return nil, fmt.Errorf("benchmark: unsupported command kind %d", benchmarkCommand.Kind)
+	}
+}
+
+func compilePlace(
+	benchmarkCommand Command,
+	timestamp int64,
+	size float64,
+) (persistencecommand.Command, error) {
+	timeInForce := engine.TimeInForceGTC
+	switch benchmarkCommand.OrderType {
+	case BenchmarkGTC, 0:
+	case BenchmarkIOC:
+		timeInForce = engine.TimeInForceIOC
+	case BenchmarkFOKBudget:
+		// exchange-core's budget FOK is represented with the Go engine's
+		// base-quantity FOK; size is generated conservatively in base units.
+		timeInForce = engine.TimeInForceFOK
+	default:
+		return persistencecommand.Command{}, fmt.Errorf(
+			"benchmark: unsupported order type %d",
+			benchmarkCommand.OrderType,
+		)
+	}
+	if size <= 0 {
+		return persistencecommand.Command{}, fmt.Errorf(
+			"benchmark: order %d has non-positive size %v",
+			benchmarkCommand.OrderID,
+			size,
+		)
+	}
+	return persistencecommand.Command{
+		Kind:         persistencecommand.KindPlaceLimit,
+		Market:       marketName(benchmarkCommand.Symbol),
+		OrderID:      benchmarkCommand.OrderID,
+		UserID:       benchmarkCommand.UserID,
+		Size:         size,
+		Price:        benchmarkCommand.Price,
+		Bid:          benchmarkCommand.Bid,
+		Timestamp:    timestamp,
+		QuantityUnit: engine.QuantityUnitBase,
+		TimeInForce:  timeInForce,
+	}, nil
+}
+
+func marketName(symbol int) string {
+	return "S" + strconv.Itoa(symbol)
+}
+
+func (e *bookExecutor) applyMakerFills(trades []engine.TradeEvent) {
+	for _, trade := range trades {
+		var makerID engine.OrderID
+		var makerRemaining float64
+		if trade.AggressorBid {
+			makerID = trade.AskOrder.ID
+			makerRemaining = trade.AskOrder.Size
+		} else {
+			makerID = trade.BidOrder.ID
+			makerRemaining = trade.BidOrder.Size
+		}
+		order, ok := e.active[makerID]
+		if !ok {
+			continue
+		}
+		if makerRemaining <= 0 {
+			delete(e.active, makerID)
+			continue
+		}
+		order.remaining = makerRemaining
+		e.active[makerID] = order
+	}
+}
+
+func (e *bookExecutor) hash() (uint64, error) {
+	symbols := make([]int, 0, len(e.books))
+	for symbol := range e.books {
+		symbols = append(symbols, symbol)
+	}
+	sort.Ints(symbols)
+
+	hasher := fnv.New64a()
+	var buffer [8]byte
+	for _, symbol := range symbols {
+		book := e.books[symbol]
+		bestBid, hasBid := book.BestBidPrice()
+		bestAsk, hasAsk := book.BestAskPrice()
+		if hasBid && hasAsk && bestBid >= bestAsk {
+			return 0, fmt.Errorf(
+				"benchmark: crossed book symbol=%d bid=%v ask=%v",
+				symbol,
+				bestBid,
+				bestAsk,
+			)
+		}
+		writeUint64(hasher, &buffer, uint64(symbol))
+		writeFloat(hasher, &buffer, bestBid)
+		writeFloat(hasher, &buffer, bestAsk)
+		writeBool(hasher, &buffer, hasBid)
+		writeBool(hasher, &buffer, hasAsk)
+
+		snapshot := book.Snapshot()
+		hashLevels(hasher, &buffer, snapshot.Asks)
+		hashLevels(hasher, &buffer, snapshot.Bids)
+	}
+	return hasher.Sum64(), nil
+}
+
+func hashLevels(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, levels []engine.BookLevel) {
+	writeUint64(hasher, buffer, uint64(len(levels)))
+	for _, level := range levels {
+		writeFloat(hasher, buffer, level.Price)
+		writeFloat(hasher, buffer, level.TotalVolume)
+		writeUint64(hasher, buffer, uint64(len(level.Orders)))
+		for _, order := range level.Orders {
+			writeUint64(hasher, buffer, order.ID.Uint64())
+			writeUint64(hasher, buffer, uint64(order.UserID))
+			writeFloat(hasher, buffer, order.Size)
+			writeFloat(hasher, buffer, order.OriginalSize)
+			writeFloat(hasher, buffer, order.FilledSize)
+			writeBool(hasher, buffer, order.Bid)
+			writeUint64(hasher, buffer, uint64(order.Status))
+		}
+	}
+}
+
+func writeFloat(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, value float64) {
+	binary.LittleEndian.PutUint64(buffer[:], math.Float64bits(value))
+	_, _ = hasher.Write(buffer[:])
+}
+
+func writeUint64(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, value uint64) {
+	binary.LittleEndian.PutUint64(buffer[:], value)
+	_, _ = hasher.Write(buffer[:])
+}
+
+func writeBool(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, value bool) {
+	if value {
+		writeUint64(hasher, buffer, 1)
+		return
+	}
+	writeUint64(hasher, buffer, 0)
+}
+
+type batchRequest struct {
+	commands []Command
+	response chan error
+}
+
+type LatencySink interface {
+	RecordNanos(nanos int64)
+}
+
+type taskRequest struct {
+	command     Command
+	scheduledNS int64
+	latencySink LatencySink
+	response    chan<- error
+}
+
+type engineWorker struct {
+	id       int
+	workers  int
+	executor *bookExecutor
+	batchCh  chan batchRequest
+	taskCh   chan taskRequest
+	done     chan struct{}
+}
+
+func newEngineWorker(id, workers, symbols, queueSize int) *engineWorker {
+	worker := &engineWorker{
+		id:       id,
+		workers:  workers,
+		executor: newBookExecutor(id, workers, symbols),
+		batchCh:  make(chan batchRequest, 1),
+		taskCh:   make(chan taskRequest, queueSize),
+		done:     make(chan struct{}),
+	}
+	go worker.run()
+	return worker
+}
+
+func (w *engineWorker) run() {
+	defer close(w.done)
+	for {
+		select {
+		case batch, ok := <-w.batchCh:
+			if !ok {
+				return
+			}
+			if w.executor.journal == nil {
+				var result error
+				for _, command := range batch.commands {
+					if command.Symbol%w.workers != w.id {
+						continue
+					}
+					if err := w.executor.execute(command); err != nil {
+						result = err
+						break
+					}
+				}
+				batch.response <- result
+				continue
+			}
+			assigned := make([]Command, 0, len(batch.commands)/w.workers+1)
+			for _, command := range batch.commands {
+				if command.Symbol%w.workers == w.id {
+					assigned = append(assigned, command)
+				}
+			}
+			batch.response <- w.executor.executeBatch(assigned)
+		case task, ok := <-w.taskCh:
+			if !ok {
+				return
+			}
+			err := w.executor.execute(task.command)
+			if task.latencySink != nil && task.scheduledNS > 0 {
+				task.latencySink.RecordNanos(time.Now().UnixNano() - task.scheduledNS)
+			}
+			task.response <- err
+		}
+	}
+}
+
+type EngineOptions struct {
+	MatchingEngines int
+	RingBufferSize  int
+	Journaling      bool
+	JournalRoot     string
+}
+
+type Engine struct {
+	workers   []*engineWorker
+	symbols   int
+	queueSize int
+	options   EngineOptions
+	closeOnce sync.Once
+}
+
+func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
+	if options.MatchingEngines < 1 {
+		options.MatchingEngines = 1
+	}
+	if options.RingBufferSize < 1 {
+		options.RingBufferSize = 1024
+	}
+	engine := &Engine{
+		workers:   make([]*engineWorker, options.MatchingEngines),
+		symbols:   plan.Symbols,
+		queueSize: options.RingBufferSize,
+		options:   options,
+	}
+	for worker := 0; worker < options.MatchingEngines; worker++ {
+		engineWorker := newEngineWorker(
+			worker,
+			options.MatchingEngines,
+			plan.Symbols,
+			options.RingBufferSize,
+		)
+		engine.workers[worker] = engineWorker
+	}
+	if options.Journaling {
+		for _, worker := range engine.workers {
+			if err := worker.executor.enableJournaling(options.JournalRoot); err != nil {
+				engine.Close()
+				return nil, fmt.Errorf("benchmark: enable worker journal: %w", err)
+			}
+		}
+	}
+	return engine, nil
+}
+
+func (e *Engine) ExecuteBatch(ctx context.Context, commands []Command) (uint64, error) {
+	if err := e.ExecuteOnly(ctx, commands); err != nil {
+		return 0, err
+	}
+	return e.Hash()
+}
+
+func (e *Engine) ExecuteOnly(ctx context.Context, commands []Command) error {
+	responses := make(chan error, len(e.workers))
+	for _, worker := range e.workers {
+		select {
+		case worker.batchCh <- batchRequest{commands: commands, response: responses}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	for range e.workers {
+		select {
+		case err := <-responses:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (e *Engine) SubmitSync(ctx context.Context, command Command) error {
+	response := make(chan error, 1)
+	if err := e.SubmitMeasured(ctx, command, 0, nil, response); err != nil {
+		return err
+	}
+	select {
+	case err := <-response:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *Engine) Submit(ctx context.Context, command Command, response chan<- error) error {
+	return e.SubmitMeasured(ctx, command, 0, nil, response)
+}
+
+func (e *Engine) SubmitMeasured(
+	ctx context.Context,
+	command Command,
+	scheduledNS int64,
+	latencySink LatencySink,
+	response chan<- error,
+) error {
+	worker := e.workers[command.Symbol%len(e.workers)]
+	select {
+	case worker.taskCh <- taskRequest{
+		command:     command,
+		scheduledNS: scheduledNS,
+		latencySink: latencySink,
+		response:    response,
+	}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *Engine) Hash() (uint64, error) {
+	type workerHash struct {
+		id   int
+		hash uint64
+	}
+	results := make(chan workerHash, len(e.workers))
+	errs := make(chan error, len(e.workers))
+	for _, worker := range e.workers {
+		go func(worker *engineWorker) {
+			hash, err := worker.executor.hash()
+			if err != nil {
+				errs <- err
+				return
+			}
+			results <- workerHash{id: worker.id, hash: hash}
+		}(worker)
+	}
+
+	hasher := fnv.New64a()
+	var buffer [8]byte
+	hashes := make([]uint64, len(e.workers))
+	for range e.workers {
+		select {
+		case err := <-errs:
+			return 0, err
+		case result := <-results:
+			hashes[result.id] = result.hash
+		}
+	}
+	for _, hash := range hashes {
+		writeUint64(hasher, &buffer, hash)
+	}
+	return hasher.Sum64(), nil
+}
+
+type EngineSnapshot map[int]engine.BookSnapshot
+
+func (e *Engine) Snapshot() EngineSnapshot {
+	result := make(EngineSnapshot, e.symbols)
+	for _, worker := range e.workers {
+		for symbol, book := range worker.executor.books {
+			result[symbol] = book.Snapshot()
+		}
+	}
+	return result
+}
+
+func (e *Engine) Restore(snapshot EngineSnapshot) error {
+	if len(snapshot) != e.symbols {
+		return fmt.Errorf("benchmark: snapshot symbols=%d, expected=%d", len(snapshot), e.symbols)
+	}
+	for _, worker := range e.workers {
+		for symbol, book := range worker.executor.books {
+			bookSnapshot, ok := snapshot[symbol]
+			if !ok {
+				return fmt.Errorf("benchmark: snapshot missing symbol %d", symbol)
+			}
+			if err := book.Restore(bookSnapshot); err != nil {
+				return fmt.Errorf("benchmark: restore symbol %d: %w", symbol, err)
+			}
+		}
+		worker.executor.rebuildActiveIndex()
+	}
+	return nil
+}
+
+func (e *bookExecutor) rebuildActiveIndex() {
+	e.active = make(map[engine.OrderID]trackedOrder)
+	for symbol, book := range e.books {
+		asks := book.Asks()
+		bids := book.Bids()
+		indexLevels := func(levels []engine.BookLevel, bid bool) {
+			for _, level := range levels {
+				for _, order := range level.Orders {
+					if order.Status != engine.OrderStatusOpen &&
+						order.Status != engine.OrderStatusPartiallyFilled {
+						continue
+					}
+					e.active[order.ID] = trackedOrder{
+						id:        order.ID,
+						symbol:    symbol,
+						bid:       bid,
+						price:     level.Price,
+						remaining: order.Size,
+					}
+				}
+			}
+		}
+		indexLevels(asks, false)
+		indexLevels(bids, true)
+	}
+}
+
+func (e *Engine) JournalPaths() []string {
+	paths := make([]string, 0, len(e.workers))
+	for _, worker := range e.workers {
+		if worker.executor.journalPath != "" {
+			paths = append(paths, worker.executor.journalPath)
+		}
+	}
+	return paths
+}
+
+func (e *Engine) JournalIndexes() ([]uint64, error) {
+	indexes := make([]uint64, 0, len(e.workers))
+	for _, worker := range e.workers {
+		if worker.executor.journal == nil {
+			indexes = append(indexes, 0)
+			continue
+		}
+		index, err := worker.executor.journal.LastIndex()
+		if err != nil {
+			return nil, err
+		}
+		indexes = append(indexes, index)
+	}
+	return indexes, nil
+}
+
+func (e *Engine) ReplayJournalsFrom(paths []string, indexes []uint64) error {
+	if len(paths) != len(e.workers) || len(indexes) != len(e.workers) {
+		return fmt.Errorf(
+			"benchmark: journal replay workers paths=%d indexes=%d expected=%d",
+			len(paths),
+			len(indexes),
+			len(e.workers),
+		)
+	}
+	for i, worker := range e.workers {
+		journal, err := persistencecommand.Open(paths[i], wal.Options{MaxSegmentBytes: 256 << 20})
+		if err != nil {
+			return fmt.Errorf("benchmark: open journal worker=%d: %w", i, err)
+		}
+		books := make(map[string]*engine.Orderbook, len(worker.executor.books))
+		for symbol, book := range worker.executor.books {
+			books[marketName(symbol)] = book
+		}
+		start := indexes[i]
+		if start != math.MaxUint64 {
+			start++
+		}
+		if err := journal.ReplayOrderbooksFrom(start, books); err != nil {
+			_ = journal.Close()
+			return fmt.Errorf("benchmark: replay journal worker=%d: %w", i, err)
+		}
+		if err := journal.Close(); err != nil {
+			return fmt.Errorf("benchmark: close replay journal worker=%d: %w", i, err)
+		}
+		worker.executor.rebuildActiveIndex()
+	}
+	return nil
+}
+
+func (e *Engine) Close() {
+	e.closeOnce.Do(func() {
+		for _, worker := range e.workers {
+			close(worker.batchCh)
+			close(worker.taskCh)
+		}
+		for _, worker := range e.workers {
+			<-worker.done
+		}
+		for _, worker := range e.workers {
+			if worker.executor.journal != nil {
+				_ = worker.executor.journal.Close()
+			}
+		}
+	})
+}

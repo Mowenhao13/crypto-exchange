@@ -1,0 +1,22 @@
+File: perfbench
+Build ID: 2e3ba6f4207f47df1bd11c42c4962ed1e693d183
+Type: alloc_space
+Time: 2026-12-03 14:06:01 CST
+Showing nodes accounting for 1101.22MB, 98.98% of 1112.61MB total
+Dropped 33 nodes (cum <= 5.56MB)
+      flat  flat%   sum%        cum   cum%
+  466.07MB 41.89% 41.89%   477.07MB 42.88%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.compileCommand
+  364.54MB 32.76% 74.65%   364.54MB 32.76%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewOrderWithSpec
+  206.54MB 18.56% 93.22%   221.79MB 19.93%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.GenerateWorkload
+   18.47MB  1.66% 94.88%   389.09MB 34.97%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*bookExecutor).applyPrimitive
+   15.27MB  1.37% 96.25%   881.43MB 79.22%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*bookExecutor).execute
+   15.25MB  1.37% 97.62%    15.25MB  1.37%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).track (inline)
+      11MB  0.99% 98.61%       11MB  0.99%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.marketName (inline)
+    4.07MB  0.37% 98.98%     6.07MB  0.55%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0% 98.98%   881.43MB 79.22%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*engineWorker).run
+         0     0% 98.98%    15.25MB  1.37%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).newLifecycleOrder
+         0     0% 98.98%    15.25MB  1.37%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.(*workloadGenerator).nextBenchmarkCommand
+         0     0% 98.98%   223.98MB 20.13%  github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore.Run
+         0     0% 98.98%   364.54MB 32.76%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.Command.Order
+         0     0% 98.98%   225.13MB 20.23%  main.main
+         0     0% 98.98%   225.13MB 20.23%  runtime.main
