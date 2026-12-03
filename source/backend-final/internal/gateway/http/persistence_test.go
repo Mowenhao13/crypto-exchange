@@ -40,7 +40,7 @@ func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
 }
 
 func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
-	ex := newPersistedTestExchange(t, "off")
+	ex := newPersistedTestExchangeWithInterval(t, "off", "10ms")
 	e := echo.New()
 	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
@@ -255,7 +255,7 @@ func TestExchangeCancelOrderUsesCommandWAL(t *testing.T) {
 }
 
 func TestExchangeSnapshotTruncatesOldSegments(t *testing.T) {
-	ex := newPersistedTestExchange(t, "off")
+	ex := newPersistedTestExchangeWithInterval(t, "off", "10ms")
 	defer ex.Close()
 	for i := 1; i <= 5; i++ {
 		if _, err := ex.runtime.sequencer.Submit(context.Background(), command.Command{
@@ -398,11 +398,26 @@ func newPersistedTestExchange(t *testing.T, socket string) *Exchange {
 	return newPersistedTestExchangeAt(t, t.TempDir(), socket)
 }
 
+func newPersistedTestExchangeWithInterval(t *testing.T, socket, interval string) *Exchange {
+	t.Helper()
+	return newPersistedTestExchangeAtWithInterval(t, t.TempDir(), socket, interval)
+}
+
 func newPersistedTestExchangeAt(t *testing.T, dataDir, socket string) *Exchange {
+	t.Helper()
+	return newPersistedTestExchangeAtWithInterval(t, dataDir, socket, "1h")
+}
+
+func newPersistedTestExchangeAtWithInterval(
+	t *testing.T,
+	dataDir string,
+	socket string,
+	interval string,
+) *Exchange {
 	t.Helper()
 	t.Setenv("EXCHANGE_DATA_DIR", dataDir)
 	t.Setenv("EXCHANGE_INGEST_SOCKET", socket)
-	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "10ms")
+	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", interval)
 	t.Setenv("EXCHANGE_WAL_SEGMENT_BYTES", "128")
 	t.Setenv("SEQUENCER_NODE_ID", "3")
 	users := userservice.NewService(userservice.NewMemoryStore())

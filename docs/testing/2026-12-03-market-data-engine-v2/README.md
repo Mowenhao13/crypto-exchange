@@ -51,7 +51,7 @@ go test ./internal/marketdata -run '^$' \
 - Eventstream coverage: 66.7%
 - Eventrouter coverage: 74.1%
 - Market-data coverage: 87.8%
-- Full race run: 54.76s wall time, 163% average CPU, 245540 KiB max RSS
+- Full race run: 51.48s wall time, 112% average CPU, 247388 KiB max RSS
 
 ### Router fan-out
 
@@ -111,6 +111,16 @@ router 先写行情 SPSC，再写 outbox SPSC。两个队列的入队不是原�
 ### 4. Per-market locks remove cross-market head-of-line blocking
 
 聚合器 registry 使用 `sync.Map`，热路径状态更新只获取所属市场 `RWMutex`。新增测试会在 ETH 市场写锁被持有时更新 BTC，验证两个市场不会互相阻塞。
+
+### 5. Snapshot interval contaminated WAL tests
+
+Rebase 后全量 race 暴露出既有测试时序问题：所有网关测试默认使用 10ms 快照周期，WAL 检查有时会在快照截断后执行，出现 `placed command not found in WAL`。
+
+修复：
+
+- 普通 WAL/恢复测试默认使用 1h 快照周期。
+- 明确验证快照截断的两个测试显式传入 10ms。
+- 相关三个测试在 Race Detector 下连续运行 10 次通过，随后全量 race 通过。
 
 ## GC And Memory
 
