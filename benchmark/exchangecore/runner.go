@@ -533,6 +533,7 @@ func newPreparedEngine(
 	engine, err := NewEngine(scenario.Plan, EngineOptions{
 		MatchingEngines: scenario.Performance.MatchingEngines,
 		RingBufferSize:  scenario.Performance.RingBufferSize,
+		GroupCommitSize: scenario.Performance.MessagesInGroupLimit,
 		Journaling:      scenario.Plan.Journaling,
 		JournalRoot:     journalRoot,
 	})

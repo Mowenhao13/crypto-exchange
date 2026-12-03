@@ -158,6 +158,7 @@ func newRestoredEngine(
 	engine, err := NewEngine(scenario.Plan, EngineOptions{
 		MatchingEngines: scenario.Performance.MatchingEngines,
 		RingBufferSize:  scenario.Performance.RingBufferSize,
+		GroupCommitSize: scenario.Performance.MessagesInGroupLimit,
 	})
 	if err != nil {
 		return nil, 0, err

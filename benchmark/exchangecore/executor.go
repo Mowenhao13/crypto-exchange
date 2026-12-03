@@ -388,22 +388,24 @@ type taskRequest struct {
 }
 
 type engineWorker struct {
-	id       int
-	workers  int
-	executor *bookExecutor
-	batchCh  chan batchRequest
-	taskCh   chan taskRequest
-	done     chan struct{}
+	id              int
+	workers         int
+	groupCommitSize int
+	executor        *bookExecutor
+	batchCh         chan batchRequest
+	taskCh          chan taskRequest
+	done            chan struct{}
 }
 
-func newEngineWorker(id, workers, symbols, queueSize int) *engineWorker {
+func newEngineWorker(id, workers, symbols, queueSize, groupCommitSize int) *engineWorker {
 	worker := &engineWorker{
-		id:       id,
-		workers:  workers,
-		executor: newBookExecutor(id, workers, symbols),
-		batchCh:  make(chan batchRequest, 1),
-		taskCh:   make(chan taskRequest, queueSize),
-		done:     make(chan struct{}),
+		id:              id,
+		workers:         workers,
+		groupCommitSize: groupCommitSize,
+		executor:        newBookExecutor(id, workers, symbols),
+		batchCh:         make(chan batchRequest, 1),
+		taskCh:          make(chan taskRequest, queueSize),
+		done:            make(chan struct{}),
 	}
 	go worker.run()
 	return worker
@@ -442,6 +444,35 @@ func (w *engineWorker) run() {
 			if !ok {
 				return
 			}
+			if w.executor.journal != nil && w.groupCommitSize > 1 {
+				tasks := make([]taskRequest, 0, w.groupCommitSize)
+				tasks = append(tasks, task)
+			drain:
+				for len(tasks) < w.groupCommitSize {
+					select {
+					case next, open := <-w.taskCh:
+						if !open {
+							break drain
+						}
+						tasks = append(tasks, next)
+					default:
+						break drain
+					}
+				}
+				commands := make([]Command, len(tasks))
+				for i, pending := range tasks {
+					commands[i] = pending.command
+				}
+				err := w.executor.executeBatch(commands)
+				completedNS := time.Now().UnixNano()
+				for _, pending := range tasks {
+					if pending.latencySink != nil && pending.scheduledNS > 0 {
+						pending.latencySink.RecordNanos(completedNS - pending.scheduledNS)
+					}
+					pending.response <- err
+				}
+				continue
+			}
 			err := w.executor.execute(task.command)
 			if task.latencySink != nil && task.scheduledNS > 0 {
 				task.latencySink.RecordNanos(time.Now().UnixNano() - task.scheduledNS)
@@ -454,6 +485,7 @@ func (w *engineWorker) run() {
 type EngineOptions struct {
 	MatchingEngines int
 	RingBufferSize  int
+	GroupCommitSize int
 	Journaling      bool
 	JournalRoot     string
 }
@@ -473,6 +505,9 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 	if options.RingBufferSize < 1 {
 		options.RingBufferSize = 1024
 	}
+	if options.GroupCommitSize < 1 {
+		options.GroupCommitSize = 1
+	}
 	engine := &Engine{
 		workers:   make([]*engineWorker, options.MatchingEngines),
 		symbols:   plan.Symbols,
@@ -485,6 +520,7 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 			options.MatchingEngines,
 			plan.Symbols,
 			options.RingBufferSize,
+			options.GroupCommitSize,
 		)
 		engine.workers[worker] = engineWorker
 	}

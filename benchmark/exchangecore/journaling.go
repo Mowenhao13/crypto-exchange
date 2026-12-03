@@ -36,6 +36,7 @@ func runJournaling(
 		engine, err := NewEngine(scenario.Plan, EngineOptions{
 			MatchingEngines: scenario.Performance.MatchingEngines,
 			RingBufferSize:  scenario.Performance.RingBufferSize,
+			GroupCommitSize: scenario.Performance.MessagesInGroupLimit,
 			Journaling:      true,
 			JournalRoot:     journalRoot,
 		})
