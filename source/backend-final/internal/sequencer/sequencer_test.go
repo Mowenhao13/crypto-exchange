@@ -507,7 +507,8 @@ func TestSequencerRejectsWhenInFlightIsFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	stats := sequencer.Stats()
-	if stats.Accepted != 1 || stats.RejectedOverload != 1 {
+	if stats.Accepted != 1 || stats.RejectedOverload != 1 ||
+		stats.RejectedInFlight != 1 || stats.RejectedIngressFull != 0 {
 		t.Fatalf("unexpected admission stats: %+v", stats)
 	}
 	if err := sequencer.Close(); err != nil {

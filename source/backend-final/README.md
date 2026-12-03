@@ -250,6 +250,21 @@ GOMAXPROCS=64 go test ./internal/engine \
   -benchmem
 ```
 
+Large production-path runs use bounded workers instead of one goroutine per
+request:
+
+```sh
+go run ./cmd/sequencerbench \
+  -requests 5000000 \
+  -markets 2 \
+  -concurrency 8192 \
+  -max-in-flight 32768 \
+  -request-queue-depth 262144
+```
+
+The output separates `sequencer_rejected_in_flight` from
+`sequencer_rejected_ingress_full` so overload causes remain visible.
+
 The full script writes race, allocation, GC, latency, `perf`, `goperf`, and
 `strace` logs under `docs/testing/2026-11-30-orderbook-pools/`.
 

@@ -440,6 +440,8 @@ func printResults(result loadResult, before, after, afterGC snapshot) {
 		stats := result.sequencerStats
 		fmt.Printf("sequencer_accepted=%d sequencer_sequenced=%d sequencer_rejected_overload=%d sequencer_in_flight=%d\n",
 			stats.Accepted, stats.Sequenced, stats.RejectedOverload, stats.InFlight)
+		fmt.Printf("sequencer_rejected_in_flight=%d sequencer_rejected_ingress_full=%d\n",
+			stats.RejectedInFlight, stats.RejectedIngressFull)
 		fmt.Printf("sequencer_wal_batches=%d sequencer_wal_records=%d sequencer_max_batch=%d sequencer_max_batch_bytes=%d\n",
 			stats.WALBatches, stats.WALRecords, stats.MaxObservedBatch, stats.MaxObservedBatchBytes)
 		fmt.Printf("sequencer_ingress_queue=%d sequencer_ordering_queue=%d\n",
