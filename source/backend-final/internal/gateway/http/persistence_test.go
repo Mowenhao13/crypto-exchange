@@ -27,6 +27,7 @@ func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
 		code int
 	}{
 		{sequencer.ErrOverloaded, http.StatusTooManyRequests},
+		{engine.ErrOrderPoolExhausted, http.StatusTooManyRequests},
 		{sequencer.ErrUnavailable, http.StatusServiceUnavailable},
 		{sequencer.ErrClosed, http.StatusServiceUnavailable},
 		{context.DeadlineExceeded, http.StatusGatewayTimeout},
@@ -39,40 +40,8 @@ func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
 	}
 }
 
-func TestAssignTradeIDsUsesSharedSnowflakeSequencer(t *testing.T) {
-	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
-	orderIDs, err := engine.NewOrderIDSequencerWithConfig(engine.OrderIDSequencerConfig{
-		NodeID: 3,
-		Now:    func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	existing := engine.Event{
-		Kind: engine.EventKindTrade,
-		Trade: engine.TradeEvent{
-			TradeID: 99,
-		},
-	}
-	pending := engine.Event{Kind: engine.EventKindTrade}
-	batch := []engine.Event{existing, pending}
-	if !assignTradeIDs(context.Background(), MarketETH, batch, orderIDs) {
-		t.Fatal("trade ID assignment canceled")
-	}
-	if batch[0].Trade.TradeID != 99 {
-		t.Fatalf("existing trade ID changed to %d", batch[0].Trade.TradeID)
-	}
-	if batch[1].Trade.TradeID == 0 {
-		t.Fatal("pending trade ID was not assigned")
-	}
-	if batch[1].Trade.TradeID == batch[0].Trade.TradeID {
-		t.Fatal("trade IDs must be unique")
-	}
-}
-
 func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
-	ex := newPersistedTestExchange(t, "off")
+	ex := newPersistedTestExchangeWithInterval(t, "off", "10ms")
 	e := echo.New()
 	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
 
@@ -286,8 +255,33 @@ func TestExchangeCancelOrderUsesCommandWAL(t *testing.T) {
 	}
 }
 
-func TestExchangeSnapshotTruncatesOldSegments(t *testing.T) {
+func TestExchangeOrderPoolExhaustionReturnsTooManyRequests(t *testing.T) {
+	t.Setenv("EXCHANGE_ORDER_POOL_CAPACITY", "1")
 	ex := newPersistedTestExchange(t, "off")
+	defer ex.Close()
+	e := echo.New()
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+
+	for i, wantStatus := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
+			"UserID": 1,
+			"Type": "LIMIT",
+			"Bid": true,
+			"Size": 1,
+			"Price": 9000,
+			"Market": "ETH"
+		}`)
+		if response.Code != wantStatus {
+			t.Fatalf("request %d status %d body %s", i+1, response.Code, response.Body.String())
+		}
+	}
+	if got := ex.orderbooks[MarketETH].ActiveOrderCount(); got != 1 {
+		t.Fatalf("active orders = %d, want 1", got)
+	}
+}
+
+func TestExchangeSnapshotTruncatesOldSegments(t *testing.T) {
+	ex := newPersistedTestExchangeWithInterval(t, "off", "10ms")
 	defer ex.Close()
 	for i := 1; i <= 5; i++ {
 		if _, err := ex.runtime.sequencer.Submit(context.Background(), command.Command{
@@ -430,11 +424,26 @@ func newPersistedTestExchange(t *testing.T, socket string) *Exchange {
 	return newPersistedTestExchangeAt(t, t.TempDir(), socket)
 }
 
+func newPersistedTestExchangeWithInterval(t *testing.T, socket, interval string) *Exchange {
+	t.Helper()
+	return newPersistedTestExchangeAtWithInterval(t, t.TempDir(), socket, interval)
+}
+
 func newPersistedTestExchangeAt(t *testing.T, dataDir, socket string) *Exchange {
+	t.Helper()
+	return newPersistedTestExchangeAtWithInterval(t, dataDir, socket, "1h")
+}
+
+func newPersistedTestExchangeAtWithInterval(
+	t *testing.T,
+	dataDir string,
+	socket string,
+	interval string,
+) *Exchange {
 	t.Helper()
 	t.Setenv("EXCHANGE_DATA_DIR", dataDir)
 	t.Setenv("EXCHANGE_INGEST_SOCKET", socket)
-	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "10ms")
+	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", interval)
 	t.Setenv("EXCHANGE_WAL_SEGMENT_BYTES", "128")
 	t.Setenv("SEQUENCER_NODE_ID", "3")
 	users := userservice.NewService(userservice.NewMemoryStore())

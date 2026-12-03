@@ -127,11 +127,15 @@ func (ex *Exchange) reserveOrderFunds(
 	market Market,
 	orderType OrderType,
 	price float64,
-	order *engine.Order,
+	order engine.OrderSpec,
 	orderbook *engine.Orderbook,
 ) (string, error) {
-	if order == nil || order.ID == 0 {
+	if order.ID == 0 {
 		return "", fmt.Errorf("invalid order")
+	}
+	quantityUnit := order.QuantityUnit
+	if quantityUnit == 0 {
+		quantityUnit = engine.QuantityUnitBase
 	}
 	assets, err := assetsForMarket(market)
 	if err != nil {
@@ -148,7 +152,7 @@ func (ex *Exchange) reserveOrderFunds(
 	var amount account.Amount
 	switch orderType {
 	case LimitOrder:
-		if order.QuantityUnit != engine.QuantityUnitBase {
+		if quantityUnit != engine.QuantityUnitBase {
 			return "", fmt.Errorf("quote quantity limit orders are not supported")
 		}
 		if order.Bid {
@@ -158,10 +162,10 @@ func (ex *Exchange) reserveOrderFunds(
 		}
 	case MarketOrder:
 		if order.Bid {
-			if order.QuantityUnit == engine.QuantityUnitQuote {
-				amount, err = scaledValue(order.OriginalSize, scale)
+			if quantityUnit == engine.QuantityUnitQuote {
+				amount, err = scaledValue(order.Size, scale)
 			} else if order.ProtectionPrice > 0 {
-				amount, err = scaledProduct(order.ProtectionPrice, order.OriginalSize, scale)
+				amount, err = scaledProduct(order.ProtectionPrice, order.Size, scale)
 			} else {
 				amount, err = marketBuyQuoteAmount(orderbook, order.Size, scale)
 			}

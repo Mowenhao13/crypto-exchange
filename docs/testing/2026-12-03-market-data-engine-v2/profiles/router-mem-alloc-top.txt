@@ -1,0 +1,37 @@
+File: eventrouter.test
+Build ID: 31719c5d82ff84c7906c49981f3dd073b9d9d0f3
+Type: alloc_space
+Time: 2026-12-03 14:43:28 CST
+Showing nodes accounting for 21037.04kB, 100% of 21037.04kB total
+Showing top 30 nodes out of 42
+      flat  flat%   sum%        cum   cum%
+ 8117.11kB 38.58% 38.58% 14329.95kB 68.12%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter.BenchmarkRouterFanoutBySize.func1
+ 3554.05kB 16.89% 55.48%  3554.05kB 16.89%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter.percentileMicros
+ 3084.10kB 14.66% 70.14%  3084.10kB 14.66%  runtime.mallocgc
+ 2658.79kB 12.64% 82.78%  2658.79kB 12.64%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.New[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]
+ 1184.27kB  5.63% 88.41%  1184.27kB  5.63%  runtime/pprof.StartCPUProfile
+ 1024.11kB  4.87% 93.28%  1024.11kB  4.87%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream.(*Queue[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).Next
+  902.59kB  4.29% 97.57%   902.59kB  4.29%  compress/flate.NewWriter (inline)
+  512.02kB  2.43%   100%   512.02kB  2.43%  sync.OnceFunc (inline)
+         0     0%   100%   902.59kB  4.29%  compress/gzip.(*Writer).Write
+         0     0%   100%  1024.11kB  4.87%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter.consumeLatencies
+         0     0%   100%  2658.79kB 12.64%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream.New[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]
+         0     0%   100%   512.02kB  2.43%  hash/crc32.init
+         0     0%   100%  1184.27kB  5.63%  main.main
+         0     0%   100%   512.05kB  2.43%  runtime.acquireSudog
+         0     0%   100%     2052kB  9.75%  runtime.allocm
+         0     0%   100%   512.05kB  2.43%  runtime.chanrecv
+         0     0%   100%   512.05kB  2.43%  runtime.chanrecv1
+         0     0%   100%   512.02kB  2.43%  runtime.doInit (inline)
+         0     0%   100%   512.02kB  2.43%  runtime.doInit1
+         0     0%   100%   512.05kB  2.43%  runtime.gcenable
+         0     0%   100%  2208.35kB 10.50%  runtime.main
+         0     0%   100%      513kB  2.44%  runtime.mcall
+         0     0%   100%     1539kB  7.32%  runtime.mstart
+         0     0%   100%     1539kB  7.32%  runtime.mstart0
+         0     0%   100%     1539kB  7.32%  runtime.mstart1
+         0     0%   100%     2052kB  9.75%  runtime.newm
+         0     0%   100%  3084.10kB 14.66%  runtime.newobject
+         0     0%   100%      513kB  2.44%  runtime.park_m
+         0     0%   100%   520.04kB  2.47%  runtime.procresize
+         0     0%   100%     1539kB  7.32%  runtime.resetspinning

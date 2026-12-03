@@ -42,12 +42,21 @@ func (ob *Orderbook) Restore(snapshot BookSnapshot) error {
 	askLimits := make(map[float64]*Limit)
 	bidLimits := make(map[float64]*Limit)
 	orders := make(map[OrderID]*Order)
+	restored := false
+	defer func() {
+		if restored {
+			return
+		}
+		for _, order := range orders {
+			ob.releaseOrder(order)
+		}
+	}()
 
-	askVolume, err := restoreLevels(snapshot.Asks, false, &asks, askLimits, orders)
+	askVolume, err := restoreLevels(snapshot.Asks, false, &asks, askLimits, orders, ob.orderPool)
 	if err != nil {
 		return err
 	}
-	bidVolume, err := restoreLevels(snapshot.Bids, true, &bids, bidLimits, orders)
+	bidVolume, err := restoreLevels(snapshot.Bids, true, &bids, bidLimits, orders, ob.orderPool)
 	if err != nil {
 		return err
 	}
@@ -65,6 +74,7 @@ func (ob *Orderbook) Restore(snapshot BookSnapshot) error {
 	ob.orders = orders
 	ob.askVolume = askVolume
 	ob.bidVolume = bidVolume
+	restored = true
 	return nil
 }
 
@@ -74,6 +84,7 @@ func restoreLevels(
 	tree *priceTree,
 	limits map[float64]*Limit,
 	orders map[OrderID]*Order,
+	pool *OrderPool,
 ) (float64, error) {
 	var (
 		totalVolume float64
@@ -177,22 +188,10 @@ func restoreLevels(
 				return 0, fmt.Errorf("%w: order %d has status %s", ErrInvalidSnapshot, snapshot.ID, snapshot.Status)
 			}
 
-			order := &Order{}
-			order.prepare(snapshot.ID, snapshot.UserID, snapshot.Size, snapshot.Bid, snapshot.Timestamp)
-			order.OriginalSize = snapshot.OriginalSize
-			order.FilledSize = snapshot.FilledSize
-			order.Type = OrderTypeLimit
-			order.QuantityUnit = snapshot.QuantityUnit
-			if order.QuantityUnit == 0 {
-				order.QuantityUnit = QuantityUnitBase
+			order, err := restoreOrder(snapshot, pool)
+			if err != nil {
+				return 0, err
 			}
-			order.TimeInForce = snapshot.TimeInForce
-			if order.TimeInForce == 0 {
-				order.TimeInForce = TimeInForceGTC
-			}
-			order.ProtectionPrice = 0
-			order.TerminationReason = TerminationReasonNone
-			order.Status = snapshot.Status
 			limit.add(order)
 			orders[order.ID] = order
 			levelVolume += order.Size
@@ -210,6 +209,41 @@ func restoreLevels(
 		totalVolume += levelVolume
 	}
 	return totalVolume, nil
+}
+
+func restoreOrder(snapshot OrderSnapshot, pool *OrderPool) (*Order, error) {
+	spec := OrderSpec{
+		ID:           snapshot.ID,
+		UserID:       snapshot.UserID,
+		Size:         snapshot.Size,
+		Bid:          snapshot.Bid,
+		Timestamp:    snapshot.Timestamp,
+		Type:         OrderTypeLimit,
+		QuantityUnit: snapshot.QuantityUnit,
+		TimeInForce:  snapshot.TimeInForce,
+	}
+	var (
+		order *Order
+		err   error
+	)
+	if pool == nil {
+		order = NewOrderWithSpec(spec)
+	} else {
+		order, err = pool.acquireSpec(0, spec)
+		if err != nil {
+			return nil, err
+		}
+	}
+	order.OriginalSize = snapshot.OriginalSize
+	order.FilledSize = snapshot.FilledSize
+	if order.QuantityUnit == 0 {
+		order.QuantityUnit = QuantityUnitBase
+	}
+	if order.TimeInForce == 0 {
+		order.TimeInForce = TimeInForceGTC
+	}
+	order.Status = snapshot.Status
+	return order, nil
 }
 
 func restorableStatus(status OrderStatus) bool {

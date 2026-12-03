@@ -284,6 +284,11 @@ func NewOrderWithID(id OrderID, userID int64, size float64, bid bool, timestamp 
 
 func NewOrderWithSpec(spec OrderSpec) *Order {
 	o := &Order{}
+	applyOrderSpec(o, spec)
+	return o
+}
+
+func applyOrderSpec(o *Order, spec OrderSpec) {
 	o.prepare(spec.ID, spec.UserID, spec.Size, spec.Bid, spec.Timestamp)
 	if spec.Type != 0 {
 		o.Type = spec.Type
@@ -295,7 +300,6 @@ func NewOrderWithSpec(spec OrderSpec) *Order {
 		o.TimeInForce = spec.TimeInForce
 	}
 	o.ProtectionPrice = spec.ProtectionPrice
-	return o
 }
 
 func (o *Order) prepare(id OrderID, userID int64, size float64, bid bool, timestamp int64) {
@@ -601,6 +605,14 @@ type Orderbook struct {
 	market         string
 	events         *EventQueue
 	nextEventIndex uint64
+	orderPool      *OrderPool
+}
+
+// OrderbookOptions controls optional trade retention and bounded order reuse.
+// A zero OrderPoolCapacity keeps direct order construction for tests and tools.
+type OrderbookOptions struct {
+	KeepTrades        bool
+	OrderPoolCapacity int
 }
 
 func NewOrderbook() *Orderbook {
@@ -611,6 +623,17 @@ func NewOrderbook() *Orderbook {
 // full execution history. Live deployments that already publish every trade
 // event should disable this retention to avoid an unbounded in-memory archive.
 func NewOrderbookWithTradeHistory(keepTrades bool) *Orderbook {
+	return NewOrderbookWithOptions(OrderbookOptions{KeepTrades: keepTrades})
+}
+
+func NewOrderbookWithOptions(options OrderbookOptions) *Orderbook {
+	var pool *OrderPool
+	if options.OrderPoolCapacity < 0 {
+		panic("engine: order pool capacity must not be negative")
+	}
+	if options.OrderPoolCapacity > 0 {
+		pool = NewOrderPool(options.OrderPoolCapacity, 1)
+	}
 	return &Orderbook{
 		asks:       priceTree{},
 		bids:       priceTree{bid: true},
@@ -618,7 +641,8 @@ func NewOrderbookWithTradeHistory(keepTrades bool) *Orderbook {
 		askLimits:  make(map[float64]*Limit),
 		bidLimits:  make(map[float64]*Limit),
 		orders:     make(map[OrderID]*Order),
-		keepTrades: keepTrades,
+		keepTrades: options.KeepTrades,
+		orderPool:  pool,
 	}
 }
 
@@ -756,6 +780,29 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 	return trades, nil
 }
 
+// PlaceLimitOrderSpec uses the orderbook pool for orders that may rest on the
+// book and releases pooled objects that become terminal during the call.
+func (ob *Orderbook) PlaceLimitOrderSpec(price float64, spec OrderSpec) ([]TradeEvent, error) {
+	pooled := ob.poolLimitOrder(spec)
+	var (
+		o   *Order
+		err error
+	)
+	if pooled {
+		o, err = ob.orderPool.acquireSpec(0, spec)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		o = NewOrderWithSpec(spec)
+	}
+	trades, err := ob.PlaceLimitOrder(price, o)
+	if pooled && (err != nil || o.Limit == nil) {
+		ob.releaseOrder(o)
+	}
+	return trades, err
+}
+
 func (ob *Orderbook) canFillLimit(incoming *Order, limitPrice float64) bool {
 	remaining := incoming.Size
 	pastBoundary := false
@@ -854,6 +901,23 @@ func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]TradeEvent, error) {
 	}
 	ob.emitOrderState(o, 0, o.Status, timestamp)
 	return trades, nil
+}
+
+func (ob *Orderbook) PlaceMarketOrderSpec(spec OrderSpec) ([]TradeEvent, error) {
+	// Market orders never rest, so the direct constructor avoids pool bookkeeping.
+	return ob.PlaceMarketOrder(NewOrderWithSpec(spec))
+}
+
+func (ob *Orderbook) poolLimitOrder(spec OrderSpec) bool {
+	return ob.orderPool != nil &&
+		(spec.TimeInForce == 0 || spec.TimeInForce == TimeInForceGTC)
+}
+
+func (ob *Orderbook) releaseOrder(o *Order) {
+	if ob.orderPool == nil || o == nil {
+		return
+	}
+	ob.orderPool.Release(o)
 }
 
 func (ob *Orderbook) marketTerminationReason(incoming *Order, limitPrice float64) TerminationReason {
@@ -1012,12 +1076,13 @@ func crosses(incomingBid bool, makerPrice, limitPrice float64) bool {
 
 func (ob *Orderbook) removeFilledMaker(o *Order) {
 	limit := o.Limit
+	bid := o.Bid
 	limit.unlink(o)
 	o.Limit = nil
 	delete(ob.orders, o.ID)
 
 	if limit.size == 0 {
-		if o.Bid {
+		if bid {
 			delete(ob.bidLimits, limit.Price)
 			ob.bids.remove(limit.Price)
 		} else {
@@ -1025,6 +1090,7 @@ func (ob *Orderbook) removeFilledMaker(o *Order) {
 			ob.asks.remove(limit.Price)
 		}
 	}
+	ob.releaseOrder(o)
 }
 
 func (ob *Orderbook) CancelOrder(o *Order) error {
@@ -1051,7 +1117,11 @@ func (ob *Orderbook) CancelOrderByIDAt(id OrderID, timestamp int64) error {
 	if !ok {
 		return fmt.Errorf("order %d not found", id)
 	}
-	return ob.cancelLocked(o, timestamp)
+	err := ob.cancelLocked(o, timestamp)
+	if err == nil {
+		ob.releaseOrder(o)
+	}
+	return err
 }
 
 func (ob *Orderbook) cancelLocked(o *Order, timestamp int64) error {

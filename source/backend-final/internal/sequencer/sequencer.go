@@ -114,6 +114,8 @@ type Stats struct {
 	Accepted              uint64
 	Sequenced             uint64
 	RejectedOverload      uint64
+	RejectedInFlight      uint64
+	RejectedIngressFull   uint64
 	WALBatches            uint64
 	WALRecords            uint64
 	MaxObservedBatch      uint64
@@ -145,6 +147,8 @@ type Sequencer struct {
 	accepted              uint64
 	sequenced             uint64
 	rejectedOverload      uint64
+	rejectedInFlight      uint64
+	rejectedIngressFull   uint64
 	walBatches            uint64
 	walRecords            uint64
 	maxObservedBatch      uint64
@@ -218,6 +222,7 @@ func (s *Sequencer) Submit(ctx context.Context, cmd command.Command) (Result, er
 	}
 	if !s.tryAcquireInFlight() {
 		atomic.AddUint64(&s.rejectedOverload, 1)
+		atomic.AddUint64(&s.rejectedInFlight, 1)
 		return Result{}, fmt.Errorf("%w: in-flight limit reached", ErrOverloaded)
 	}
 
@@ -252,6 +257,7 @@ func (s *Sequencer) Submit(ctx context.Context, cmd command.Command) (Result, er
 		s.releaseInFlight()
 		s.releaseResponse(request.response)
 		atomic.AddUint64(&s.rejectedOverload, 1)
+		atomic.AddUint64(&s.rejectedIngressFull, 1)
 		return Result{}, fmt.Errorf("%w: ingress queue full", ErrOverloaded)
 	}
 	s.stateMu.RUnlock()
@@ -283,6 +289,8 @@ func (s *Sequencer) Stats() Stats {
 		Accepted:              atomic.LoadUint64(&s.accepted),
 		Sequenced:             atomic.LoadUint64(&s.sequenced),
 		RejectedOverload:      atomic.LoadUint64(&s.rejectedOverload),
+		RejectedInFlight:      atomic.LoadUint64(&s.rejectedInFlight),
+		RejectedIngressFull:   atomic.LoadUint64(&s.rejectedIngressFull),
 		WALBatches:            atomic.LoadUint64(&s.walBatches),
 		WALRecords:            atomic.LoadUint64(&s.walRecords),
 		MaxObservedBatch:      atomic.LoadUint64(&s.maxObservedBatch),

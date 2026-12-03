@@ -1,6 +1,12 @@
 package engine
 
-import "sync"
+import (
+	"errors"
+	"fmt"
+	"sync"
+)
+
+var ErrOrderPoolExhausted = errors.New("engine: order pool exhausted")
 
 // OrderPool is a preallocated, sharded pool for the single-writer execution
 // model. A shard must only be acquired and released by its owning goroutine.
@@ -41,9 +47,30 @@ func NewOrderPool(capacity, shards int) *OrderPool {
 	return p
 }
 
+// Capacity returns the total number of preallocated order slots.
+func (p *OrderPool) Capacity() int {
+	if p == nil {
+		return 0
+	}
+	var capacity int
+	for i := range p.shards {
+		capacity += len(p.shards[i].orders)
+	}
+	return capacity
+}
+
 // Acquire returns nil when the selected shard is exhausted. The caller must
 // never retain an acquired object after Release.
 func (p *OrderPool) Acquire(shard int, id OrderID, userID int64, size float64, bid bool, timestamp int64) *Order {
+	o := p.acquire(shard)
+	if o == nil {
+		return nil
+	}
+	o.prepare(id, userID, size, bid, timestamp)
+	return o
+}
+
+func (p *OrderPool) acquire(shard int) *Order {
 	shard = normalizeShard(shard, len(p.shards))
 	s := &p.shards[shard]
 	if s.top == 0 {
@@ -53,10 +80,18 @@ func (p *OrderPool) Acquire(shard int, id OrderID, userID int64, size float64, b
 	s.top--
 	slot := s.free[s.top]
 	o := &s.orders[slot]
-	o.prepare(id, userID, size, bid, timestamp)
 	o.poolShard = uint32(shard)
 	o.poolSlot = slot
 	return o
+}
+
+func (p *OrderPool) acquireSpec(shard int, spec OrderSpec) (*Order, error) {
+	o := p.acquire(shard)
+	if o == nil {
+		return nil, fmt.Errorf("%w: capacity=%d", ErrOrderPoolExhausted, p.Capacity())
+	}
+	applyOrderSpec(o, spec)
+	return o, nil
 }
 
 // Release returns an object to its owning shard. It reports false for objects

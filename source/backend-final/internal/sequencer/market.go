@@ -118,11 +118,9 @@ func (m *Market) close() error {
 func applyCommand(book *engine.Orderbook, cmd command.Command) ([]engine.TradeEvent, error) {
 	switch cmd.Kind {
 	case command.KindPlaceLimit:
-		order := cmd.Order()
-		return book.PlaceLimitOrder(cmd.Price, order)
+		return book.PlaceLimitOrderSpec(cmd.Price, cmd.OrderSpec())
 	case command.KindPlaceMarket:
-		order := cmd.Order()
-		return book.PlaceMarketOrder(order)
+		return book.PlaceMarketOrderSpec(cmd.OrderSpec())
 	case command.KindCancel:
 		return nil, book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
 	default:

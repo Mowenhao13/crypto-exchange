@@ -2,6 +2,7 @@ package marketdata
 
 import (
 	"fmt"
+	"sort"
 	"testing"
 	"time"
 
@@ -263,6 +264,52 @@ func TestAggregatorRecomputesBestPricesAfterTopLevelRemoval(t *testing.T) {
 	}
 }
 
+func TestAggregatorUsesIndependentPerMarketLocks(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	aggregator := NewAggregator(Options{
+		Now: func() time.Time {
+			return now
+		},
+	})
+	if err := aggregator.Seed("ETH-USDT", engine.NewOrderbook()); err != nil {
+		t.Fatal(err)
+	}
+	if err := aggregator.Seed("BTC-USDT", engine.NewOrderbook()); err != nil {
+		t.Fatal(err)
+	}
+	eth, ok := aggregator.market("ETH-USDT")
+	if !ok {
+		t.Fatal("ETH market missing")
+	}
+
+	eth.mu.Lock()
+	updated := make(chan error, 1)
+	go func() {
+		_, err := aggregator.Apply(engine.Event{
+			Market:   "BTC-USDT",
+			Sequence: 1,
+			Kind:     engine.EventKindTrade,
+			Trade: engine.TradeEvent{
+				Price:     100,
+				Size:      1,
+				Timestamp: now.UnixMilli(),
+			},
+		})
+		updated <- err
+	}()
+
+	select {
+	case err := <-updated:
+		eth.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		eth.mu.Unlock()
+		t.Fatal("BTC update was blocked by the ETH market lock")
+	}
+}
+
 func BenchmarkAggregatorApplyTrade(b *testing.B) {
 	now := time.UnixMilli(1_700_000_000_000)
 	aggregator := NewAggregator(Options{
@@ -380,6 +427,88 @@ func BenchmarkAggregatorDepthBySize(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkAggregatorSnapshotTopN(b *testing.B) {
+	for _, size := range []int{1_000, 10_000, 100_000} {
+		aggregator, legacyBids, legacyAsks := buildDepthBenchmarkData(size)
+
+		b.Run(fmt.Sprintf("%d_levels/treap", size), func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				snapshot, ok := aggregator.Snapshot("ETH-USDT", MaxDepth)
+				if !ok || len(snapshot.Bids)+len(snapshot.Asks) != 2*MaxDepth {
+					b.Fatal("unexpected snapshot")
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("%d_levels/map_sort", size), func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				legacySortedLevels(legacyBids, true, MaxDepth)
+				legacySortedLevels(legacyAsks, false, MaxDepth)
+			}
+		})
+	}
+}
+
+func buildDepthBenchmarkData(size int) (*Aggregator, map[float64]float64, map[float64]float64) {
+	now := time.UnixMilli(1_700_000_000_000)
+	aggregator := NewAggregator(Options{
+		Now: func() time.Time {
+			return now
+		},
+	})
+	legacyBids := make(map[float64]float64, size/2)
+	legacyAsks := make(map[float64]float64, size/2)
+	for eventIndex := 0; eventIndex < size; eventIndex++ {
+		bid := eventIndex%2 == 0
+		price := float64(1_000 + eventIndex)
+		if bid {
+			legacyBids[price] = 1
+		} else {
+			legacyAsks[price] = 1
+		}
+		_, err := aggregator.Apply(engine.Event{
+			Market:   "ETH-USDT",
+			Sequence: uint64(eventIndex + 1),
+			Kind:     engine.EventKindOrderState,
+			Order: engine.OrderStateEvent{
+				Order: engine.OrderSnapshot{
+					ID:        engine.OrderID(eventIndex + 1),
+					Bid:       bid,
+					Price:     price,
+					Size:      1,
+					Status:    engine.OrderStatusOpen,
+					Timestamp: now.UnixMilli(),
+				},
+				Timestamp: now.UnixMilli(),
+			},
+		})
+		if err != nil {
+			panic(err)
+		}
+	}
+	return aggregator, legacyBids, legacyAsks
+}
+
+func legacySortedLevels(levels map[float64]float64, bid bool, limit int) []Level {
+	result := make([]Level, 0, len(levels))
+	for price, quantity := range levels {
+		result = append(result, Level{Price: price, Quantity: quantity})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if bid {
+			return result[i].Price > result[j].Price
+		}
+		return result[i].Price < result[j].Price
+	})
+	if len(result) > limit {
+		result = result[:limit]
+	}
+	return result
 }
 
 func applyOrder(t *testing.T, aggregator *Aggregator, sequence uint64, order engine.OrderSnapshot) {

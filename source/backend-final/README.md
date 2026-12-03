@@ -20,6 +20,7 @@ internal/custody       # replaceable custody adapter and local mock provider
 internal/engine        # in-memory order book and matching core
 internal/funding       # deposit/withdrawal request state machine and recovery
 internal/gateway/http  # REST API and exchange orchestration
+internal/privatedata   # authenticated per-user private WebSocket data
 internal/messaging/kafka # TradeEvent dispatcher, consumers, DLQ, lag monitor
 internal/simulator     # HTTP client, market maker, and load-driving demo tools
 internal/storage/clickhouse # market_trades batch writer over ClickHouse HTTP
@@ -131,6 +132,28 @@ The authenticated principal is authoritative. A request body or path containing
 another user's ID is rejected with `403`; clients do not need to send `UserID`
 when placing orders.
 
+### Private WebSocket data
+
+`GET /ws/private` streams only the authenticated user's order, trade, balance,
+and withdrawal updates:
+
+```js
+const topics = "orders,trades,balances,withdrawals";
+const socket = new WebSocket(
+  `ws://localhost:3002/ws/private?access_token=${encodeURIComponent(token)}&topics=${topics}`
+);
+```
+
+Machine clients should prefer `Authorization: Bearer <JWT>` or
+`X-API-Key: <secret>` headers. Order and trade topics require `order:read`;
+balance and withdrawal topics require `account:read`. The first message is
+`ready`, followed by typed `order`, `trade`, `balance`, and `withdrawal`
+messages. Each connection has a bounded buffer; a slow client is disconnected
+instead of blocking matching, clearing, or other users.
+
+See `docs/architecture/private_data_websocket/design.md` for the protocol,
+ordering, and current limitations.
+
 The matching core now uses intrusive FIFO order lists, a price treap, cached
 side volumes, crossing limit-order matching, fixed-slot order pools, explicit
 order quantities and lifecycle status, limit IOC/FOK, quote quantity market
@@ -150,6 +173,20 @@ SEQUENCER_NODE_ID=0 make run
 
 The allowed range is `0..1023`. Order IDs are serialized as JSON strings to
 avoid loss of precision in JavaScript clients.
+
+The matching core uses one fixed-capacity `OrderPool` shard per market for GTC
+limit orders that may rest on the book. Market and IOC/FOK orders bypass the
+pool because they are terminal and do not benefit from slot reuse. The default
+is 65,536 orders per market and can be set explicitly:
+
+```sh
+EXCHANGE_ORDER_POOL_CAPACITY=65536 SEQUENCER_NODE_ID=0 make run
+```
+
+Pool exhaustion is a bounded-admission failure and returns HTTP `429`; the
+matching path never grows the pool implicitly. Keep the configured capacity
+stable across restart and WAL replay because it is part of deterministic
+admission behavior.
 
 ## Trade event persistence
 
@@ -212,6 +249,21 @@ GOMAXPROCS=64 go test ./internal/engine \
   -bench 'Benchmark(OrderPool|SyncOrderPool)Parallel' \
   -benchmem
 ```
+
+Large production-path runs use bounded workers instead of one goroutine per
+request:
+
+```sh
+go run ./cmd/sequencerbench \
+  -requests 5000000 \
+  -markets 2 \
+  -concurrency 8192 \
+  -max-in-flight 32768 \
+  -request-queue-depth 262144
+```
+
+The output separates `sequencer_rejected_in_flight` from
+`sequencer_rejected_ingress_full` so overload causes remain visible.
 
 The full script writes race, allocation, GC, latency, `perf`, `goperf`, and
 `strace` logs under `docs/testing/2026-11-30-orderbook-pools/`.

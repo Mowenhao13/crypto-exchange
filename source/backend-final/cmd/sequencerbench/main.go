@@ -28,11 +28,15 @@ type loadResult struct {
 	latencies         []int64
 	elapsed           time.Duration
 	goroutinesAtStart int
+	workerCount       int
 	errors            uint64
 	rejected          uint64
 	firstError        string
 	forcedGCs         uint64
 	sequencerStats    *sequencer.Stats
+	activeOrders      int
+	priceLevels       int
+	poolCapacity      int
 	rejectedFlags     []bool
 	failedFlags       []bool
 }
@@ -60,6 +64,7 @@ func main() {
 	maxInFlight := flag.Int("max-in-flight", 10000, "maximum admitted requests awaiting completion")
 	requestQueueDepth := flag.Int("request-queue-depth", 8192, "bounded ingress request queue capacity")
 	queueDepth := flag.Int("queue-depth", 64, "number of ordered batches buffered before WAL")
+	concurrency := flag.Int("concurrency", 0, "bounded submit workers; 0 uses one goroutine per request")
 	maxDelay := flag.Duration("max-delay", time.Millisecond, "sequencer max collection delay")
 	commitDelay := flag.Duration("commit-delay", time.Millisecond, "WAL batch coalescing delay")
 	maxProcs := flag.Int("gomaxprocs", runtime.GOMAXPROCS(0), "runtime GOMAXPROCS")
@@ -75,9 +80,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "mode must be sequencer or channel")
 		os.Exit(2)
 	}
-	if *requests < 1 || *maxBatch < 1 || *collectBatch < 1 || *maxBatchBytes < 1 || *maxInFlight < 1 || *requestQueueDepth < 1 || *queueDepth < 1 || *markets < 1 || *maxProcs < 1 ||
+	if *requests < 1 || *maxBatch < 1 || *collectBatch < 1 || *maxBatchBytes < 1 || *maxInFlight < 1 || *requestQueueDepth < 1 || *queueDepth < 1 || *markets < 1 || *maxProcs < 1 || *concurrency < 0 ||
 		*maxDelay <= 0 || *commitDelay <= 0 || *gcPercent < -1 || *gcEvery < 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "requests, markets, max-batch, collect-batch, max-batch-bytes, max-in-flight, request-queue-depth, queue-depth, gomaxprocs, max-delay, commit-delay, and timeout must be positive; gc-percent must be >= -1")
+		fmt.Fprintln(os.Stderr, "requests, markets, max-batch, collect-batch, max-batch-bytes, max-in-flight, request-queue-depth, queue-depth, gomaxprocs, max-delay, commit-delay, and timeout must be positive; concurrency and gc-percent must be >= 0 and >= -1 respectively")
 		os.Exit(2)
 	}
 
@@ -103,8 +108,8 @@ func main() {
 
 	fmt.Printf("mode=%s requests=%d markets=%d gomaxprocs=%d gc_percent=%d gc_every=%s\n",
 		*mode, *requests, *markets, *maxProcs, *gcPercent, *gcEvery)
-	fmt.Printf("max_batch=%d collect_batch=%d max_batch_bytes=%d max_in_flight=%d request_queue_depth=%d queue_depth=%d max_delay=%s commit_delay=%s\n",
-		*maxBatch, *collectBatch, *maxBatchBytes, *maxInFlight, *requestQueueDepth, *queueDepth, *maxDelay, *commitDelay)
+	fmt.Printf("max_batch=%d collect_batch=%d max_batch_bytes=%d max_in_flight=%d request_queue_depth=%d queue_depth=%d concurrency=%d max_delay=%s commit_delay=%s\n",
+		*maxBatch, *collectBatch, *maxBatchBytes, *maxInFlight, *requestQueueDepth, *queueDepth, *concurrency, *maxDelay, *commitDelay)
 	fmt.Printf("go_version=%s\n", runtime.Version())
 
 	before := readSnapshot()
@@ -120,6 +125,7 @@ func main() {
 			*maxInFlight,
 			*requestQueueDepth,
 			*queueDepth,
+			*concurrency,
 			*maxDelay,
 			*commitDelay,
 			*gcEvery,
@@ -127,7 +133,7 @@ func main() {
 			dir,
 		)
 	case "channel":
-		result = runChannelLoad(*requests, *maxBatch*2, *gcEvery, *timeout)
+		result = runChannelLoad(*requests, *maxBatch*2, *concurrency, *gcEvery, *timeout)
 	}
 	after := readSnapshot()
 
@@ -165,6 +171,7 @@ func runSequencerLoad(
 	maxInFlight int,
 	requestQueueDepth int,
 	queueDepth int,
+	concurrency int,
 	maxDelay time.Duration,
 	commitDelay time.Duration,
 	gcEvery time.Duration,
@@ -177,10 +184,14 @@ func runSequencerLoad(
 	}
 	books := make(map[string]*engine.Orderbook, markets)
 	marketNames := make([]string, markets)
+	poolCapacity := (requests+markets-1)/markets + maxInFlight
 	for i := 0; i < markets; i++ {
 		name := fmt.Sprintf("MARKET-%d", i)
 		marketNames[i] = name
-		books[name] = engine.NewOrderbook()
+		books[name] = engine.NewOrderbookWithOptions(engine.OrderbookOptions{
+			KeepTrades:        true,
+			OrderPoolCapacity: poolCapacity,
+		})
 	}
 	seq, err := sequencer.New(journal, books, sequencer.Options{
 		MaxBatch:          maxBatch,
@@ -198,9 +209,8 @@ func runSequencerLoad(
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	commands := make([]command.Command, requests)
-	for i := range commands {
-		commands[i] = command.Command{
+	result := runLoad(requests, concurrency, gcEvery, func(i int) error {
+		cmd := command.Command{
 			Kind:      command.KindPlaceLimit,
 			Market:    marketNames[i%markets],
 			OrderID:   engine.OrderID(i + 1),
@@ -210,21 +220,23 @@ func runSequencerLoad(
 			Bid:       true,
 			Timestamp: 0,
 		}
-	}
-
-	result := runLoad(requests, gcEvery, func(i int) error {
-		_, err := seq.Submit(ctx, commands[i])
+		_, err := seq.Submit(ctx, cmd)
 		return err
 	})
 	stats := seq.Stats()
 	result.sequencerStats = &stats
+	result.poolCapacity = poolCapacity
+	for _, book := range books {
+		result.activeOrders += book.ActiveOrderCount()
+		result.priceLevels += book.AskLevelCount() + book.BidLevelCount()
+	}
 	if err := seq.Close(); err != nil {
 		fatal(err)
 	}
 	return result
 }
 
-func runChannelLoad(requests int, capacity int, gcEvery time.Duration, timeout time.Duration) loadResult {
+func runChannelLoad(requests int, capacity int, concurrency int, gcEvery time.Duration, timeout time.Duration) loadResult {
 	requestsCh := make(chan chan struct{}, capacity)
 	consumerDone := make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -236,7 +248,7 @@ func runChannelLoad(requests int, capacity int, gcEvery time.Duration, timeout t
 		}
 	}()
 
-	result := runLoad(requests, gcEvery, func(int) error {
+	result := runLoad(requests, concurrency, gcEvery, func(int) error {
 		response := make(chan struct{}, 1)
 		select {
 		case requestsCh <- response:
@@ -255,42 +267,64 @@ func runChannelLoad(requests int, capacity int, gcEvery time.Duration, timeout t
 	return result
 }
 
-func runLoad(requests int, gcEvery time.Duration, submit func(int) error) loadResult {
+func runLoad(requests int, concurrency int, gcEvery time.Duration, submit func(int) error) loadResult {
 	result := loadResult{
 		latencies:     make([]int64, requests),
 		rejectedFlags: make([]bool, requests),
 		failedFlags:   make([]bool, requests),
 	}
+	workerCount := concurrency
+	if workerCount <= 0 || workerCount > requests {
+		workerCount = requests
+	}
+	result.workerCount = workerCount
 	start := make(chan struct{})
-	var startedAt time.Time
 	var ready sync.WaitGroup
 	var workers sync.WaitGroup
 	var firstErrorMu sync.Mutex
+	var next int64
+	var processed int64
 
-	ready.Add(requests)
-	workers.Add(requests)
-	for i := 0; i < requests; i++ {
-		go func(i int) {
+	const workBatch = 64
+	ready.Add(workerCount)
+	workers.Add(workerCount)
+	for worker := 0; worker < workerCount; worker++ {
+		go func() {
 			defer workers.Done()
 			ready.Done()
 			<-start
-			err := submit(i)
-			result.latencies[i] = time.Since(startedAt).Nanoseconds()
-			if err != nil {
-				if errors.Is(err, sequencer.ErrOverloaded) {
-					atomic.AddUint64(&result.rejected, 1)
-					result.rejectedFlags[i] = true
+			for {
+				base := int(atomic.AddInt64(&next, workBatch) - workBatch)
+				if base >= requests {
 					return
 				}
-				result.failedFlags[i] = true
-				atomic.AddUint64(&result.errors, 1)
-				firstErrorMu.Lock()
-				if result.firstError == "" {
-					result.firstError = err.Error()
+				end := base + workBatch
+				if end > requests {
+					end = requests
 				}
-				firstErrorMu.Unlock()
+				for i := base; i < end; i++ {
+					startedAt := time.Now()
+					err := submit(i)
+					result.latencies[i] = time.Since(startedAt).Nanoseconds()
+					if err == nil {
+						continue
+					}
+					if errors.Is(err, sequencer.ErrOverloaded) {
+						atomic.AddUint64(&result.rejected, 1)
+						result.rejectedFlags[i] = true
+						continue
+					}
+					result.failedFlags[i] = true
+					atomic.AddUint64(&result.errors, 1)
+					firstErrorMu.Lock()
+					if result.firstError == "" {
+						result.firstError = err.Error()
+					}
+					firstErrorMu.Unlock()
+				}
+				atomic.AddInt64(&processed, int64(end-base))
 			}
-		}(i)
+		}()
 	}
 	ready.Wait()
 	result.goroutinesAtStart = runtime.NumGoroutine()
@@ -315,12 +349,27 @@ func runLoad(requests int, gcEvery time.Duration, submit func(int) error) loadRe
 	} else {
 		close(gcDone)
 	}
+	progressDone := make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				fmt.Fprintf(os.Stderr, "progress=%d/%d\n", atomic.LoadInt64(&processed), requests)
+			case <-stopGC:
+				return
+			}
+		}
+	}()
 
-	startedAt = time.Now()
+	startedAt := time.Now()
 	close(start)
 	workers.Wait()
 	close(stopGC)
 	<-gcDone
+	<-progressDone
 	result.elapsed = time.Since(startedAt)
 	return result
 }
@@ -355,7 +404,7 @@ func printResults(result loadResult, before, after, afterGC snapshot) {
 		completed, result.rejected, result.errors, result.firstError)
 	fmt.Printf("elapsed_seconds=%.6f throughput_completed_s=%.2f throughput_total_s=%.2f\n",
 		seconds, float64(completed)/seconds, float64(ops)/seconds)
-	fmt.Printf("goroutines_at_start=%d\n", result.goroutinesAtStart)
+	fmt.Printf("workers=%d goroutines_at_start=%d\n", result.workerCount, result.goroutinesAtStart)
 	printLatency("latency", successLatencies)
 	if len(rejectedLatencies) > 0 {
 		printLatency("reject_latency", rejectedLatencies)
@@ -391,10 +440,14 @@ func printResults(result loadResult, before, after, afterGC snapshot) {
 		stats := result.sequencerStats
 		fmt.Printf("sequencer_accepted=%d sequencer_sequenced=%d sequencer_rejected_overload=%d sequencer_in_flight=%d\n",
 			stats.Accepted, stats.Sequenced, stats.RejectedOverload, stats.InFlight)
+		fmt.Printf("sequencer_rejected_in_flight=%d sequencer_rejected_ingress_full=%d\n",
+			stats.RejectedInFlight, stats.RejectedIngressFull)
 		fmt.Printf("sequencer_wal_batches=%d sequencer_wal_records=%d sequencer_max_batch=%d sequencer_max_batch_bytes=%d\n",
 			stats.WALBatches, stats.WALRecords, stats.MaxObservedBatch, stats.MaxObservedBatchBytes)
 		fmt.Printf("sequencer_ingress_queue=%d sequencer_ordering_queue=%d\n",
 			stats.IngressQueueSize, stats.OrderingQueueSize)
+		fmt.Printf("active_orders=%d price_levels=%d pool_capacity_per_market=%d\n",
+			result.activeOrders, result.priceLevels, result.poolCapacity)
 	}
 }
 

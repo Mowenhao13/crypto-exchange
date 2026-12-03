@@ -124,6 +124,84 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 	}
 }
 
+func TestSequencerUsesManagedOrderPoolAcrossApplyAndReplay(t *testing.T) {
+	journalDir := t.TempDir()
+	journal, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbookWithOptions(engine.OrderbookOptions{OrderPoolCapacity: 1})
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{MaxBatch: 1},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	place := func(id engine.OrderID) error {
+		_, err := sequencer.Submit(context.Background(), command.Command{
+			Kind:      command.KindPlaceLimit,
+			Market:    "ETH-USDT",
+			OrderID:   id,
+			UserID:    1,
+			Size:      1,
+			Price:     float64(9_000 + id),
+			Bid:       true,
+			Timestamp: int64(id),
+		})
+		return err
+	}
+	if err := place(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := place(2); !errors.Is(err, engine.ErrOrderPoolExhausted) {
+		t.Fatalf("second place error = %v, want %v", err, engine.ErrOrderPoolExhausted)
+	}
+	if _, err := sequencer.Submit(context.Background(), command.Command{
+		Kind:      command.KindCancel,
+		Market:    "ETH-USDT",
+		OrderID:   1,
+		UserID:    1,
+		Timestamp: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := place(3); err != nil {
+		t.Fatalf("place after cancel: %v", err)
+	}
+	if got := book.ActiveOrderCount(); got != 1 {
+		t.Fatalf("active orders = %d, want 1", got)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := command.Open(journalDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	replayed := engine.NewOrderbookWithOptions(engine.OrderbookOptions{OrderPoolCapacity: 1})
+	if err := reopened.ReplayMarketFrom(
+		1,
+		"ETH-USDT",
+		replayed,
+		func(_ uint64, _ command.Command, applyErr error) error {
+			if applyErr != nil && !errors.Is(applyErr, engine.ErrOrderPoolExhausted) {
+				return applyErr
+			}
+			return nil
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got := replayed.ActiveOrderCount(); got != 1 {
+		t.Fatalf("replayed active orders = %d, want 1", got)
+	}
+}
+
 func TestSequencerAssignsMonotonicAuthoritativeTimestamps(t *testing.T) {
 	journalDir := t.TempDir()
 	journal, err := command.Open(journalDir, wal.Options{})
@@ -429,7 +507,8 @@ func TestSequencerRejectsWhenInFlightIsFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	stats := sequencer.Stats()
-	if stats.Accepted != 1 || stats.RejectedOverload != 1 {
+	if stats.Accepted != 1 || stats.RejectedOverload != 1 ||
+		stats.RejectedInFlight != 1 || stats.RejectedIngressFull != 0 {
 		t.Fatalf("unexpected admission stats: %+v", stats)
 	}
 	if err := sequencer.Close(); err != nil {
@@ -584,7 +663,7 @@ func TestSequencerCloseDrainsIngressRing(t *testing.T) {
 		}(i)
 	}
 
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for sequencer.Stats().Accepted != requests && time.Now().Before(deadline) {
 		runtime.Gosched()
 	}

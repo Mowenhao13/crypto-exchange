@@ -1,0 +1,12 @@
+=== RUN   TestAggregatorMatchesOrderbookDifferential
+=== RUN   TestAggregatorMatchesOrderbookDifferential/seed-7
+    orderbook_differential_test.go:26: limits=1089 market_orders=531 cancels=319 trades=828 events_through=5215
+=== RUN   TestAggregatorMatchesOrderbookDifferential/seed-42
+    orderbook_differential_test.go:26: limits=1085 market_orders=514 cancels=337 trades=795 events_through=5125
+=== RUN   TestAggregatorMatchesOrderbookDifferential/seed-20261203
+    orderbook_differential_test.go:26: limits=1069 market_orders=512 cancels=352 trades=772 events_through=5058
+--- PASS: TestAggregatorMatchesOrderbookDifferential (0.31s)
+    --- PASS: TestAggregatorMatchesOrderbookDifferential/seed-7 (0.12s)
+    --- PASS: TestAggregatorMatchesOrderbookDifferential/seed-42 (0.10s)
+    --- PASS: TestAggregatorMatchesOrderbookDifferential/seed-20261203 (0.09s)
+PASS

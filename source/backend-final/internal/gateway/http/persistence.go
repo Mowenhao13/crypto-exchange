@@ -15,6 +15,8 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
@@ -22,13 +24,16 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox"
 	snapshotstore "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	"github.com/sirupsen/logrus"
 )
 
 const (
-	eventQueueCapacity    = 4_096
-	defaultSnapshotPeriod = time.Hour
+	eventQueueCapacity           = 4_096
+	downstreamEventQueueCapacity = 4_096
+	defaultOrderPoolCapacity     = 65_536
+	defaultSnapshotPeriod        = time.Hour
 )
 
 type exchangeRuntime struct {
@@ -54,6 +59,7 @@ func openExchangeRuntime(
 	orderIDs *engine.OrderIDSequencer,
 	accounts *account.Service,
 	tradePublisher kafka.EventPublisher,
+	privateData *privatedata.Hub,
 ) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
 	dataDir := exchangeDataDir()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
@@ -61,6 +67,10 @@ func openExchangeRuntime(
 	}
 
 	walOptions, err := exchangeWALOptions()
+	if err != nil {
+		return nil, nil, err
+	}
+	orderPoolCapacity, err := exchangeOrderPoolCapacity()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -87,8 +97,15 @@ func openExchangeRuntime(
 	stores := make(map[Market]*snapshotstore.Store)
 	initialIndexes := make(map[string]uint64)
 	truncator := &snapshotTruncator{journal: journal, stores: stores}
+	var privateProjector *privatedata.Projector
+	if privateData != nil {
+		privateProjector = privatedata.NewProjector(privateData)
+	}
 	for _, market := range []Market{MarketETH, MarketBTC} {
-		book := engine.NewOrderbook()
+		book := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
+			KeepTrades:        true,
+			OrderPoolCapacity: orderPoolCapacity,
+		})
 		store, err := snapshotstore.NewStore(filepath.Join(dataDir, "snapshots", marketDir(market)))
 		if err != nil {
 			return nil, nil, err
@@ -113,6 +130,26 @@ func openExchangeRuntime(
 			return nil, nil, fmt.Errorf("gateway: observe %s outbox trade IDs: %w", market, err)
 		}
 		runtime.outboxes[market] = marketOutbox
+		marketDataQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
+		outboxQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
+		privateDataQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
+		marketName := string(market)
+		router, err := eventrouter.New(
+			marketName,
+			queue,
+			marketDataQueue,
+			outboxQueue,
+			privateDataQueue,
+			orderIDs,
+			eventrouter.Options{
+				OnError: func(err error) {
+					logrus.WithError(err).WithField("market", marketName).Error("event router failed")
+				},
+			},
+		)
+		if err != nil {
+			return nil, nil, err
+		}
 		if tradePublisher != nil {
 			dispatcher, err := kafka.NewDispatcher(
 				string(market),
@@ -132,17 +169,41 @@ func openExchangeRuntime(
 				runTradeDispatcher(ctx, market, dispatcher)
 			}(market, dispatcher)
 		}
-		runtime.wg.Add(1)
+		runtime.wg.Add(4)
+		go func(
+			router *eventrouter.Router,
+		) {
+			defer runtime.wg.Done()
+			router.Run(ctx)
+		}(router)
 		go func(
 			market Market,
-			queue *engine.EventQueue,
-			marketOutbox *outbox.Outbox,
+			marketDataQueue *eventstream.Queue[engine.Event],
 			aggregator *marketdata.Aggregator,
 		) {
 			defer runtime.wg.Done()
-			pumpEvents(ctx, market, queue, marketOutbox, orderIDs, aggregator)
-		}(market, queue, marketOutbox, runtime.marketData)
-		consumer, err := clearing.NewConsumer(accounts)
+			runMarketDataConsumer(ctx, market, marketDataQueue, aggregator)
+		}(market, marketDataQueue, runtime.marketData)
+		go func(
+			market Market,
+			outboxQueue *eventstream.Queue[engine.Event],
+			marketOutbox *outbox.Outbox,
+		) {
+			defer runtime.wg.Done()
+			runOutboxConsumer(ctx, market, outboxQueue, marketOutbox)
+		}(market, outboxQueue, marketOutbox)
+		go func(
+			privateDataQueue *eventstream.Queue[engine.Event],
+			projector *privatedata.Projector,
+		) {
+			defer runtime.wg.Done()
+			runPrivateDataConsumer(ctx, privateDataQueue, projector)
+		}(privateDataQueue, privateProjector)
+		clearingOptions := clearing.Options{}
+		if privateData != nil && privateProjector != nil {
+			clearingOptions.OnBalanceChanged = privateData.PublishBalance
+		}
+		consumer, err := clearing.NewConsumer(accounts, clearingOptions)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -368,13 +429,45 @@ func recoverMarket(
 	return lastApplied, nil
 }
 
-func pumpEvents(
+func runMarketDataConsumer(
 	ctx context.Context,
 	market Market,
-	queue *engine.EventQueue,
-	outbox *outbox.Outbox,
-	orderIDs *engine.OrderIDSequencer,
+	queue *eventstream.Queue[engine.Event],
 	aggregator *marketdata.Aggregator,
+) {
+	for {
+		event, ok := queue.Next(ctx)
+		if !ok {
+			return
+		}
+		if _, err := aggregator.Apply(event); err != nil {
+			logrus.WithError(err).WithField("market", market).Error("apply market-data event")
+		}
+	}
+}
+
+func runPrivateDataConsumer(
+	ctx context.Context,
+	queue *eventstream.Queue[engine.Event],
+	projector *privatedata.Projector,
+) {
+	for {
+		event, ok := queue.Next(ctx)
+		if !ok {
+			return
+		}
+		if projector == nil {
+			continue
+		}
+		projector.Apply(event)
+	}
+}
+
+func runOutboxConsumer(
+	ctx context.Context,
+	market Market,
+	queue *eventstream.Queue[engine.Event],
+	marketOutbox *outbox.Outbox,
 ) {
 	for {
 		event, ok := queue.Next(ctx)
@@ -389,16 +482,8 @@ func pumpEvents(
 			}
 			batch = append(batch, next)
 		}
-		if !assignTradeIDs(ctx, market, batch, orderIDs) {
-			return
-		}
-		for _, event := range batch {
-			if _, err := aggregator.Apply(event); err != nil {
-				logrus.WithError(err).WithField("market", market).Error("apply market-data event")
-			}
-		}
 		for {
-			if _, err := outbox.AppendBatch(batch); err == nil {
+			if _, err := marketOutbox.AppendBatch(batch); err == nil {
 				break
 			} else {
 				logrus.WithError(err).WithField("market", market).Error("persist matching events")
@@ -410,33 +495,6 @@ func pumpEvents(
 			}
 		}
 	}
-}
-
-func assignTradeIDs(
-	ctx context.Context,
-	market Market,
-	batch []engine.Event,
-	orderIDs *engine.OrderIDSequencer,
-) bool {
-	for i := range batch {
-		if batch[i].Kind != engine.EventKindTrade || batch[i].Trade.TradeID != 0 {
-			continue
-		}
-		for {
-			tradeID, err := orderIDs.NextTradeID()
-			if err == nil {
-				batch[i].Trade.TradeID = tradeID
-				break
-			}
-			logrus.WithError(err).WithField("market", market).Error("allocate trade ID")
-			select {
-			case <-ctx.Done():
-				return false
-			case <-time.After(100 * time.Millisecond):
-			}
-		}
-	}
-	return true
 }
 
 func observeOutboxTradeIDs(orderIDs *engine.OrderIDSequencer, source *outbox.Outbox) error {
@@ -586,6 +644,21 @@ func exchangeWALOptions() (wal.Options, error) {
 	return wal.Options{MaxSegmentBytes: size}, nil
 }
 
+func exchangeOrderPoolCapacity() (int, error) {
+	value := os.Getenv("EXCHANGE_ORDER_POOL_CAPACITY")
+	if value == "" {
+		return defaultOrderPoolCapacity, nil
+	}
+	capacity, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("gateway: parse EXCHANGE_ORDER_POOL_CAPACITY: %w", err)
+	}
+	if capacity <= 0 {
+		return 0, fmt.Errorf("gateway: EXCHANGE_ORDER_POOL_CAPACITY must be positive")
+	}
+	return capacity, nil
+}
+
 func marketDir(market Market) string {
 	return strings.ReplaceAll(strings.ToLower(string(market)), "/", "_")
 }
@@ -593,6 +666,8 @@ func marketDir(market Market) string {
 func sequencerHTTPStatus(err error) int {
 	switch {
 	case errors.Is(err, sequencer.ErrOverloaded):
+		return http.StatusTooManyRequests
+	case errors.Is(err, engine.ErrOrderPoolExhausted):
 		return http.StatusTooManyRequests
 	case errors.Is(err, sequencer.ErrClosed), errors.Is(err, sequencer.ErrUnavailable):
 		return http.StatusServiceUnavailable
@@ -624,13 +699,12 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if cmd.Kind == command.KindPlaceMarket {
 		orderType = MarketOrder
 	}
-	order := cmd.Order()
 	reservationID, err := ex.reserveOrderFunds(
 		ctx,
 		Market(cmd.Market),
 		orderType,
 		cmd.Price,
-		order,
+		cmd.OrderSpec(),
 		book,
 	)
 	if err != nil {

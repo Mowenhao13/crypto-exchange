@@ -22,6 +22,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -120,7 +121,7 @@ func StartServer(
 		log.Fatal(err)
 	}
 	if fundingService != nil {
-		ex.funding = fundingService
+		ex.setFundingService(fundingService)
 	}
 
 	ex.registerUser("829e924fdf021ba3dbbc4225edfece9aca04b929d6e75613329ca6f1d31c0bb4", 8)
@@ -165,6 +166,7 @@ func (ex *Exchange) registerRoutes(e *echo.Echo) {
 	e.GET("/book/:market/ask", ex.handleGetBestAsk)
 	e.GET("/market/:market/snapshot", ex.handleMarketSnapshot)
 	e.GET("/ws/market/:market", ex.handleMarketWebSocket)
+	e.GET("/ws/private", ex.handlePrivateWebSocket)
 
 	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
 }
@@ -224,6 +226,7 @@ type Exchange struct {
 	funding      *funding.Service
 	runtime      *exchangeRuntime
 	marketData   *marketdata.Aggregator
+	privateData  *privatedata.Hub
 }
 
 func NewExchange(
@@ -253,6 +256,11 @@ func NewExchange(
 	if err != nil {
 		return nil, err
 	}
+	privateData := privatedata.NewHub(privatedata.Options{})
+	fundingService.SetObserver(&privateFundingObserver{
+		hub:      privateData,
+		accounts: accounts,
+	})
 
 	pk, err := crypto.HexToECDSA(privateKey)
 	if err != nil {
@@ -262,7 +270,7 @@ func NewExchange(
 	if len(publishers) > 0 {
 		tradePublisher = publishers[0]
 	}
-	orderbooks, runtime, err := openExchangeRuntime(orderIDs, accounts, tradePublisher)
+	orderbooks, runtime, err := openExchangeRuntime(orderIDs, accounts, tradePublisher, privateData)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +290,7 @@ func NewExchange(
 		funding:      fundingService,
 		runtime:      runtime,
 		marketData:   runtime.marketData,
+		privateData:  privateData,
 	}
 	if err := runtime.startIngest(exchangeDataDir(), exchange); err != nil {
 		_ = runtime.close()
@@ -659,7 +668,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 			}
 		}
 	}
-	order := engine.NewOrderWithSpec(engine.OrderSpec{
+	orderSpec := engine.OrderSpec{
 		ID:              orderID,
 		UserID:          placeOrderData.UserID,
 		Size:            placeOrderData.Size,
@@ -668,14 +677,14 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		QuantityUnit:    quantityUnit,
 		TimeInForce:     timeInForce,
 		ProtectionPrice: protectionPrice,
-	})
+	}
 
 	reservationID, err := ex.reserveOrderFunds(
 		c.Request().Context(),
 		market,
 		placeOrderData.Type,
 		placeOrderData.Price,
-		order,
+		orderSpec,
 		orderbook,
 	)
 	if err != nil {

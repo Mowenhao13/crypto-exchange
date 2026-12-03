@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
@@ -29,12 +30,19 @@ type AccountGateway interface {
 	ReleaseWithdrawal(ctx context.Context, reference, reservationID string) error
 }
 
+type Observer interface {
+	RequestUpdated(context.Context, Request)
+}
+
 type Service struct {
 	store    Store
 	accounts AccountGateway
 	custody  custody.Adapter
 	now      func() time.Time
 	newID    func() (string, error)
+
+	observerMu sync.RWMutex
+	observer   Observer
 }
 
 func NewService(store Store, accounts AccountGateway, adapter custody.Adapter) (*Service, error) {
@@ -54,6 +62,14 @@ func NewService(store Store, accounts AccountGateway, adapter custody.Adapter) (
 		now:      time.Now,
 		newID:    randomID,
 	}, nil
+}
+
+// SetObserver configures a best-effort private-status observer. Observers are
+// called after durable state transitions and must not block for long.
+func (s *Service) SetObserver(observer Observer) {
+	s.observerMu.Lock()
+	s.observer = observer
+	s.observerMu.Unlock()
 }
 
 func (s *Service) Deposit(ctx context.Context, input DepositInput) (Request, error) {
@@ -345,6 +361,7 @@ func (s *Service) prepareRequest(ctx context.Context, request Request) (Request,
 		}
 		return existing, nil
 	}
+	s.notify(ctx, request)
 	return request, nil
 }
 
@@ -391,7 +408,7 @@ func (s *Service) transition(
 			to,
 		)
 	}
-	return s.store.Transition(
+	updated, err := s.store.Transition(
 		ctx,
 		request.ID,
 		request.Status,
@@ -400,6 +417,19 @@ func (s *Service) transition(
 		strings.TrimSpace(failureReason),
 		s.now().UnixMilli(),
 	)
+	if err == nil && updated.Status != request.Status {
+		s.notify(ctx, updated)
+	}
+	return updated, err
+}
+
+func (s *Service) notify(ctx context.Context, request Request) {
+	s.observerMu.RLock()
+	observer := s.observer
+	s.observerMu.RUnlock()
+	if observer != nil {
+		observer.RequestUpdated(ctx, request)
+	}
 }
 
 func normalizeDepositInput(input DepositInput) (string, string, string, error) {

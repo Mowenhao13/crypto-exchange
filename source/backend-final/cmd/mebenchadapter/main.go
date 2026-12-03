@@ -103,17 +103,26 @@ var (
 func main() {}
 
 //export engine_init
-func engine_init(_ C.uint64_t, transport *C.me_transport_t, reportSink unsafe.Pointer) {
+func engine_init(capacity C.uint64_t, transport *C.me_transport_t, reportSink unsafe.Pointer) {
 	if transport == nil {
 		panic("mebenchadapter: nil report transport")
 	}
+	activeCapacity := int(capacity)
+	if activeCapacity <= 0 || uint64(activeCapacity) != uint64(capacity) ||
+		activeCapacity == int(^uint(0)>>1) {
+		panic(fmt.Sprintf("mebenchadapter: invalid order pool capacity %d", capacity))
+	}
+	poolCapacity := activeCapacity + 1
 
 	configureRuntime()
 	startProfiling()
 	gTransport = transport
 	gSink = reportSink
 	gReports = make([]C.me_report_t, 0, reportBufferCapacity)
-	gBook = engine.NewOrderbookWithTradeHistory(false)
+	gBook = engine.NewOrderbookWithOptions(engine.OrderbookOptions{
+		KeepTrades:        false,
+		OrderPoolCapacity: poolCapacity,
+	})
 	if err := gBook.SetMarketRules(engine.MarketRules{
 		PriceTick:   1,
 		BaseLotSize: 1,
@@ -226,7 +235,7 @@ func handleNewOrder(input *C.new_order_t) {
 		timeInForce = engine.TimeInForceIOC
 	}
 
-	order := engine.NewOrderWithSpec(engine.OrderSpec{
+	orderSpec := engine.OrderSpec{
 		ID:           engine.OrderID(orderID),
 		UserID:       1,
 		Size:         float64(quantity),
@@ -235,16 +244,20 @@ func handleNewOrder(input *C.new_order_t) {
 		Type:         engine.OrderTypeLimit,
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  timeInForce,
-	})
-	trades, err := gBook.PlaceLimitOrder(float64(price), order)
+	}
+	trades, err := gBook.PlaceLimitOrderSpec(float64(price), orderSpec)
 	if err != nil {
 		failOperation("new order", orderID, sequence, err)
 	}
 
 	appendAck(orderAck, sequence, orderID, input.side, price, quantity)
 	appendTrades(sequence, trades)
-	if timeInForce == engine.TimeInForceIOC && order.Size > 0 {
-		appendAck(cancelAck, sequence, orderID, input.side, price, quantityFromFloat(order.Size))
+	remaining := float64(quantity)
+	for _, trade := range trades {
+		remaining -= trade.Size
+	}
+	if timeInForce == engine.TimeInForceIOC && remaining > 0 {
+		appendAck(cancelAck, sequence, orderID, input.side, price, quantityFromFloat(remaining))
 	}
 }
 
@@ -301,7 +314,7 @@ func handleModify(input *C.modify_t) {
 		return
 	}
 
-	order := engine.NewOrderWithSpec(engine.OrderSpec{
+	orderSpec := engine.OrderSpec{
 		ID:           engine.OrderID(orderID),
 		UserID:       1,
 		Size:         float64(newQuantity),
@@ -310,8 +323,8 @@ func handleModify(input *C.modify_t) {
 		Type:         engine.OrderTypeLimit,
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  engine.TimeInForceGTC,
-	})
-	trades, err := gBook.PlaceLimitOrder(float64(newPrice), order)
+	}
+	trades, err := gBook.PlaceLimitOrderSpec(float64(newPrice), orderSpec)
 	if err != nil {
 		failOperation("modify reinsert", orderID, sequence, err)
 	}
