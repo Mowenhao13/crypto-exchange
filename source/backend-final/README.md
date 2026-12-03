@@ -20,6 +20,7 @@ internal/custody       # replaceable custody adapter and local mock provider
 internal/engine        # in-memory order book and matching core
 internal/funding       # deposit/withdrawal request state machine and recovery
 internal/gateway/http  # REST API and exchange orchestration
+internal/privatedata   # authenticated per-user private WebSocket data
 internal/messaging/kafka # TradeEvent dispatcher, consumers, DLQ, lag monitor
 internal/simulator     # HTTP client, market maker, and load-driving demo tools
 internal/storage/clickhouse # market_trades batch writer over ClickHouse HTTP
@@ -130,6 +131,28 @@ frozen.
 The authenticated principal is authoritative. A request body or path containing
 another user's ID is rejected with `403`; clients do not need to send `UserID`
 when placing orders.
+
+### Private WebSocket data
+
+`GET /ws/private` streams only the authenticated user's order, trade, balance,
+and withdrawal updates:
+
+```js
+const topics = "orders,trades,balances,withdrawals";
+const socket = new WebSocket(
+  `ws://localhost:3002/ws/private?access_token=${encodeURIComponent(token)}&topics=${topics}`
+);
+```
+
+Machine clients should prefer `Authorization: Bearer <JWT>` or
+`X-API-Key: <secret>` headers. Order and trade topics require `order:read`;
+balance and withdrawal topics require `account:read`. The first message is
+`ready`, followed by typed `order`, `trade`, `balance`, and `withdrawal`
+messages. Each connection has a bounded buffer; a slow client is disconnected
+instead of blocking matching, clearing, or other users.
+
+See `docs/architecture/private_data_websocket/design.md` for the protocol,
+ordering, and current limitations.
 
 The matching core now uses intrusive FIFO order lists, a price treap, cached
 side volumes, crossing limit-order matching, fixed-slot order pools, explicit

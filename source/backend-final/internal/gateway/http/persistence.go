@@ -24,6 +24,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox"
 	snapshotstore "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	"github.com/sirupsen/logrus"
 )
@@ -57,6 +58,7 @@ func openExchangeRuntime(
 	orderIDs *engine.OrderIDSequencer,
 	accounts *account.Service,
 	tradePublisher kafka.EventPublisher,
+	privateData *privatedata.Hub,
 ) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
 	dataDir := exchangeDataDir()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
@@ -90,6 +92,10 @@ func openExchangeRuntime(
 	stores := make(map[Market]*snapshotstore.Store)
 	initialIndexes := make(map[string]uint64)
 	truncator := &snapshotTruncator{journal: journal, stores: stores}
+	var privateProjector *privatedata.Projector
+	if privateData != nil {
+		privateProjector = privatedata.NewProjector(privateData)
+	}
 	for _, market := range []Market{MarketETH, MarketBTC} {
 		book := engine.NewOrderbook()
 		store, err := snapshotstore.NewStore(filepath.Join(dataDir, "snapshots", marketDir(market)))
@@ -118,12 +124,14 @@ func openExchangeRuntime(
 		runtime.outboxes[market] = marketOutbox
 		marketDataQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
 		outboxQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
+		privateDataQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
 		marketName := string(market)
 		router, err := eventrouter.New(
 			marketName,
 			queue,
 			marketDataQueue,
 			outboxQueue,
+			privateDataQueue,
 			orderIDs,
 			eventrouter.Options{
 				OnError: func(err error) {
@@ -153,7 +161,7 @@ func openExchangeRuntime(
 				runTradeDispatcher(ctx, market, dispatcher)
 			}(market, dispatcher)
 		}
-		runtime.wg.Add(3)
+		runtime.wg.Add(4)
 		go func(
 			router *eventrouter.Router,
 		) {
@@ -176,7 +184,18 @@ func openExchangeRuntime(
 			defer runtime.wg.Done()
 			runOutboxConsumer(ctx, market, outboxQueue, marketOutbox)
 		}(market, outboxQueue, marketOutbox)
-		consumer, err := clearing.NewConsumer(accounts)
+		go func(
+			privateDataQueue *eventstream.Queue[engine.Event],
+			projector *privatedata.Projector,
+		) {
+			defer runtime.wg.Done()
+			runPrivateDataConsumer(ctx, privateDataQueue, projector)
+		}(privateDataQueue, privateProjector)
+		clearingOptions := clearing.Options{}
+		if privateData != nil && privateProjector != nil {
+			clearingOptions.OnBalanceChanged = privateData.PublishBalance
+		}
+		consumer, err := clearing.NewConsumer(accounts, clearingOptions)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -416,6 +435,23 @@ func runMarketDataConsumer(
 		if _, err := aggregator.Apply(event); err != nil {
 			logrus.WithError(err).WithField("market", market).Error("apply market-data event")
 		}
+	}
+}
+
+func runPrivateDataConsumer(
+	ctx context.Context,
+	queue *eventstream.Queue[engine.Event],
+	projector *privatedata.Projector,
+) {
+	for {
+		event, ok := queue.Next(ctx)
+		if !ok {
+			return
+		}
+		if projector == nil {
+			continue
+		}
+		projector.Apply(event)
 	}
 }
 

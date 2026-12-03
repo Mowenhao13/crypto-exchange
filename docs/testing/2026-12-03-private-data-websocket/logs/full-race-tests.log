@@ -1,0 +1,758 @@
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/exchange	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/mebenchadapter	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/migrate	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/poolbench	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/sequencerbench	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/tradereconcile	[no test files]
+=== RUN   TestBalanceLifecycleOperations
+--- PASS: TestBalanceLifecycleOperations (0.00s)
+=== RUN   TestBalanceRejectsInvalidFreezeAndDeductTransitions
+--- PASS: TestBalanceRejectsInvalidFreezeAndDeductTransitions (0.00s)
+=== RUN   TestBalanceConcurrentFreezeNeverOverdraws
+--- PASS: TestBalanceConcurrentFreezeNeverOverdraws (0.00s)
+=== RUN   TestReserveAndRelease
+--- PASS: TestReserveAndRelease (0.00s)
+=== RUN   TestSettleReservationTransfersFrozenFunds
+--- PASS: TestSettleReservationTransfersFrozenFunds (0.00s)
+=== RUN   TestReserveRejectsInsufficientFunds
+--- PASS: TestReserveRejectsInsufficientFunds (0.00s)
+=== RUN   TestSettleReservationToSameUserMovesFrozenToAvailable
+--- PASS: TestSettleReservationToSameUserMovesFrozenToAvailable (0.00s)
+=== RUN   TestSettleTradeConsumesBothReservationsAtomically
+--- PASS: TestSettleTradeConsumesBothReservationsAtomically (0.00s)
+=== RUN   TestSettleTradeRejectsMissingReceivingAccountWithoutMutation
+--- PASS: TestSettleTradeRejectsMissingReceivingAccountWithoutMutation (0.00s)
+=== RUN   TestConcurrentReservationsNeverOverdraw
+--- PASS: TestConcurrentReservationsNeverOverdraw (0.00s)
+=== RUN   TestLedgerIsAppendOnlyAndCopied
+--- PASS: TestLedgerIsAppendOnlyAndCopied (0.00s)
+=== RUN   TestCreditDepositIsIdempotent
+--- PASS: TestCreditDepositIsIdempotent (0.00s)
+=== RUN   TestSettleWithdrawalConsumesFrozenFundsIdempotently
+--- PASS: TestSettleWithdrawalConsumesFrozenFundsIdempotently (0.00s)
+=== RUN   TestReleaseWithdrawalIsIdempotent
+--- PASS: TestReleaseWithdrawalIsIdempotent (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account	1.046s
+=== RUN   TestMatchingEngineHasNoStorageDependencies
+--- PASS: TestMatchingEngineHasNoStorageDependencies (0.06s)
+=== RUN   TestGatewayHasNoStorageDependencies
+--- PASS: TestGatewayHasNoStorageDependencies (0.14s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture	1.230s
+=== RUN   TestLoginIssuesSessionAndRejectsFrozenUser
+--- PASS: TestLoginIssuesSessionAndRejectsFrozenUser (3.82s)
+=== RUN   TestOptionsFromEnv
+--- PASS: TestOptionsFromEnv (0.00s)
+=== RUN   TestAuthenticateSessionRejectsExpiredAndNonHS256Tokens
+--- PASS: TestAuthenticateSessionRejectsExpiredAndNonHS256Tokens (1.22s)
+=== RUN   TestAPIKeyLifecycleAndPermissions
+--- PASS: TestAPIKeyLifecycleAndPermissions (1.20s)
+=== RUN   TestAPIKeyRejectsInvalidSecretsPermissionsAndFrozenUsers
+--- PASS: TestAPIKeyRejectsInvalidSecretsPermissionsAndFrozenUsers (1.20s)
+=== RUN   TestAPIKeyDefaultsToAllAssignablePermissions
+--- PASS: TestAPIKeyDefaultsToAllAssignablePermissions (1.20s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth	9.667s
+=== RUN   TestConsumerSettlesTradeAndIsIdempotent
+--- PASS: TestConsumerSettlesTradeAndIsIdempotent (0.01s)
+=== RUN   TestConsumerIgnoresOrderStateEvents
+--- PASS: TestConsumerIgnoresOrderStateEvents (0.00s)
+=== RUN   TestConsumerReleasesExpiredOrderReservation
+--- PASS: TestConsumerReleasesExpiredOrderReservation (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing	1.041s
+=== RUN   TestMockSubmitAndStatusAreIdempotent
+--- PASS: TestMockSubmitAndStatusAreIdempotent (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody	1.030s
+=== RUN   TestEventDTOTypesContainOnlyValues
+--- PASS: TestEventDTOTypesContainOnlyValues (0.00s)
+=== RUN   TestEventDTOValueSizeBudget
+    event_test.go:21: Order=120 OrderSnapshot=64 Event=272 TradeEvent=168 OrderStateEvent=72
+--- PASS: TestEventDTOValueSizeBudget (0.00s)
+=== RUN   TestEventQueueCarriesStructValues
+--- PASS: TestEventQueueCarriesStructValues (0.00s)
+=== RUN   TestEventQueueTryPublishReportsFull
+--- PASS: TestEventQueueTryPublishReportsFull (0.00s)
+=== RUN   TestEventQueueNextHonorsCanceledContext
+--- PASS: TestEventQueueNextHonorsCanceledContext (0.00s)
+=== RUN   TestTradeEventKeepsLegacyJSONFields
+--- PASS: TestTradeEventKeepsLegacyJSONFields (0.00s)
+=== RUN   TestOrderbookEmitsOrderedTradeAndStateEvents
+--- PASS: TestOrderbookEmitsOrderedTradeAndStateEvents (0.00s)
+=== RUN   TestCancelOrderEmitsCanceledState
+--- PASS: TestCancelOrderEmitsCanceledState (0.00s)
+=== RUN   TestMarketOrderEmitsExpiredFinalState
+--- PASS: TestMarketOrderEmitsExpiredFinalState (0.00s)
+=== RUN   TestPublishedEventsSurviveOrderPoolReuse
+--- PASS: TestPublishedEventsSurviveOrderPoolReuse (0.00s)
+=== RUN   TestOrderbookPoolConcurrentEventIsolation
+--- PASS: TestOrderbookPoolConcurrentEventIsolation (0.43s)
+=== RUN   TestOrderbookExtendedLinearizability
+    linearizability_orderbook_test.go:79: checked 49 operations in 1.425446ms
+gc 1 @0.445s 0%: 0.86+0.42+0.071 ms clock, 27+0.046/0.97/0.002+2.2 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32--- PASS: TestOrderbookExtendedLinearizability (0.01s)
+ P
+=== RUN   TestOrderbookLinearizabilityStress
+=== RUN   TestOrderbookLinearizabilityStress/seed-01
+    linearizability_orderbook_test.go:99: checked 49 operations in 1.227549ms
+=== RUN   TestOrderbookLinearizabilityStress/seed-02
+gc 2 @0.486s 0%: 0.085+0.66+0.057 ms clock, 2.7+0.11/1.6/0+1.8 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 900.731µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-03
+    linearizability_orderbook_test.go:99: checked 49 operations in 759.435µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-04
+gc 3 @0.514s 0%: 0.10+0.45+0.062 ms clock, 3.2+0/1.3/0.002+1.9 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 826.527µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-05
+gc 4 @0.556s 0%: 0.15+0.58+0.063 ms clock, 5.0+0.081/0.86/0.032+2.0 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 2.832911ms
+=== RUN   TestOrderbookLinearizabilityStress/seed-06
+    linearizability_orderbook_test.go:99: checked 49 operations in 813.649µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-07
+    linearizability_orderbook_test.go:99: checked 49 operations in 885.402µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-08
+    linearizability_orderbook_test.go:99: checked 49 operations in 855.436µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-09
+gc 5 @0.585s 0%: 0.095+0.33+0.067 ms clock, 3.0+0.057/0.63/0.060+2.1 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.645s 0%: 0.12+0.47+0.067 ms clock, 3.9+0.056/1.0/0.095+2.1 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 1.793905ms
+=== RUN   TestOrderbookLinearizabilityStress/seed-10
+gc 7 @0.690s 0%: 0.11+0.32+0.078 ms clock, 3.6+0.074/0.83/0.037+2.4 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 1.282985ms
+=== RUN   TestOrderbookLinearizabilityStress/seed-11
+    linearizability_orderbook_test.go:99: checked 49 operations in 859.521µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-12
+gc 8 @0.720s 0%: 0.10+0.30+0.045 ms clock, 3.3+0.059/0.87/0.14+1.4 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @0.755s 0%: 0.11+0.43+0.063 ms clock, 3.6+0.056/1.2/0.066+2.0 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 10 @0.787s 0%: 0.18+1.6+0.18 ms clock, 5.9+0.070/0.58/0.69+6.0 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 808.71µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-13
+    linearizability_orderbook_test.go:99: checked 49 operations in 951.626µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-14
+    linearizability_orderbook_test.go:99: checked 49 operations in 973.944µs
+gc 11 @0.807s 0%: 0.12+0.32+0.23 ms clock, 3.9+0.043/0.82/0.049+7.5 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P=== RUN   TestOrderbookLinearizabilityStress/seed-15
+
+gc 12 @0.843s 0%: 0.099+0.34+0.071 ms clock, 3.1+0.055/0.88/0.092+2.2 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 13 @0.890s 0%: 0.11+0.46+0.053 ms clock, 3.5+0.081/1.2/0.028+1.7 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 14 @0.963s 0%: 0.10+0.57+0.069 ms clock, 3.4+0.071/1.2/0.026+2.2 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 804.323µs
+=== RUN   TestOrderbookLinearizabilityStress/seed-16
+gc 15 @0.992s 0%: 0.12+0.42+0.097 ms clock, 4.1+0.090/1.2/0.095+3.1 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    linearizability_orderbook_test.go:99: checked 49 operations in 994.705µs
+=== NAME  TestOrderbookLinearizabilityStress
+    linearizability_orderbook_test.go:102: checked 16 randomized histories in 597.319868ms
+--- PASS: TestOrderbookLinearizabilityStress (0.60s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-01 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-02 (0.04s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-03 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-04 (0.05s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-05 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-06 (0.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-07 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-08 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-09 (0.10s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-10 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-11 (0.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-12 (0.10s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-13 (0.01s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-14 (0.00s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-15 (0.17s)
+    --- PASS: TestOrderbookLinearizabilityStress/seed-16 (0.06s)
+=== RUN   TestLinearBookModelRejectsInvalidHistory
+--- PASS: TestLinearBookModelRejectsInvalidHistory (0.00s)
+=== RUN   TestOrderbookConcurrentPlaceAndCancelIsLinearizable
+--- PASS: TestOrderbookConcurrentPlaceAndCancelIsLinearizable (0.00s)
+=== RUN   TestOrderbookDirectBookAccessors
+--- PASS: TestOrderbookDirectBookAccessors (0.00s)
+=== RUN   TestOrderbookCanRunWithoutTradeHistoryRetention
+--- PASS: TestOrderbookCanRunWithoutTradeHistoryRetention (0.00s)
+=== RUN   TestLastMarketTrade
+--- PASS: TestLastMarketTrade (0.00s)
+=== RUN   TestMarketAskTradeRecordsAggressorSide
+--- PASS: TestMarketAskTradeRecordsAggressorSide (0.00s)
+=== RUN   TestLimitAddsOrdersInFIFOOrder
+--- PASS: TestLimitAddsOrdersInFIFOOrder (0.00s)
+=== RUN   TestPlaceLimitOrderIndexesWithoutSorting
+--- PASS: TestPlaceLimitOrderIndexesWithoutSorting (0.00s)
+=== RUN   TestPlaceMarketOrderMultiFillUsesPriceThenTimePriority
+--- PASS: TestPlaceMarketOrderMultiFillUsesPriceThenTimePriority (0.00s)
+=== RUN   TestCrossingLimitOrderRestsResidual
+--- PASS: TestCrossingLimitOrderRestsResidual (0.00s)
+=== RUN   TestLimitIOCExpiresResidualWithoutResting
+--- PASS: TestLimitIOCExpiresResidualWithoutResting (0.00s)
+=== RUN   TestLimitFOKFillsAtomicallyAcrossLevels
+--- PASS: TestLimitFOKFillsAtomicallyAcrossLevels (0.00s)
+=== RUN   TestLimitFOKUnfillableLeavesBookUnchanged
+--- PASS: TestLimitFOKUnfillableLeavesBookUnchanged (0.00s)
+=== RUN   TestQuoteMarketBuyRespectsBudgetAndLotSize
+--- PASS: TestQuoteMarketBuyRespectsBudgetAndLotSize (0.00s)
+=== RUN   TestMarketRulesRejectMisalignedPriceAndQuantity
+--- PASS: TestMarketRulesRejectMisalignedPriceAndQuantity (0.00s)
+=== RUN   TestMarketTradeUsesOrderTimestamp
+--- PASS: TestMarketTradeUsesOrderTimestamp (0.00s)
+=== RUN   TestFIFOWithinPriceLevel
+--- PASS: TestFIFOWithinPriceLevel (0.00s)
+=== RUN   TestPlaceMarketOrderPartialFillExpiresResidual
+--- PASS: TestPlaceMarketOrderPartialFillExpiresResidual (0.00s)
+=== RUN   TestPlaceMarketOrderOnEmptyBookExpiresWithoutMutation
+--- PASS: TestPlaceMarketOrderOnEmptyBookExpiresWithoutMutation (0.00s)
+=== RUN   TestMarketBuyStopsAtProtectionPrice
+--- PASS: TestMarketBuyStopsAtProtectionPrice (0.00s)
+=== RUN   TestMarketSellStopsAtProtectionPrice
+--- PASS: TestMarketSellStopsAtProtectionPrice (0.00s)
+=== RUN   TestMarketOrderExpiresWhenFirstPriceExceedsProtection
+--- PASS: TestMarketOrderExpiresWhenFirstPriceExceedsProtection (0.00s)
+=== RUN   TestCancelOrderAsk
+--- PASS: TestCancelOrderAsk (0.00s)
+=== RUN   TestCancelOrderBidByID
+--- PASS: TestCancelOrderBidByID (0.00s)
+=== RUN   TestDuplicateOrderIDRejected
+--- PASS: TestDuplicateOrderIDRejected (0.00s)
+=== RUN   TestOrderbookRandomizedInvariants
+gc 16 @1.059s 0%: 0.11+0.59+0.063 ms clock, 3.5+0/1.0/0.055+2.0 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 17 @1.236s 0%: 0.11+0.41+0.064 ms clock, 3.6+0.049/1.0/0.040+2.0 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 18 @1.361s 0%: 0.11+2.5+0.039 ms clock, 3.5+0/3.2/0.071+1.2 ms cpu, 3->3->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestOrderbookRandomizedInvariants (0.37s)
+=== RUN   TestOrderPoolAcquireRelease
+--- PASS: TestOrderPoolAcquireRelease (0.00s)
+=== RUN   TestOrderPoolExhaustionAndForeignRelease
+--- PASS: TestOrderPoolExhaustionAndForeignRelease (0.00s)
+=== RUN   TestOrderPoolZeroAllocations
+--- PASS: TestOrderPoolZeroAllocations (0.01s)
+=== RUN   TestOrderPoolParallelShards
+--- PASS: TestOrderPoolParallelShards (0.19s)
+=== RUN   TestOrderIDSnowflakeLayoutAndJSON
+--- PASS: TestOrderIDSnowflakeLayoutAndJSON (0.00s)
+=== RUN   TestOrderIDSequencerSequenceRolloverWaitsForNextMillisecond
+--- PASS: TestOrderIDSequencerSequenceRolloverWaitsForNextMillisecond (0.00s)
+=== RUN   TestOrderIDSequencerRejectsClockRollback
+--- PASS: TestOrderIDSequencerRejectsClockRollback (0.00s)
+=== RUN   TestOrderIDSequencerObserveAdvancesPastRecoveredID
+--- PASS: TestOrderIDSequencerObserveAdvancesPastRecoveredID (0.00s)
+=== RUN   TestOrderIDSequencerConcurrentUniqueness
+--- PASS: TestOrderIDSequencerConcurrentUniqueness (0.01s)
+=== RUN   TestNewOrderIDSequencerValidatesNodeID
+--- PASS: TestNewOrderIDSequencerValidatesNodeID (0.00s)
+=== RUN   TestParseOrderIDRejectsInvalidValues
+--- PASS: TestParseOrderIDRejectsInvalidValues (0.00s)
+=== RUN   TestOrderbookAcceptsSequencerAssignedID
+--- PASS: TestOrderbookAcceptsSequencerAssignedID (0.00s)
+=== RUN   TestOrderbookSnapshotRestoresAtomicState
+--- PASS: TestOrderbookSnapshotRestoresAtomicState (0.00s)
+=== RUN   TestOrderbookSnapshotIsDetached
+--- PASS: TestOrderbookSnapshotIsDetached (0.00s)
+=== RUN   TestOrderbookRestoreRejectsNonEmptyBook
+--- PASS: TestOrderbookRestoreRejectsNonEmptyBook (0.00s)
+=== RUN   TestOrderbookRestoreRejectsInvalidSnapshot
+=== RUN   TestOrderbookRestoreRejectsInvalidSnapshot/crossed
+=== RUN   TestOrderbookRestoreRejectsInvalidSnapshot/wrong_side
+=== RUN   TestOrderbookRestoreRejectsInvalidSnapshot/volume_mismatch
+--- PASS: TestOrderbookRestoreRejectsInvalidSnapshot (0.00s)
+    --- PASS: TestOrderbookRestoreRejectsInvalidSnapshot/crossed (0.00s)
+    --- PASS: TestOrderbookRestoreRejectsInvalidSnapshot/wrong_side (0.00s)
+    --- PASS: TestOrderbookRestoreRejectsInvalidSnapshot/volume_mismatch (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	2.656s
+=== RUN   TestRouterFansOutSameTradeEventWithAssignedID
+--- PASS: TestRouterFansOutSameTradeEventWithAssignedID (0.00s)
+=== RUN   TestRouterPreservesOrderAcrossBothDownstreams
+--- PASS: TestRouterPreservesOrderAcrossBothDownstreams (0.03s)
+=== RUN   TestRouterCancellationUnblocksFullDownstream
+--- PASS: TestRouterCancellationUnblocksFullDownstream (0.00s)
+=== RUN   TestRouterRejectsInvalidDependencies
+--- PASS: TestRouterRejectsInvalidDependencies (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter	1.056s
+=== RUN   TestQueueFIFOAndBoundedCapacity
+--- PASS: TestQueueFIFOAndBoundedCapacity (0.00s)
+=== RUN   TestQueueBlockingPublishResumesWhenSpaceAppears
+--- PASS: TestQueueBlockingPublishResumesWhenSpaceAppears (0.01s)
+=== RUN   TestQueuePublishContextCancellationWhileFull
+--- PASS: TestQueuePublishContextCancellationWhileFull (0.00s)
+=== RUN   TestQueuePublishContextRejectsCanceledContextBeforeEnqueue
+--- PASS: TestQueuePublishContextRejectsCanceledContextBeforeEnqueue (0.00s)
+=== RUN   TestQueueNextHonorsCanceledContext
+--- PASS: TestQueueNextHonorsCanceledContext (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream	1.040s
+=== RUN   TestDepositCompletesAndIsIdempotent
+--- PASS: TestDepositCompletesAndIsIdempotent (0.00s)
+=== RUN   TestDepositCustodyFailureDoesNotCreditBalance
+--- PASS: TestDepositCustodyFailureDoesNotCreditBalance (0.00s)
+=== RUN   TestDepositAdapterErrorLeavesRequestPendingForRetry
+--- PASS: TestDepositAdapterErrorLeavesRequestPendingForRetry (0.00s)
+=== RUN   TestWithdrawalCompletesAndConsumesReservation
+--- PASS: TestWithdrawalCompletesAndConsumesReservation (0.00s)
+=== RUN   TestWithdrawalCustodyFailureReleasesReservation
+--- PASS: TestWithdrawalCustodyFailureReleasesReservation (0.00s)
+=== RUN   TestPendingWithdrawalResumesAfterProviderStatusChanges
+--- PASS: TestPendingWithdrawalResumesAfterProviderStatusChanges (0.00s)
+=== RUN   TestProcessPendingResumesRequests
+--- PASS: TestProcessPendingResumesRequests (0.00s)
+=== RUN   TestWithdrawalRejectsInsufficientFunds
+--- PASS: TestWithdrawalRejectsInsufficientFunds (0.00s)
+=== RUN   TestIdempotencyKeyRejectsDifferentTerms
+--- PASS: TestIdempotencyKeyRejectsDifferentTerms (0.00s)
+=== RUN   TestConcurrentDepositWithSameIdempotencyKeyCreditsOnce
+--- PASS: TestConcurrentDepositWithSameIdempotencyKeyCreditsOnce (0.00s)
+=== RUN   TestValidTransitionTable
+=== RUN   TestValidTransitionTable/DEPOSIT_PENDING_PROCESSING
+=== RUN   TestValidTransitionTable/DEPOSIT_PROCESSING_APPLYING
+=== RUN   TestValidTransitionTable/DEPOSIT_PROCESSING_FAILED
+=== RUN   TestValidTransitionTable/WITHDRAWAL_PROCESSING_APPLYING
+=== RUN   TestValidTransitionTable/WITHDRAWAL_PROCESSING_COMPENSATING
+=== RUN   TestValidTransitionTable/WITHDRAWAL_PROCESSING_FAILED
+=== RUN   TestValidTransitionTable/DEPOSIT_APPLYING_COMPLETED
+=== RUN   TestValidTransitionTable/DEPOSIT_COMPLETED_PROCESSING
+=== RUN   TestValidTransitionTable/WITHDRAWAL_COMPENSATING_FAILED
+--- PASS: TestValidTransitionTable (0.00s)
+    --- PASS: TestValidTransitionTable/DEPOSIT_PENDING_PROCESSING (0.00s)
+    --- PASS: TestValidTransitionTable/DEPOSIT_PROCESSING_APPLYING (0.00s)
+    --- PASS: TestValidTransitionTable/DEPOSIT_PROCESSING_FAILED (0.00s)
+    --- PASS: TestValidTransitionTable/WITHDRAWAL_PROCESSING_APPLYING (0.00s)
+    --- PASS: TestValidTransitionTable/WITHDRAWAL_PROCESSING_COMPENSATING (0.00s)
+    --- PASS: TestValidTransitionTable/WITHDRAWAL_PROCESSING_FAILED (0.00s)
+    --- PASS: TestValidTransitionTable/DEPOSIT_APPLYING_COMPLETED (0.00s)
+    --- PASS: TestValidTransitionTable/DEPOSIT_COMPLETED_PROCESSING (0.00s)
+    --- PASS: TestValidTransitionTable/WITHDRAWAL_COMPENSATING_FAILED (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding	1.043s
+=== RUN   TestAPIKeyHTTPLifecycleAndPermissionEnforcement
+--- PASS: TestAPIKeyHTTPLifecycleAndPermissionEnforcement (2.41s)
+=== RUN   TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey
+=== RUN   TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey/session
+=== RUN   TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey/api_key
+--- PASS: TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey (3.63s)
+    --- PASS: TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey/session (0.00s)
+    --- PASS: TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey/api_key (0.00s)
+=== RUN   TestAuthenticatedUserCannotReadAnotherUsersProfile
+--- PASS: TestAuthenticatedUserCannotReadAnotherUsersProfile (3.65s)
+=== RUN   TestDepositAndWithdrawalFundingStateMachineHTTPFlow
+--- PASS: TestDepositAndWithdrawalFundingStateMachineHTTPFlow (1.21s)
+=== RUN   TestWithdrawalRejectsInsufficientFunds
+--- PASS: TestWithdrawalRejectsInsufficientFunds (1.19s)
+=== RUN   TestFundingInitiationRequiresIdempotencyKey
+--- PASS: TestFundingInitiationRequiresIdempotencyKey (1.21s)
+=== RUN   TestFundingRoutesRequireAuthenticationAndOwnership
+--- PASS: TestFundingRoutesRequireAuthenticationAndOwnership (2.39s)
+=== RUN   TestExchangeRoutesMatchingEventsToMarketData
+gc 1 @16.961s 0%: 2.0+2.4+0.59 ms clock, 65+0/4.0/0.22+19 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @16.985s 0%: 0.11+2.6+0.23 ms clock, 3.5+0/4.2/0.11+7.6 ms cpu, 6->6->5 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @17.020s 0%: 0.28+1.0+0.013 ms clock, 9.0+0.031/5.0/0.73+0.41 ms cpu, 11->11->10 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestExchangeRoutesMatchingEventsToMarketData (1.30s)
+=== RUN   TestMarketSnapshotRejectsInvalidDepth
+gc 4 @17.088s 0%: 0.11+2.0+0.42 ms clock, 3.5+0/6.1/0.19+13 ms cpu, 22->22->14 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestMarketSnapshotRejectsInvalidDepth (0.07s)
+=== RUN   TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder
+gc 5 @17.161s 0%: 0.10+1.4+0.44 ms clock, 3.2+0/4.7/0.74+14 ms cpu, 28->28->12 MB, 29 MB goal, 0 MB stacks, 0 MB globals, 32 P
+time="2026-12-03T16:15:03+08:00" level=info msg="order canceled" orderID=386792437764325376 released=200000000 userID=1
+--- PASS: TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder (1.28s)
+=== RUN   TestOrderRejectsMismatchedAuthenticatedUser
+gc 6 @18.404s 0%: 0.14+5.7+0.066 ms clock, 4.7+0/4.1/0.19+2.1 ms cpu, 24->24->9 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @18.448s 0%: 0.13+1.2+0.25 ms clock, 4.3+0/5.2/0.71+8.2 ms cpu, 19->19->12 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestOrderRejectsMismatchedAuthenticatedUser (2.50s)
+=== RUN   TestLimitOrderRejectsInsufficientFrozenFunds
+gc 8 @20.907s 0%: 0.11+5.5+0.026 ms clock, 3.6+0/3.0/0.027+0.84 ms cpu, 25->25->5 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @20.938s 0%: 0.10+5.4+0.053 ms clock, 3.4+0/2.9/0.30+1.6 ms cpu, 11->11->9 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 10 @22.129s 0%: 0.16+1.2+0.062 ms clock, 5.3+0.050/3.9/1.0+1.9 ms cpu, 17->18->12 MB, 18 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestLimitOrderRejectsInsufficientFrozenFunds (1.33s)
+=== RUN   TestMatchedOrdersSettleFrozenBalances
+gc 11 @22.290s 0%: 0.19+1.7+1.7 ms clock, 6.1+0/6.3/0.93+57 ms cpu, 25->25->15 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+time="2026-12-03T16:15:09+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- PASS: TestMatchedOrdersSettleFrozenBalances (2.54s)
+=== RUN   TestCancelPartiallyFilledOrderReleasesOnlyRemainder
+gc 12 @24.783s 0%: 0.12+1.8+1.1 ms clock, 3.8+0/3.7/0.61+35 ms cpu, 30->30->9 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 13 @24.937s 0%: 0.16+0.85+0.075 ms clock, 5.2+0.099/4.3/0.92+2.4 ms cpu, 19->19->12 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
+time="2026-12-03T16:15:12+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+time="2026-12-03T16:15:12+08:00" level=info msg="order canceled" orderID=386792475055882240 released=100000000 userID=1
+--- PASS: TestCancelPartiallyFilledOrderReleasesOnlyRemainder (2.52s)
+=== RUN   TestMarketOrderPartialFillChargesOnlyFilledAmount
+gc 14 @27.296s 0%: 0.12+6.3+0.10 ms clock, 3.9+0/4.4/0.33+3.2 ms cpu, 26->26->9 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 15 @27.339s 0%: 0.18+1.0+0.082 ms clock, 6.0+0/3.3/0.46+2.6 ms cpu, 18->19->12 MB, 18 MB goal, 0 MB stacks, 0 MB globals, 32 P
+time="2026-12-03T16:15:14+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- PASS: TestMarketOrderPartialFillChargesOnlyFilledAmount (2.51s)
+=== RUN   TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve
+gc 16 @29.794s 0%: 0.13+2.7+1.8 ms clock, 4.1+0/4.8/0.19+58 ms cpu, 25->25->8 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 17 @29.841s 0%: 0.10+6.1+0.072 ms clock, 3.4+0/3.5/0.64+2.3 ms cpu, 16->16->10 MB, 16 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 18 @31.483s 0%: 0.29+1.2+0.074 ms clock, 9.4+0.11/5.3/0.37+2.3 ms cpu, 19->19->12 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 32 P
+time="2026-12-03T16:15:17+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- PASS: TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve (2.54s)
+=== RUN   TestLimitFOKUnfillableReleasesReservation
+gc 19 @32.368s 0%: 0.18+2.7+1.4 ms clock, 6.0+0/6.4/0.27+45 ms cpu, 25->25->13 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 20 @34.161s 0%: 0.18+1.3+0.072 ms clock, 5.8+0.10/5.3/0.80+2.3 ms cpu, 26->26->12 MB, 27 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestLimitFOKUnfillableReleasesReservation (2.52s)
+=== RUN   TestResolvedMarketProtectionDefaultsToFivePercent
+--- PASS: TestResolvedMarketProtectionDefaultsToFivePercent (0.00s)
+=== RUN   TestSequencerHTTPStatusMapsAdmissionErrors
+--- PASS: TestSequencerHTTPStatusMapsAdmissionErrors (0.00s)
+=== RUN   TestExchangePlaceOrderWritesWALAndRecovers
+gc 21 @36.086s 0%: 0.13+2.5+0.43 ms clock, 4.4+0/6.4/1.4+13 ms cpu, 25->25->15 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 22 @37.372s 0%: 0.24+3.1+0.074 ms clock, 7.9+0/7.1/0.54+2.3 ms cpu, 29->29->14 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestExchangePlaceOrderWritesWALAndRecovers (2.55s)
+=== RUN   TestExchangeUsesSequencerAssignedTimestampInWAL
+gc 23 @38.652s 0%: 0.13+1.6+1.3 ms clock, 4.2+0.010/4.4/0.39+43 ms cpu, 28->28->10 MB, 28 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestExchangeUsesSequencerAssignedTimestampInWAL (1.28s)
+=== RUN   TestExchangeUDSIngressAppliesCommand
+gc 24 @39.901s 0%: 0.11+3.3+0.030 ms clock, 3.5+0/5.4/0.24+0.97 ms cpu, 20->20->12 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestExchangeUDSIngressAppliesCommand (1.27s)
+=== RUN   TestExchangeCancelOrderUsesCommandWAL
+gc 25 @41.175s 0%: 0.14+5.8+0.14 ms clock, 4.7+0/5.3/0.19+4.5 ms cpu, 24->24->11 MB, 25 MB goal, 0 MB stacks, 0 MB globals, 32 P
+time="2026-12-03T16:15:26+08:00" level=info msg="order canceled" orderID=386792533537075200 released=18000000000 userID=1
+--- PASS: TestExchangeCancelOrderUsesCommandWAL (1.28s)
+=== RUN   TestExchangeSnapshotTruncatesOldSegments
+gc 26 @42.456s 0%: 0.16+6.1+0.021 ms clock, 5.2+0/4.2/0.092+0.68 ms cpu, 22->22->9 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 27 @42.503s 0%: 0.15+5.4+0.086 ms clock, 4.9+0/4.2/1.2+2.7 ms cpu, 18->19->12 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestExchangeSnapshotTruncatesOldSegments (1.32s)
+=== RUN   TestExchangeRoutesMarketsIndependently
+gc 28 @43.801s 0%: 0.20+2.2+0.050 ms clock, 6.6+0.076/5.9/0.56+1.6 ms cpu, 25->27->18 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestExchangeRoutesMarketsIndependently (1.27s)
+=== RUN   TestSnapshotTruncatorUsesMinimumMarketIndex
+--- PASS: TestSnapshotTruncatorUsesMinimumMarketIndex (0.01s)
+=== RUN   TestPrivateWebSocketRequiresAuthentication
+--- PASS: TestPrivateWebSocketRequiresAuthentication (1.26s)
+=== RUN   TestPrivateWebSocketStreamsOrdersTradesAndBalances
+gc 29 @46.321s 0%: 0.13+2.6+0.83 ms clock, 4.3+0/6.5/0.16+26 ms cpu, 34->34->11 MB, 36 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 30 @46.378s 0%: 0.16+1.0+0.054 ms clock, 5.3+0.040/3.7/1.6+1.7 ms cpu, 21->21->12 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+time="2026-12-03T16:15:32+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
+--- PASS: TestPrivateWebSocketStreamsOrdersTradesAndBalances (2.49s)
+=== RUN   TestPrivateWebSocketStreamsWithdrawalStatusAndBalance
+gc 31 @48.823s 0%: 0.12+5.7+0.083 ms clock, 4.0+0/4.6/0.27+2.6 ms cpu, 25->25->11 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestPrivateWebSocketStreamsWithdrawalStatusAndBalance (1.27s)
+=== RUN   TestPrivateWebSocketTopicPermissions
+gc 32 @50.074s 0%: 0.13+2.5+0.24 ms clock, 4.2+0/5.7/0.45+7.9 ms cpu, 23->23->5 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 33 @50.113s 0%: 0.12+6.5+0.073 ms clock, 4.1+0/2.8/0.74+2.3 ms cpu, 12->12->9 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 34 @51.201s 0%: 0.16+1.1+0.068 ms clock, 5.1+0.17/5.2/1.0+2.1 ms cpu, 17->17->13 MB, 18 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestPrivateWebSocketTopicPermissions (2.47s)
+=== RUN   TestSequencerNodeID
+=== RUN   TestSequencerNodeID/default
+=== RUN   TestSequencerNodeID/valid
+=== RUN   TestSequencerNodeID/too_large
+=== RUN   TestSequencerNodeID/negative
+=== RUN   TestSequencerNodeID/not_numeric
+--- PASS: TestSequencerNodeID (0.00s)
+    --- PASS: TestSequencerNodeID/default (0.00s)
+    --- PASS: TestSequencerNodeID/valid (0.00s)
+    --- PASS: TestSequencerNodeID/too_large (0.00s)
+    --- PASS: TestSequencerNodeID/negative (0.00s)
+    --- PASS: TestSequencerNodeID/not_numeric (0.00s)
+=== RUN   TestPlaceOrderResponseSerializesOrderIDAsString
+--- PASS: TestPlaceOrderResponseSerializesOrderIDAsString (0.00s)
+=== RUN   TestUserAndAccountHTTPFlow
+--- PASS: TestUserAndAccountHTTPFlow (3.60s)
+=== RUN   TestDepositRejectsInvalidAmount
+--- PASS: TestDepositRejectsInvalidAmount (1.19s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	57.162s
+=== RUN   TestAggregatorBuildsDepthTickerAndCandle
+--- PASS: TestAggregatorBuildsDepthTickerAndCandle (0.00s)
+=== RUN   TestAggregatorIgnoresStaleEventsAndRetainsBoundedCandles
+--- PASS: TestAggregatorIgnoresStaleEventsAndRetainsBoundedCandles (0.00s)
+=== RUN   TestAggregatorPublishesDeltaAndSnapshotIsDetached
+--- PASS: TestAggregatorPublishesDeltaAndSnapshotIsDetached (0.00s)
+=== RUN   TestAggregatorDropsForSlowSubscriberWithoutBlocking
+--- PASS: TestAggregatorDropsForSlowSubscriberWithoutBlocking (0.00s)
+=== RUN   TestAggregatorSeedsRecoveredOrderbook
+--- PASS: TestAggregatorSeedsRecoveredOrderbook (0.00s)
+=== RUN   TestAggregatorRecomputesBestPricesAfterTopLevelRemoval
+--- PASS: TestAggregatorRecomputesBestPricesAfterTopLevelRemoval (0.00s)
+=== RUN   TestAggregatorUsesIndependentPerMarketLocks
+--- PASS: TestAggregatorUsesIndependentPerMarketLocks (0.00s)
+=== RUN   TestAlmostEqualHandlesLargeValues
+--- PASS: TestAlmostEqualHandlesLargeValues (0.00s)
+=== RUN   TestAggregatorMatchesOrderbookDifferential
+=== RUN   TestAggregatorMatchesOrderbookDifferential/seed-7
+gc 1 @0.113s 0%: 1.6+0.52+0.10 ms clock, 53+0/1.6/0.079+3.2 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    orderbook_differential_test.go:26: limits=1089 market_orders=531 cancels=319 trades=828 events_through=5215
+=== RUN   TestAggregatorMatchesOrderbookDifferential/seed-42
+gc 2 @0.181s 0%: 0.10+0.37+0.093 ms clock, 3.3+0.079/1.0/0.057+2.9 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.257s 0%: 0.11+0.48+0.035 ms clock, 3.6+0/1.1/0.059+1.1 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    orderbook_differential_test.go:26: limits=1085 market_orders=514 cancels=337 trades=795 events_through=5125
+=== RUN   TestAggregatorMatchesOrderbookDifferential/seed-20261203
+gc 4 @0.346s 0%: 0.14+0.75+0.076 ms clock, 4.6+0/2.6/0.41+2.4 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+    orderbook_differential_test.go:26: limits=1069 market_orders=512 cancels=352 trades=772 events_through=5058
+--- PASS: TestAggregatorMatchesOrderbookDifferential (0.40s)
+    --- PASS: TestAggregatorMatchesOrderbookDifferential/seed-7 (0.16s)
+    --- PASS: TestAggregatorMatchesOrderbookDifferential/seed-42 (0.12s)
+    --- PASS: TestAggregatorMatchesOrderbookDifferential/seed-20261203 (0.12s)
+gc === RUN   TestPriceBookOrdersBestLevelsWithoutSortingFullMap
+5 @0.410s 0%: 0.11+0.38+0.084 ms clock, 3.6+0.052/0.88/0.031+2.7 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestPriceBookOrdersBestLevelsWithoutSortingFullMap (0.00s)
+=== RUN   TestPriceBookUpdatesAndRemovesNodes
+--- PASS: TestPriceBookUpdatesAndRemovesNodes (0.00s)
+=== RUN   TestPriceBookMatchesSortedMapReference
+--- PASS: TestPriceBookMatchesSortedMapReference (0.07s)
+=== RUN   TestWebSocketSendsSnapshotThenDelta
+--- PASS: TestWebSocketSendsSnapshotThenDelta (0.00s)
+=== RUN   TestSameOriginOrLocalDevelopment
+=== RUN   TestSameOriginOrLocalDevelopment/no_origin
+=== RUN   TestSameOriginOrLocalDevelopment/same_origin
+=== RUN   TestSameOriginOrLocalDevelopment/local_frontend
+=== RUN   TestSameOriginOrLocalDevelopment/remote_frontend
+--- PASS: TestSameOriginOrLocalDevelopment (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/no_origin (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/same_origin (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/local_frontend (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/remote_frontend (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata	1.517s
+=== RUN   TestDispatcherPublishesAndAdvancesNamedCursor
+gc 1 @0.048s 0%: 1.9+1.6+0.052 ms clock, 63+0/4.6/0.12+1.6 ms cpu, 4->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestDispatcherPublishesAndAdvancesNamedCursor (0.06s)
+=== RUN   TestCodecRejectsInvalidTradeID
+--- PASS: TestCodecRejectsInvalidTradeID (0.00s)
+=== RUN   TestConsumerDoesNotRetryIdempotencyConflict
+--- PASS: TestConsumerDoesNotRetryIdempotencyConflict (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka	1.122s
+=== RUN   TestCommandCodecRoundTrip
+--- PASS: TestCommandCodecRoundTrip (0.00s)
+=== RUN   TestAppendEncodeReusesBufferWithoutChangingPayload
+--- PASS: TestAppendEncodeReusesBufferWithoutChangingPayload (0.00s)
+=== RUN   TestIngressCommandMayDeferTimestampAssignment
+--- PASS: TestIngressCommandMayDeferTimestampAssignment (0.00s)
+=== RUN   TestCommandDecodeV1AppliesDefaultOrderTerms
+--- PASS: TestCommandDecodeV1AppliesDefaultOrderTerms (0.00s)
+=== RUN   TestJournalDurableReplay
+--- PASS: TestJournalDurableReplay (0.01s)
+=== RUN   TestJournalReplaysOrderbookState
+--- PASS: TestJournalReplaysOrderbookState (0.02s)
+=== RUN   TestJournalReplayIsDeterministicForLimitMarketLifecycle
+--- PASS: TestJournalReplayIsDeterministicForLimitMarketLifecycle (0.02s)
+=== RUN   TestJournalRejectsInvalidCommandBeforeWrite
+--- PASS: TestJournalRejectsInvalidCommandBeforeWrite (0.00s)
+=== RUN   TestCommandRejectsUnsupportedOrderTerms
+--- PASS: TestCommandRejectsUnsupportedOrderTerms (0.00s)
+=== RUN   TestJournalBatchValidationWritesNothing
+--- PASS: TestJournalBatchValidationWritesNothing (0.00s)
+=== RUN   TestCommandDecodeRejectsMalformedPayload
+--- PASS: TestCommandDecodeRejectsMalformedPayload (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command	1.087s
+=== RUN   TestExclusiveDirectoryLock
+--- PASS: TestExclusiveDirectoryLock (0.01s)
+=== RUN   TestLockReleaseAllowsReacquire
+--- PASS: TestLockReleaseAllowsReacquire (0.01s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock	1.039s
+=== RUN   TestUnixSocketClientsConvergeOnGroupWriter
+--- PASS: TestUnixSocketClientsConvergeOnGroupWriter (0.06s)
+=== RUN   TestUnixSocketRejectsCorruptFrame
+gc 1 @0.073s 0%: 0.20+1.5+0.070 ms clock, 6.4+0/9.2/2.9+2.2 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestUnixSocketRejectsCorruptFrame (0.01s)
+=== RUN   TestClientRejectsOversizedPayload
+gc 2 @0.079s 1%: 0.087+2.8+0.43 ms clock, 2.8+0/1.5/0.16+13 ms cpu, 17->17->16 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestClientRejectsOversizedPayload (0.02s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest	1.125s
+=== RUN   TestEventCodecRoundTrip
+--- PASS: TestEventCodecRoundTrip (0.00s)
+=== RUN   TestEventDecodeV1AppliesDefaultOrderTerms
+--- PASS: TestEventDecodeV1AppliesDefaultOrderTerms (0.00s)
+=== RUN   TestOutboxPersistsAndResumesCursor
+--- PASS: TestOutboxPersistsAndResumesCursor (0.02s)
+=== RUN   TestNamedCursorIsIndependentFromDefaultConsumer
+--- PASS: TestNamedCursorIsIndependentFromDefaultConsumer (0.01s)
+=== RUN   TestOrderbookEventsPersistThroughOutbox
+--- PASS: TestOrderbookEventsPersistThroughOutbox (0.02s)
+=== RUN   TestOutboxHandlerFailureDoesNotAdvanceCursor
+--- PASS: TestOutboxHandlerFailureDoesNotAdvanceCursor (0.02s)
+=== RUN   TestOutboxRunProcessesNewEvents
+--- PASS: TestOutboxRunProcessesNewEvents (0.01s)
+=== RUN   TestOutboxRejectsNonSequentialAck
+--- PASS: TestOutboxRejectsNonSequentialAck (0.01s)
+=== RUN   TestOutboxRejectsCorruptCursor
+--- PASS: TestOutboxRejectsCorruptCursor (0.01s)
+=== RUN   TestOutboxDirectoryIsExclusive
+--- PASS: TestOutboxDirectoryIsExclusive (0.01s)
+=== RUN   TestOutboxConcurrentAppendsHaveUniqueIndexes
+--- PASS: TestOutboxConcurrentAppendsHaveUniqueIndexes (0.02s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox	1.156s
+=== RUN   TestStoreRoundTrip
+--- PASS: TestStoreRoundTrip (0.01s)
+=== RUN   TestSnapshotDecodeV1AppliesDefaultOrderTerms
+--- PASS: TestSnapshotDecodeV1AppliesDefaultOrderTerms (0.00s)
+=== RUN   TestStoreMissingAndCorruptSnapshot
+--- PASS: TestStoreMissingAndCorruptSnapshot (0.01s)
+=== RUN   TestSnapshotStoreDirectoryIsExclusive
+--- PASS: TestSnapshotStoreDirectoryIsExclusive (0.01s)
+=== RUN   TestManagerPeriodicCapture
+--- PASS: TestManagerPeriodicCapture (0.02s)
+=== RUN   TestRecoverSnapshotThenReplayRemainder
+--- PASS: TestRecoverSnapshotThenReplayRemainder (0.02s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot	1.096s
+=== RUN   TestWALAppendBatchAndReopen
+--- PASS: TestWALAppendBatchAndReopen (0.01s)
+=== RUN   TestWALRotatesSegmentsAndReplaysInOrder
+--- PASS: TestWALRotatesSegmentsAndReplaysInOrder (0.03s)
+=== RUN   TestWALRepairsIncompleteTail
+--- PASS: TestWALRepairsIncompleteTail (0.01s)
+=== RUN   TestWALRejectsChecksumCorruption
+--- PASS: TestWALRejectsChecksumCorruption (0.01s)
+=== RUN   TestWALIterateFrom
+--- PASS: TestWALIterateFrom (0.01s)
+=== RUN   TestWALIterateFromUsesRebuiltSparseCheckpoints
+--- PASS: TestWALIterateFromUsesRebuiltSparseCheckpoints (0.02s)
+=== RUN   TestWALTruncateBeforeKeepsTailAndIndexContinuity
+--- PASS: TestWALTruncateBeforeKeepsTailAndIndexContinuity (0.03s)
+=== RUN   TestWALTruncateAllStillContinuesIndex
+--- PASS: TestWALTruncateAllStillContinuesIndex (0.01s)
+=== RUN   TestWALRejectsCorruptBaseIndex
+--- PASS: TestWALRejectsCorruptBaseIndex (0.01s)
+=== RUN   TestWALDirectoryIsExclusive
+--- PASS: TestWALDirectoryIsExclusive (0.00s)
+=== RUN   TestWALConcurrentBatchAppendsHaveUniqueIndexes
+--- PASS: TestWALConcurrentBatchAppendsHaveUniqueIndexes (0.17s)
+=== RUN   TestGroupWriterBatchesConcurrentAppends
+gc 1 @0.330s 0%: 0.27+1.2+0.073 ms clock, 8.8+0.54/7.3/1.0+2.3 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestGroupWriterBatchesConcurrentAppends (0.02s)
+=== RUN   TestGroupWriterCanceledAppendIsNotCommitted
+--- PASS: TestGroupWriterCanceledAppendIsNotCommitted (0.00s)
+=== RUN   TestGroupWriterRejectsAppendAfterClose
+--- PASS: TestGroupWriterRejectsAppendAfterClose (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal	1.372s
+=== RUN   TestHubIsolatesUsersAndTopics
+--- PASS: TestHubIsolatesUsersAndTopics (0.00s)
+=== RUN   TestHubDisconnectsSlowSubscriber
+--- PASS: TestHubDisconnectsSlowSubscriber (0.00s)
+=== RUN   TestHubConcurrentPublishAssignsContiguousSequences
+--- PASS: TestHubConcurrentPublishAssignsContiguousSequences (0.02s)
+=== RUN   TestHubPublishDoesNotBlockAcrossUsers
+--- PASS: TestHubPublishDoesNotBlockAcrossUsers (0.00s)
+=== RUN   TestProjectorSendsTradeToBothUsersWithTheirSide
+--- PASS: TestProjectorSendsTradeToBothUsersWithTheirSide (0.00s)
+=== RUN   TestParseTopics
+--- PASS: TestParseTopics (0.00s)
+=== RUN   TestHubServeWebSocketSendsReadyThenOrder
+--- PASS: TestHubServeWebSocketSendsReadyThenOrder (0.01s)
+=== RUN   TestSameOriginOrLocalDevelopment
+=== RUN   TestSameOriginOrLocalDevelopment/no_origin
+=== RUN   TestSameOriginOrLocalDevelopment/same_origin
+=== RUN   TestSameOriginOrLocalDevelopment/local_frontend
+=== RUN   TestSameOriginOrLocalDevelopment/remote_frontend
+--- PASS: TestSameOriginOrLocalDevelopment (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/no_origin (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/same_origin (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/local_frontend (0.00s)
+    --- PASS: TestSameOriginOrLocalDevelopment/remote_frontend (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata	1.069s
+=== RUN   TestQueueCapacityAndEmpty
+--- PASS: TestQueueCapacityAndEmpty (0.00s)
+=== RUN   TestQueueCapacityOneFullAndWrap
+--- PASS: TestQueueCapacityOneFullAndWrap (0.00s)
+=== RUN   TestQueueRejectsRoundedCapacityAbovePlatformLimit
+--- PASS: TestQueueRejectsRoundedCapacityAbovePlatformLimit (0.00s)
+=== RUN   TestQueueFIFOAcrossWrap
+--- PASS: TestQueueFIFOAcrossWrap (0.00s)
+=== RUN   TestQueueDoesNotSkipReservedSlot
+--- PASS: TestQueueDoesNotSkipReservedSlot (0.00s)
+=== RUN   TestQueueReleasesPointerValuesOnPop
+--- PASS: TestQueueReleasesPointerValuesOnPop (0.00s)
+=== RUN   TestQueueOperationsDoNotAllocate
+--- PASS: TestQueueOperationsDoNotAllocate (0.00s)
+=== RUN   TestQueueWaitWakesOnEnqueue
+--- PASS: TestQueueWaitWakesOnEnqueue (0.00s)
+=== RUN   TestQueueWaitReturnsImmediatelyWhenDataIsAvailable
+--- PASS: TestQueueWaitReturnsImmediatelyWhenDataIsAvailable (0.00s)
+=== RUN   TestQueueSmallMPSC
+--- PASS: TestQueueSmallMPSC (0.00s)
+=== RUN   TestQueueConcurrentProducerConsumer
+--- PASS: TestQueueConcurrentProducerConsumer (0.78s)
+=== RUN   TestQueueDoesNotRejectWhenCapacityRemains
+--- PASS: TestQueueDoesNotRejectWhenCapacityRemains (0.03s)
+=== RUN   TestQueueConcurrentHistoryIsLinearizable
+--- PASS: TestQueueConcurrentHistoryIsLinearizable (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc	1.844s
+=== RUN   TestRingCapacityAndEmpty
+--- PASS: TestRingCapacityAndEmpty (0.00s)
+=== RUN   TestRingFIFOAcrossWrap
+--- PASS: TestRingFIFOAcrossWrap (0.00s)
+=== RUN   TestRingReleasesPointerValuesOnPop
+--- PASS: TestRingReleasesPointerValuesOnPop (0.00s)
+=== RUN   TestRingOperationsDoNotAllocate
+--- PASS: TestRingOperationsDoNotAllocate (0.00s)
+=== RUN   TestRingConcurrentProducerConsumer
+--- PASS: TestRingConcurrentProducerConsumer (0.41s)
+=== RUN   TestRingConcurrentHistoryIsLinearizable
+--- PASS: TestRingConcurrentHistoryIsLinearizable (0.01s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc	1.452s
+=== RUN   TestSequencerOrdersWALBeforeParallelMarketApply
+--- PASS: TestSequencerOrdersWALBeforeParallelMarketApply (0.02s)
+=== RUN   TestSequencerAssignsMonotonicAuthoritativeTimestamps
+gc 1 @0.032s 3%: 1.3+1.8+0.85 ms clock, 41+0/2.6/0.019+27 ms cpu, 4->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestSequencerAssignsMonotonicAuthoritativeTimestamps (0.03s)
+=== RUN   TestSequencerUDSIngressUsesCommandWAL
+--- PASS: TestSequencerUDSIngressUsesCommandWAL (0.01s)
+=== RUN   TestSequencerRejectedCommandStillAdvancesAppliedIndex
+gc 2 @0.075s 1%: 1.6+2.6+0.26 ms clock, 52+0/3.6/0.19+8.4 ms cpu, 6->6->5 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+--- PASS: TestSequencerRejectedCommandStillAdvancesAppliedIndex (0.03s)
+=== RUN   TestSequencerClosed
+--- PASS: TestSequencerClosed (0.01s)
+=== RUN   TestSequencerRejectsWhenInFlightIsFull
+--- PASS: TestSequencerRejectsWhenInFlightIsFull (0.01s)
+=== RUN   TestSequencerAcceptedCommandIgnoresCallerCancellation
+--- PASS: TestSequencerAcceptedCommandIgnoresCallerCancellation (0.01s)
+=== RUN   TestSequencerHonorsWALByteWatermark
+--- PASS: TestSequencerHonorsWALByteWatermark (0.01s)
+=== RUN   TestSequencerCloseDrainsIngressRing
+--- PASS: TestSequencerCloseDrainsIngressRing (0.01s)
+PASS
+gc 3 @0.139s 1%: 0.14+1.7+0.014 ms clock, 4.7+0/3.7/0.13+0.45 ms cpu, 10->10->6 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer	1.166s
+=== RUN   TestClientUsesAPIKeyAndChecksStatus
+--- PASS: TestClientUsesAPIKeyAndChecksStatus (0.00s)
+=== RUN   TestClientRejectsMissingCredentialsAndReturnsAPIError
+--- PASS: TestClientRejectsMissingCredentialsAndReturnsAPIError (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator	1.094s
+=== RUN   TestTradeDAOInsertsJSONEachRowBatch
+--- PASS: TestTradeDAOInsertsJSONEachRowBatch (0.01s)
+=== RUN   TestConfigFromEnvBuildsHTTPURL
+--- PASS: TestConfigFromEnvBuildsHTTPURL (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse	1.045s
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	[no test files]
+=== RUN   TestHandlersMapAndExpandEvents
+--- PASS: TestHandlersMapAndExpandEvents (0.00s)
+=== RUN   TestFromEngineMapsAggressorBid
+--- PASS: TestFromEngineMapsAggressorBid (0.00s)
+=== RUN   TestFromEngineMapsAggressorAsk
+--- PASS: TestFromEngineMapsAggressorAsk (0.00s)
+=== RUN   TestEventJSONRoundTrip
+--- PASS: TestEventJSONRoundTrip (0.00s)
+=== RUN   TestEventValidation
+=== RUN   TestEventValidation/zero_trade_id
+=== RUN   TestEventValidation/zero_user
+=== RUN   TestEventValidation/bad_side
+=== RUN   TestEventValidation/bad_price
+--- PASS: TestEventValidation (0.00s)
+    --- PASS: TestEventValidation/zero_trade_id (0.00s)
+    --- PASS: TestEventValidation/zero_user (0.00s)
+    --- PASS: TestEventValidation/bad_side (0.00s)
+    --- PASS: TestEventValidation/bad_price (0.00s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade	1.034s
+=== RUN   TestRegisterNormalizesIdentityAndHashesPassword
+--- PASS: TestRegisterNormalizesIdentityAndHashesPassword (2.51s)
+=== RUN   TestRegisterRejectsDuplicateUsernameAndEmail
+--- PASS: TestRegisterRejectsDuplicateUsernameAndEmail (3.63s)
+=== RUN   TestRejectsInvalidRegistration
+=== RUN   TestRejectsInvalidRegistration/username
+=== RUN   TestRejectsInvalidRegistration/email
+=== RUN   TestRejectsInvalidRegistration/password
+--- PASS: TestRejectsInvalidRegistration (0.00s)
+    --- PASS: TestRejectsInvalidRegistration/username (0.00s)
+    --- PASS: TestRejectsInvalidRegistration/email (0.00s)
+    --- PASS: TestRejectsInvalidRegistration/password (0.00s)
+=== RUN   TestAuthenticateRejectsFrozenUser
+--- PASS: TestAuthenticateRejectsFrozenUser (2.43s)
+=== RUN   TestConcurrentUsernameRegistrationHasSingleWinner
+--- PASS: TestConcurrentUsernameRegistrationHasSingleWinner (1.29s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user	10.886s

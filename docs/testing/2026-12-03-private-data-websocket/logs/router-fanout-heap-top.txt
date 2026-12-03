@@ -1,0 +1,22 @@
+File: eventrouter.test
+Build ID: 8706d4ec305ca4a213fcc60214a37a0c7c8436d5
+Type: alloc_space
+Time: 2026-12-03 16:15:49 CST
+Showing nodes accounting for 5782.45kB, 100% of 5782.45kB total
+Showing top 15 nodes out of 26
+      flat  flat%   sum%        cum   cum%
+ 1546.04kB 26.74% 26.74%  1546.04kB 26.74%  runtime.mallocgc
+ 1106.08kB 19.13% 45.87%  1659.12kB 28.69%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter.BenchmarkRouterFanoutBySize.func1
+  902.59kB 15.61% 61.47%  1553.21kB 26.86%  compress/flate.NewWriter (inline)
+  650.62kB 11.25% 72.73%   650.62kB 11.25%  compress/flate.(*compressor).init
+  553.04kB  9.56% 82.29%   553.04kB  9.56%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter.percentileMicros
+  512.05kB  8.86% 91.15%   512.05kB  8.86%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream.(*Queue[go.shape.struct { Sequence uint64; Market string; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).Next
+  512.02kB  8.85%   100%   512.02kB  8.85%  testing.(*B).ResetTimer
+         0     0%   100%  1553.21kB 26.86%  compress/gzip.(*Writer).Write
+         0     0%   100%   512.05kB  8.86%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter.consumeLatencies
+         0     0%   100%     1026kB 17.74%  runtime.allocm
+         0     0%   100%     1026kB 17.74%  runtime.mstart
+         0     0%   100%     1026kB 17.74%  runtime.mstart0
+         0     0%   100%     1026kB 17.74%  runtime.mstart1
+         0     0%   100%     1026kB 17.74%  runtime.newm
+         0     0%   100%  1546.04kB 26.74%  runtime.newobject

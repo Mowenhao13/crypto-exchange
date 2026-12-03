@@ -1,0 +1,25 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+	Command being timed: "go test ./internal/eventrouter -run ^$ -bench ^BenchmarkRouterFanoutBySize$/^10000_events$ -benchmem -benchtime=1x -count=1 -cpuprofile ../../docs/testing/2026-12-03-private-data-websocket/profiles/router-fanout-cpu.pprof -memprofile ../../docs/testing/2026-12-03-private-data-websocket/profiles/router-fanout-heap.pprof"
+	User time (seconds): 0.41
+	System time (seconds): 0.18
+	Percent of CPU this job got: 321%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.18
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 23904
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 9791
+	Voluntary context switches: 3272
+	Involuntary context switches: 3
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 40
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
