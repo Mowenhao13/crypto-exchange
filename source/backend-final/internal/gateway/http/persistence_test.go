@@ -27,6 +27,7 @@ func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
 		code int
 	}{
 		{sequencer.ErrOverloaded, http.StatusTooManyRequests},
+		{engine.ErrOrderPoolExhausted, http.StatusTooManyRequests},
 		{sequencer.ErrUnavailable, http.StatusServiceUnavailable},
 		{sequencer.ErrClosed, http.StatusServiceUnavailable},
 		{context.DeadlineExceeded, http.StatusGatewayTimeout},
@@ -251,6 +252,31 @@ func TestExchangeCancelOrderUsesCommandWAL(t *testing.T) {
 	}
 	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
 		t.Fatal("expected order to be canceled")
+	}
+}
+
+func TestExchangeOrderPoolExhaustionReturnsTooManyRequests(t *testing.T) {
+	t.Setenv("EXCHANGE_ORDER_POOL_CAPACITY", "1")
+	ex := newPersistedTestExchange(t, "off")
+	defer ex.Close()
+	e := echo.New()
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+
+	for i, wantStatus := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
+			"UserID": 1,
+			"Type": "LIMIT",
+			"Bid": true,
+			"Size": 1,
+			"Price": 9000,
+			"Market": "ETH"
+		}`)
+		if response.Code != wantStatus {
+			t.Fatalf("request %d status %d body %s", i+1, response.Code, response.Body.String())
+		}
+	}
+	if got := ex.orderbooks[MarketETH].ActiveOrderCount(); got != 1 {
+		t.Fatalf("active orders = %d, want 1", got)
 	}
 }
 

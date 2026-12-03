@@ -174,6 +174,20 @@ SEQUENCER_NODE_ID=0 make run
 The allowed range is `0..1023`. Order IDs are serialized as JSON strings to
 avoid loss of precision in JavaScript clients.
 
+The matching core uses one fixed-capacity `OrderPool` shard per market for GTC
+limit orders that may rest on the book. Market and IOC/FOK orders bypass the
+pool because they are terminal and do not benefit from slot reuse. The default
+is 65,536 orders per market and can be set explicitly:
+
+```sh
+EXCHANGE_ORDER_POOL_CAPACITY=65536 SEQUENCER_NODE_ID=0 make run
+```
+
+Pool exhaustion is a bounded-admission failure and returns HTTP `429`; the
+matching path never grows the pool implicitly. Keep the configured capacity
+stable across restart and WAL replay because it is part of deterministic
+admission behavior.
+
 ## Trade event persistence
 
 Trade events are persisted after local WAL/outbox durability and must not block

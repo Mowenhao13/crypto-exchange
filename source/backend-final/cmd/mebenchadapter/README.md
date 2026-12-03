@@ -6,7 +6,9 @@ This adapter exposes `internal/engine.Orderbook` to the external
 It intentionally bypasses the HTTP gateway, sequencer, WAL, Kafka, and storage
 layers. The benchmark measures the single-symbol in-memory matching core, so the
 adapter creates one `Orderbook` per benchmark process and maps the benchmark's
-integer ticks and quantities directly to the engine's numeric fields.
+integer ticks and quantities directly to the engine's numeric fields. The
+harness-provided engine capacity is used to preallocate the GTC order pool, with
+one additional slot for the in-flight incoming order.
 
 ## Build
 
@@ -22,11 +24,12 @@ The default output is `bin/mebenchadapter.so`. Pass a path to override it:
 
 ## ABI Mapping
 
-- `NEW`: `PlaceLimitOrder`, with `ioc` mapped to `TimeInForceIOC`.
+- `NEW`: `PlaceLimitOrderSpec`, with `ioc` mapped to `TimeInForceIOC`.
 - `CANCEL`: `OpenOrder` for the authoritative resting state, then
   `CancelOrderByIDAt`.
-- `MODIFY`: cancel the resting order and reinsert it at the new price and
-  quantity, preserving the benchmark order ID and losing queue priority.
+- `MODIFY`: cancel the resting order and reinsert it through
+  `PlaceLimitOrderSpec` at the new price and quantity, preserving the benchmark
+  order ID and losing queue priority.
 - `TRADE`: generated from the engine's returned `TradeEvent` values.
 - Audit queries: forwarded to `BestBidPrice`, `BestAskPrice`, and
   `DepthAtPrice`, which read the engine's actual price treap and level index.

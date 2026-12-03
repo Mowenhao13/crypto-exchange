@@ -126,13 +126,12 @@ func (j *Journal) ReplayOrderbooksFrom(start uint64, books map[string]*engine.Or
 			return fmt.Errorf("command: no orderbook for market %q at WAL index %d", cmd.Market, index)
 		}
 
-		order := cmd.Order()
 		var err error
 		switch cmd.Kind {
 		case KindPlaceLimit:
-			_, err = book.PlaceLimitOrder(cmd.Price, order)
+			_, err = book.PlaceLimitOrderSpec(cmd.Price, cmd.OrderSpec())
 		case KindPlaceMarket:
-			_, err = book.PlaceMarketOrder(order)
+			_, err = book.PlaceMarketOrderSpec(cmd.OrderSpec())
 		case KindCancel:
 			err = book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
 		default:
@@ -161,13 +160,12 @@ func (j *Journal) ReplayMarketFrom(
 		if cmd.Market != market {
 			return nil
 		}
-		order := cmd.Order()
 		var applyErr error
 		switch cmd.Kind {
 		case KindPlaceLimit:
-			_, applyErr = book.PlaceLimitOrder(cmd.Price, order)
+			_, applyErr = book.PlaceLimitOrderSpec(cmd.Price, cmd.OrderSpec())
 		case KindPlaceMarket:
-			_, applyErr = book.PlaceMarketOrder(order)
+			_, applyErr = book.PlaceMarketOrderSpec(cmd.OrderSpec())
 		case KindCancel:
 			applyErr = book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
 		default:
@@ -391,7 +389,11 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 }
 
 func (c Command) Order() *engine.Order {
-	return engine.NewOrderWithSpec(engine.OrderSpec{
+	return engine.NewOrderWithSpec(c.OrderSpec())
+}
+
+func (c Command) OrderSpec() engine.OrderSpec {
+	return engine.OrderSpec{
 		ID:              c.OrderID,
 		UserID:          c.UserID,
 		Size:            c.Size,
@@ -401,7 +403,7 @@ func (c Command) Order() *engine.Order {
 		QuantityUnit:    c.QuantityUnit,
 		TimeInForce:     c.TimeInForce,
 		ProtectionPrice: c.ProtectionPrice,
-	})
+	}
 }
 
 func orderType(kind Kind) engine.OrderType {

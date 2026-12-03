@@ -1,6 +1,6 @@
 # 撮合订单簿第一阶段设计
 
-状态：已实现，待后续核心 sequencer loop 与 WAL 接入
+状态：已实现，并已接入 Gateway、Sequencer、WAL replay 与 snapshot restore
 分支：`feat/orderbook-core`
 参考：`orderbook_design.md`、`Arena.md`、`docs/architecture/storage/memory/memory-design.md`
 
@@ -17,7 +17,8 @@
 - 撤单、部分成交、完全成交和重复订单校验。
 - 订单增删不再依赖排序，价格档位有稳定索引。
 - 买卖总量、活动订单索引均为 O(1) 更新。
-- 对 `Order` 提供可对照的线程受限预分配池和 `sync.Pool` 实现。
+- 对 `Order` 提供可对照的线程受限预分配池和 `sync.Pool` 实现，并将自定义池
+  接入生产订单生命周期。
 - 给强制 GC 下的分配率、p99/p999、RSS、缺页和缓存计数器留出可重复测试入口。
 
 本阶段不包含：
@@ -60,7 +61,8 @@ FIFO head order -> partial/full fill -> remove empty level
 3. 价格档位中订单仅通过双向链表增删，链表顺序严格等于接收顺序。
 4. `orders` 只索引仍可撤的剩余订单，完全成交和撤单后立即移除。
 5. 一个价格档位变空时，必须同时删除 map 索引和 treap 节点。
-6. `Match` 中的订单指针在成交回报被下游消费前不能被对象池复用。
+6. `Order` 只有在成交回报和事件已完成值快照后才能进入对象池；持久化与下游
+   队列不得持有内部 `*Order`。
 7. 活动订单 ID 必须由 `OrderIDSequencer` 分配，且在当前订单簿内唯一。
 8. 当前浮点价格只适用于教学 demo，不构成金融级金额模型。
 
@@ -180,6 +182,14 @@ tradeSize  = min(incoming.Size, resting.Size)
 - shard 头尾加入 cache-line padding，避免不同 worker 写相邻 `top` 造成 false sharing。
 - `Release` 会清理 `Limit` 和链表引用，防止复用对象持有旧订单簿引用。
 - shard 耗尽时返回 `nil`，由上层决定拒绝流量或进入受控扩容；不在热点路径偷偷分配。
+- 生产环境每个交易对的 `Orderbook` 独占一个 shard，容量由
+  `EXCHANGE_ORDER_POOL_CAPACITY` 配置，默认每市场 65,536。
+- Gateway、市场 worker 和 WAL replay 通过 `PlaceLimitOrderSpec` /
+  `PlaceMarketOrderSpec` 进入撮合；snapshot restore 也在同一池中重建活动订单。
+- 只有可能挂单的 GTC incoming limit order 从池获取。市价单和 IOC/FOK 永远不会
+  留在订单簿，生产路径直接构造，避免池管理成本高于可栈分配对象成本。
+- 所有生产 GTC maker 在进入订单簿时都来自该池，因此成交和撤单后可归还。
+- 池耗尽返回 `ErrOrderPoolExhausted`，Gateway 映射为 HTTP 429，不隐式扩容。
 
 该池的无锁性来自“线程受限”，适合 single-writer sequencer 热路径。不能把同一个
 shard 直接暴露给多个撮合消费者，也不应为了跨 goroutine 归还而把核心池改成 MPMC。
@@ -231,9 +241,16 @@ MPMC 池允许任意多个消费者同时取得对象，若把它放在撮合或
 
 ### 5.4 生命周期
 
-撮合结果 `Match` 保存 maker/incoming 指针。池化订单不能在撮合函数返回后立刻归还，
-否则下游尚未读取 `ID`、`UserID` 和成交数量时对象已被覆盖。当前阶段先分别验证池，
-后续由事件消费完成点或明确的 `OrderLease` 结束点统一归还。
+事件 DTO 只保存 `OrderSnapshot` 值，不保存内部 `*Order`。因此归还边界如下：
+
+- 完全成交 maker 在从 FIFO 链表、价格档位和活动订单索引移除后归还。
+- 完全成交、IOC 过期、FOK 失败、市价单结束或校验失败的 incoming order 在撮合
+  调用结束前归还。
+- 撤单在状态、成交量和索引全部更新并发布值快照后归还。
+- 仍挂在订单簿上的活动限价单继续占用池槽，不提前复用。
+
+归还发生在订单簿写锁内，线性化点仍是订单簿状态变更本身；对象复用不改变命令排序、
+匹配结果或可见事件顺序。生产池容量属于撮合配置，重启和 replay 时必须保持一致。
 
 ### 5.5 相关库评估
 
@@ -440,7 +457,8 @@ Go runtime GC；它只能降低池对象造成的分配和扫描压力。生产�
 - `Trades` 仍为无界内存切片，生产环境需要环形事件缓冲区或异步 outbox。
 - `[]Match` 仍按成交数量分配，后续应使用可复用撮合事件批次。
 - `float64` 价格/数量存在精度风险，后续切换定点整数。
-- 自定义池目前要求显式 shard ownership 和显式归还。
+- 自定义池要求显式 shard ownership 和显式归还；生产路径已接入，原有直接传入
+  `*Order` 的测试/调试接口仍由调用方管理生命周期。
 - 跨 goroutine 归还尚未实现；下一阶段使用 bounded MPSC 回收到 sequencer，禁止
   MPMC 多消费者直接复用订单。
 - 价格档位使用期望 O(log N) 的 treap，后续应增加随机化顺序、长时间 soak test 和

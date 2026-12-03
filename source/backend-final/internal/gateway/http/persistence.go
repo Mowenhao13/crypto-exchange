@@ -32,6 +32,7 @@ import (
 const (
 	eventQueueCapacity           = 4_096
 	downstreamEventQueueCapacity = 4_096
+	defaultOrderPoolCapacity     = 65_536
 	defaultSnapshotPeriod        = time.Hour
 )
 
@@ -69,6 +70,10 @@ func openExchangeRuntime(
 	if err != nil {
 		return nil, nil, err
 	}
+	orderPoolCapacity, err := exchangeOrderPoolCapacity()
+	if err != nil {
+		return nil, nil, err
+	}
 	journal, err := command.Open(filepath.Join(dataDir, "wal", "commands"), walOptions)
 	if err != nil {
 		return nil, nil, err
@@ -97,7 +102,10 @@ func openExchangeRuntime(
 		privateProjector = privatedata.NewProjector(privateData)
 	}
 	for _, market := range []Market{MarketETH, MarketBTC} {
-		book := engine.NewOrderbook()
+		book := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
+			KeepTrades:        true,
+			OrderPoolCapacity: orderPoolCapacity,
+		})
 		store, err := snapshotstore.NewStore(filepath.Join(dataDir, "snapshots", marketDir(market)))
 		if err != nil {
 			return nil, nil, err
@@ -636,6 +644,21 @@ func exchangeWALOptions() (wal.Options, error) {
 	return wal.Options{MaxSegmentBytes: size}, nil
 }
 
+func exchangeOrderPoolCapacity() (int, error) {
+	value := os.Getenv("EXCHANGE_ORDER_POOL_CAPACITY")
+	if value == "" {
+		return defaultOrderPoolCapacity, nil
+	}
+	capacity, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("gateway: parse EXCHANGE_ORDER_POOL_CAPACITY: %w", err)
+	}
+	if capacity <= 0 {
+		return 0, fmt.Errorf("gateway: EXCHANGE_ORDER_POOL_CAPACITY must be positive")
+	}
+	return capacity, nil
+}
+
 func marketDir(market Market) string {
 	return strings.ReplaceAll(strings.ToLower(string(market)), "/", "_")
 }
@@ -643,6 +666,8 @@ func marketDir(market Market) string {
 func sequencerHTTPStatus(err error) int {
 	switch {
 	case errors.Is(err, sequencer.ErrOverloaded):
+		return http.StatusTooManyRequests
+	case errors.Is(err, engine.ErrOrderPoolExhausted):
 		return http.StatusTooManyRequests
 	case errors.Is(err, sequencer.ErrClosed), errors.Is(err, sequencer.ErrUnavailable):
 		return http.StatusServiceUnavailable
@@ -674,13 +699,12 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if cmd.Kind == command.KindPlaceMarket {
 		orderType = MarketOrder
 	}
-	order := cmd.Order()
 	reservationID, err := ex.reserveOrderFunds(
 		ctx,
 		Market(cmd.Market),
 		orderType,
 		cmd.Price,
-		order,
+		cmd.OrderSpec(),
 		book,
 	)
 	if err != nil {

@@ -668,7 +668,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 			}
 		}
 	}
-	order := engine.NewOrderWithSpec(engine.OrderSpec{
+	orderSpec := engine.OrderSpec{
 		ID:              orderID,
 		UserID:          placeOrderData.UserID,
 		Size:            placeOrderData.Size,
@@ -677,14 +677,14 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		QuantityUnit:    quantityUnit,
 		TimeInForce:     timeInForce,
 		ProtectionPrice: protectionPrice,
-	})
+	}
 
 	reservationID, err := ex.reserveOrderFunds(
 		c.Request().Context(),
 		market,
 		placeOrderData.Type,
 		placeOrderData.Price,
-		order,
+		orderSpec,
 		orderbook,
 	)
 	if err != nil {

@@ -41,6 +41,40 @@ func TestSequencerNodeID(t *testing.T) {
 	}
 }
 
+func TestExchangeOrderPoolCapacity(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    int
+		wantErr bool
+	}{
+		{name: "default", value: "", want: defaultOrderPoolCapacity},
+		{name: "valid", value: "1024", want: 1024},
+		{name: "zero", value: "0", wantErr: true},
+		{name: "negative", value: "-1", wantErr: true},
+		{name: "not numeric", value: "orders", wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("EXCHANGE_ORDER_POOL_CAPACITY", test.value)
+			got, err := exchangeOrderPoolCapacity()
+			if test.wantErr {
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("got %d, want %d", got, test.want)
+			}
+		})
+	}
+}
+
 func TestPlaceOrderResponseSerializesOrderIDAsString(t *testing.T) {
 	response := PlaceOrderResponse{OrderID: engine.OrderID(1_234_567)}
 	data, err := json.Marshal(response)
