@@ -132,6 +132,7 @@ V1 快照会遍历并排序全部价格 map，复杂度为 `O(P log P)`。V2 与
 - 全量 `go test -race ./...`。
 - router 独立队列和 fan-out 顺序测试。
 - 不同市场锁互不阻塞测试。
+- 使用同一随机订单/撤单/成交事件流，对真实 `Orderbook` 聚合盘口和 `Aggregator` 快照做逐事件差分测试。
 - 1k、10k、100k 事件吞吐、分配、p50/p99 延迟。
 - CPU、heap profile、GC 轨迹和最大 RSS。
 - 与 V1 的吞吐、分配和快照耗时分档对比。
