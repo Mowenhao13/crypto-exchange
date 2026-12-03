@@ -1,0 +1,19 @@
+File: mebenchadapter.so
+Build ID: 29b6241098a7b617b60160173bfb10e3c42c60c8
+Type: alloc_space
+Time: 2026-12-03 00:49:23 CST
+Showing nodes accounting for 250.13MB, 99.34% of 251.78MB total
+Dropped 8 nodes (cum <= 1.26MB)
+      flat  flat%   sum%        cum   cum%
+  142.52MB 56.60% 56.60%   142.52MB 56.60%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewOrderWithSpec
+   51.50MB 20.46% 77.06%    51.50MB 20.46%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewLimit (inline)
+   48.10MB 19.10% 96.16%    48.10MB 19.10%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).applyMatch
+    7.50MB  2.98% 99.14%    55.60MB 22.08%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).match
+    0.51MB   0.2% 99.34%   107.61MB 42.74%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0% 99.34%   250.13MB 99.34%  _cgoexp_a563128db98c_engine_on_batch
+         0     0% 99.34%   250.13MB 99.34%  main.engine_on_batch
+         0     0% 99.34%       36MB 14.30%  main.handleModify
+         0     0% 99.34%   214.12MB 85.04%  main.handleNewOrder
+         0     0% 99.34%   251.28MB 99.80%  runtime.cgocallback
+         0     0% 99.34%   251.28MB 99.80%  runtime.cgocallbackg
+         0     0% 99.34%   251.28MB 99.80%  runtime.cgocallbackg1

@@ -1,0 +1,6 @@
+$ go vet ./...
+cmd/mebenchadapter/main.go:163:28: possible misuse of unsafe.Pointer
+
+Resolution:
+The adapter batch walker was changed from uintptr pointer arithmetic to
+unsafe.Add. The final go vet run is recorded in go-vet-final.log and passes.

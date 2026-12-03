@@ -1,0 +1,30 @@
+static:
+  perf_runs=10 median=2.381150 mean=2.380961 stdev=0.035221 min=2.305404 max=2.444635
+  timed_wall_s median=0.838291 min=0.816522 max=0.865834
+  excluded_frac max=0.000227
+  audit_wall_s=0.831803 audit_checks=192 mismatches=0 verdict=VALID
+  threads_after_init=['8'] threads_after_run=['10', '8', '9']
+normal:
+  perf_runs=10 median=1.855507 mean=1.830373 stdev=0.072352 min=1.627287 max=1.894018
+  timed_wall_s median=1.075769 min=1.053895 max=1.226641
+  excluded_frac max=0.000170
+  audit_wall_s=1.086465 audit_checks=192 mismatches=0 verdict=VALID
+  threads_after_init=['8'] threads_after_run=['10', '11']
+swing-25:
+  perf_runs=10 median=1.798791 mean=1.804026 stdev=0.022354 min=1.764925 max=1.833484
+  timed_wall_s median=1.109692 min=1.088691 max=1.130981
+  excluded_frac max=0.000197
+  audit_wall_s=1.123731 audit_checks=192 mismatches=0 verdict=VALID
+  threads_after_init=['8'] threads_after_run=['10']
+swing-40:
+  perf_runs=10 median=1.856553 mean=1.847010 stdev=0.032834 min=1.772319 max=1.887978
+  timed_wall_s median=1.075166 min=1.057267 max=1.126263
+  excluded_frac max=0.000171
+  audit_wall_s=1.053258 audit_checks=192 mismatches=0 verdict=VALID
+  threads_after_init=['8', '9'] threads_after_run=['10', '11', '9']
+flash-crash:
+  perf_runs=10 median=1.973588 mean=1.970748 stdev=0.026305 min=1.921147 max=2.008617
+  timed_wall_s median=1.011405 min=0.993767 max=1.039013
+  excluded_frac max=0.000176
+  audit_wall_s=1.023680 audit_checks=192 mismatches=0 verdict=VALID
+  threads_after_init=['8'] threads_after_run=['10', '9']

@@ -1,0 +1,39 @@
+File: mebenchadapter.so
+Build ID: 29b6241098a7b617b60160173bfb10e3c42c60c8
+Type: inuse_space
+Time: 2026-12-03 00:49:00 CST
+Showing nodes accounting for 13955.44kB, 100% of 13955.44kB total
+      flat  flat%   sum%        cum   cum%
+   10192kB 73.03% 73.03%    10192kB 73.03%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).applyMatch
+ 1546.04kB 11.08% 84.11%  1546.04kB 11.08%  runtime.mallocgc
+ 1184.27kB  8.49% 92.60%  1184.27kB  8.49%  runtime/pprof.StartCPUProfile
+  521.05kB  3.73% 96.33% 10713.05kB 76.77%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+  512.08kB  3.67%   100%   512.08kB  3.67%  compress/gzip.NewWriterLevel
+         0     0%   100%  1184.27kB  8.49%  _cgoexp_a563128db98c_engine_init
+         0     0%   100% 10713.05kB 76.77%  _cgoexp_a563128db98c_engine_on_batch
+         0     0%   100%    10192kB 73.03%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).match
+         0     0%   100%  1184.27kB  8.49%  main.engine_init
+         0     0%   100% 10713.05kB 76.77%  main.engine_on_batch
+         0     0%   100% 10713.05kB 76.77%  main.handleNewOrder
+         0     0%   100%  1184.27kB  8.49%  main.startProfiling
+         0     0%   100%     1026kB  7.35%  runtime.allocm
+         0     0%   100% 11897.33kB 85.25%  runtime.cgocallback
+         0     0%   100% 11897.33kB 85.25%  runtime.cgocallbackg
+         0     0%   100% 11897.33kB 85.25%  runtime.cgocallbackg1
+         0     0%   100%      513kB  3.68%  runtime.mstart
+         0     0%   100%      513kB  3.68%  runtime.mstart0
+         0     0%   100%      513kB  3.68%  runtime.mstart1
+         0     0%   100%      513kB  3.68%  runtime.newextram
+         0     0%   100%      513kB  3.68%  runtime.newm
+         0     0%   100%  1546.04kB 11.08%  runtime.newobject
+         0     0%   100%      513kB  3.68%  runtime.oneNewExtraM
+         0     0%   100%   520.04kB  3.73%  runtime.procresize
+         0     0%   100%      513kB  3.68%  runtime.resetspinning
+         0     0%   100%   520.04kB  3.73%  runtime.rt0_go
+         0     0%   100%   520.04kB  3.73%  runtime.schedinit
+         0     0%   100%      513kB  3.68%  runtime.schedule
+         0     0%   100%      513kB  3.68%  runtime.startm
+         0     0%   100%      513kB  3.68%  runtime.systemstack
+         0     0%   100%      513kB  3.68%  runtime.wakep
+         0     0%   100%   512.08kB  3.67%  runtime/pprof.newProfileBuilder
+         0     0%   100%   512.08kB  3.67%  runtime/pprof.profileWriter

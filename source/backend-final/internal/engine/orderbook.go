@@ -589,10 +589,11 @@ type Orderbook struct {
 	bids  priceTree
 	rules MarketRules
 
-	askLimits map[float64]*Limit
-	bidLimits map[float64]*Limit
-	orders    map[OrderID]*Order
-	trades    []TradeEvent
+	askLimits  map[float64]*Limit
+	bidLimits  map[float64]*Limit
+	orders     map[OrderID]*Order
+	trades     []TradeEvent
+	keepTrades bool
 
 	askVolume float64
 	bidVolume float64
@@ -603,13 +604,21 @@ type Orderbook struct {
 }
 
 func NewOrderbook() *Orderbook {
+	return NewOrderbookWithTradeHistory(true)
+}
+
+// NewOrderbookWithTradeHistory configures whether TradesSnapshot retains the
+// full execution history. Live deployments that already publish every trade
+// event should disable this retention to avoid an unbounded in-memory archive.
+func NewOrderbookWithTradeHistory(keepTrades bool) *Orderbook {
 	return &Orderbook{
-		asks:      priceTree{},
-		bids:      priceTree{bid: true},
-		rules:     DefaultMarketRules(),
-		askLimits: make(map[float64]*Limit),
-		bidLimits: make(map[float64]*Limit),
-		orders:    make(map[OrderID]*Order),
+		asks:       priceTree{},
+		bids:       priceTree{bid: true},
+		rules:      DefaultMarketRules(),
+		askLimits:  make(map[float64]*Limit),
+		bidLimits:  make(map[float64]*Limit),
+		orders:     make(map[OrderID]*Order),
+		keepTrades: keepTrades,
 	}
 }
 
@@ -986,7 +995,9 @@ func (ob *Orderbook) applyMatch(
 		trade.AskOrder = snapshotOrder(incoming)
 		trade.BidOrder = snapshotOrder(maker)
 	}
-	ob.trades = append(ob.trades, trade)
+	if ob.keepTrades {
+		ob.trades = append(ob.trades, trade)
+	}
 	ob.publishTrade(trade)
 	ob.emitOrderState(maker, matchPrice, maker.Status, timestamp)
 	return trade
@@ -1166,6 +1177,42 @@ func (ob *Orderbook) AskTotalVolume() float64 {
 	ob.mu.RLock()
 	defer ob.mu.RUnlock()
 	return ob.askVolume
+}
+
+// BestBidPrice returns the highest resting bid without materializing the book.
+func (ob *Orderbook) BestBidPrice() (float64, bool) {
+	ob.mu.RLock()
+	defer ob.mu.RUnlock()
+
+	limit := ob.bids.best()
+	if limit == nil {
+		return 0, false
+	}
+	return limit.Price, true
+}
+
+// BestAskPrice returns the lowest resting ask without materializing the book.
+func (ob *Orderbook) BestAskPrice() (float64, bool) {
+	ob.mu.RLock()
+	defer ob.mu.RUnlock()
+
+	limit := ob.asks.best()
+	if limit == nil {
+		return 0, false
+	}
+	return limit.Price, true
+}
+
+// DepthAtPrice returns the aggregated resting quantity at one price level.
+func (ob *Orderbook) DepthAtPrice(price float64, bid bool) float64 {
+	ob.mu.RLock()
+	defer ob.mu.RUnlock()
+
+	limit := ob.limit(bid, price)
+	if limit == nil {
+		return 0
+	}
+	return limit.TotalVolume
 }
 
 func (ob *Orderbook) Asks() []BookLevel {

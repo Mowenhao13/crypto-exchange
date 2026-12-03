@@ -1,0 +1,732 @@
+gc 1 @0.025s 1%: 0.72+0.64+0.086 ms clock, 23+0/1.8/0.19+2.7 ms cpu, 3->4->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.038s 1%: 0.36+1.3+0.18 ms clock, 11+1.6/3.2/0.085+6.0 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.041s 3%: 0.43+1.1+0.36 ms clock, 14+1.0/2.2/0+11 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.044s 4%: 0.35+1.5+0.53 ms clock, 11+0.45/2.8/0.050+17 ms cpu, 3->4->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.047s 5%: 0.50+1.4+0.54 ms clock, 16+0.80/2.8/0+17 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.050s 6%: 0.58+1.1+0.39 ms clock, 18+0.41/2.8/0.040+12 ms cpu, 3->5->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @0.053s 7%: 0.54+1.1+0.15 ms clock, 17+0.97/3.1/0.081+4.8 ms cpu, 3->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 8 @0.055s 7%: 0.38+0.93+0.24 ms clock, 12+1.3/3.2/0.024+7.8 ms cpu, 4->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 9 @0.058s 8%: 0.52+1.1+0.024 ms clock, 16+1.8/3.0/0.098+0.78 ms cpu, 4->5->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 10 @0.060s 8%: 0.64+1.2+0.091 ms clock, 20+0.71/3.9/0.032+2.9 ms cpu, 4->6->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 11 @0.063s 9%: 0.23+1.7+0.37 ms clock, 7.4+0.62/3.8/0.037+12 ms cpu, 4->6->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 12 @0.067s 9%: 0.34+1.2+0.31 ms clock, 11+0.33/3.6/0.24+10 ms cpu, 4->6->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 13 @0.078s 8%: 0.12+1.0+0.026 ms clock, 4.1+0/3.8/0.47+0.84 ms cpu, 4->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 14 @0.087s 8%: 0.22+1.9+0.026 ms clock, 7.1+1.9/6.0/0+0.83 ms cpu, 4->7->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 15 @0.091s 8%: 0.43+9.4+0.29 ms clock, 13+8.3/9.0/0.043+9.5 ms cpu, 5->10->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 16 @0.105s 8%: 0.98+4.4+0.64 ms clock, 31+4.5/12/0+20 ms cpu, 8->11->5 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 17 @0.112s 8%: 0.78+3.3+0.34 ms clock, 25+3.1/8.3/0+11 ms cpu, 9->10->5 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 18 @0.132s 7%: 0.11+1.6+0.066 ms clock, 3.5+0.064/8.1/3.9+2.1 ms cpu, 10->10->6 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 19 @0.155s 6%: 0.10+1.8+0.066 ms clock, 3.3+0/10/3.4+2.1 ms cpu, 11->11->7 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 20 @0.185s 6%: 0.32+3.0+0.018 ms clock, 10+2.3/16/0.30+0.60 ms cpu, 12->15->9 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 21 @0.193s 6%: 0.23+2.9+0.10 ms clock, 7.5+0.28/14/2.6+3.3 ms cpu, 16->18->9 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc
+gc 1 @0.004s 4%: 0.63+1.2+0.084 ms clock, 20+0/4.1/0.56+2.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 22 @0.214s 5%: 0.13+2.4+0.032 ms clock, 4.4+0/13/5.9+1.0 ms cpu, 16->16->8 MB, 18 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 23 @0.239s 5%: 0.26+3.0+0.27 ms clock, 8.5+0.17/13/2.8+8.7 ms cpu, 13->18->10 MB, 16 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 24 @0.246s 5%: 0.32+3.3+0.41 ms clock, 10+0.13/14/2.5+13 ms cpu, 18->21->10 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 25 @0.254s 5%: 0.35+3.3+0.12 ms clock, 11+0.68/14/2.3+4.0 ms cpu, 18->21->10 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 26 @0.264s 6%: 0.61+4.0+0.22 ms clock, 19+3.9/18/0.93+7.2 ms cpu, 18->22->11 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 27 @0.273s 6%: 0.38+6.5+0.30 ms clock, 12+1.8/16/1.1+9.8 ms cpu, 20->29->16 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc
+gc 1 @0.004s 4%: 0.96+1.4+0.018 ms clock, 31+0.005/5.3/0.64+0.60 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 28 @0.286s 6%: 0.44+3.7+0.23 ms clock, 14+1.0/21/0.98+7.6 ms cpu, 28->32->12 MB, 33 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 29 @0.308s 6%: 0.64+6.5+0.15 ms clock, 20+0.33/20/0.27+4.8 ms cpu, 21->24->12 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody
+gc 1 @0.003s 6%: 0.95+1.5+0.10 ms clock, 30+0/5.9/0.22+3.3 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.044s 1%: 0.88+3.9+0.068 ms clock, 28+0/4.4/2.5+2.1 ms cpu, 7->8->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture_test [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture.test]
+gc 1 @0.005s 8%: 1.4+3.3+0.026 ms clock, 45+0.006/6.6/0.79+0.86 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.029s 3%: 0.57+3.2+0.13 ms clock, 18+0/5.8/1.4+4.1 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody
+gc 1 @0.009s 2%: 0.68+1.4+0.099 ms clock, 21+0/4.8/0.49+3.1 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture_test
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture_test]
+gc 1 @0.012s 2%: 1.0+1.0+0.057 ms clock, 34+0/4.2/0.23+1.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock
+gc 1 @0.004s 4%: 0.62+2.4+0.15 ms clock, 20+0/4.7/0.079+4.8 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.030s 1%: 0.79+0.95+0.083 ms clock, 25+0/3.5/3.4+2.6 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.064s 1%: 0.11+2.2+0.10 ms clock, 3.7+0/10/1.1+3.3 ms cpu, 12->12->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user
+gc 1 @0.005s 3%: 1.1+3.4+0.12 ms clock, 35+0.005/5.1/0.21+4.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.028s 2%: 0.12+1.3+0.067 ms clock, 4.1+0.32/4.9/0.85+2.1 ms cpu, 7->7->4 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.070s 1%: 0.14+3.1+0.11 ms clock, 4.5+0.086/6.8/0.70+3.7 ms cpu, 8->8->5 MB, 10 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 30 @0.389s 5%: 0.18+3.9+0.019 ms clock, 5.8+0.080/19/5.5+0.61 ms cpu, 22->22->10 MB, 25 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody.test]
+gc 1 @0.004s 5%: 0.73+1.7+0.11 ms clock, 23+0/5.4/0.14+3.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.026s 2%: 0.15+1.6+0.078 ms clock, 4.8+0.11/5.5/1.6+2.5 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture.test
+gc 1 @0.003s 5%: 0.80+1.3+0.033 ms clock, 25+0/4.9/0.084+1.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.022s 2%: 0.11+1.7+0.055 ms clock, 3.5+0/6.5/0.56+1.7 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user
+gc 1 @0.008s 5%: 0.66+1.2+0.28 ms clock, 21+0/4.7/0.015+9.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock
+gc 1 @0.009s 2%: 0.72+1.0+0.036 ms clock, 23+0/4.8/0.45+1.1 ms cpu, 4->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.022s 2%: 0.14+2.4+0.091 ms clock, 4.5+0.12/5.6/0.50+2.9 ms cpu, 6->7->4 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest
+gc 1 @0.006s 3%: 0.82+1.7+0.072 ms clock, 26+0/5.6/0.039+2.3 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.027s 1%: 1.1+1.2+0.041 ms clock, 37+0/5.2/0.23+1.3 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.061s 1%: 2.9+0.45+0.063 ms clock, 95+0/10/0.069+2.0 ms cpu, 9->9->6 MB, 10 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody]
+gc 1 @0.012s 2%: 1.1+3.0+0.10 ms clock, 35+0/4.8/0.24+3.3 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.test]
+gc 1 @0.005s 6%: 1.3+1.1+0.017 ms clock, 44+0.054/3.9/1.1+0.56 ms cpu, 3->3->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.026s 2%: 0.089+1.2+0.11 ms clock, 2.8+0.21/4.1/1.3+3.7 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.079s 1%: 0.32+2.9+0.070 ms clock, 10+0/9.0/0.11+2.2 ms cpu, 9->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest
+gc 1 @0.010s 3%: 1.0+1.4+0.13 ms clock, 34+0/5.3/0.16+4.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.020s 3%: 0.13+1.4+0.087 ms clock, 4.3+0/6.1/0.92+2.7 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock.test]
+gc 1 @0.004s 5%: 0.88+1.4+0.13 ms clock, 28+0/4.6/0.60+4.4 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.021s 3%: 1.0+0.74+0.039 ms clock, 34+0/6.3/1.9+1.2 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.051s 2%: 0.13+2.8+0.13 ms clock, 4.3+0/10/0.19+4.3 ms cpu, 12->12->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody.test
+gc 1 @0.005s 4%: 1.0+1.5+0.12 ms clock, 33+0/4.8/0.69+3.8 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.025s 2%: 0.097+1.4+0.064 ms clock, 3.1+0.22/6.4/0.75+2.0 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc]
+gc 1 @0.008s 3%: 0.76+0.94+0.11 ms clock, 24+0/3.2/0.48+3.6 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.028s 2%: 0.15+3.0+0.11 ms clock, 4.9+0/12/1.7+3.6 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.test
+gc 1 @0.004s 5%: 0.97+1.3+0.098 ms clock, 31+0/4.8/0.013+3.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.021s 3%: 0.087+1.3+0.062 ms clock, 2.8+0.10/6.4/1.4+1.9 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account
+gc 1 @0.005s 5%: 1.0+1.5+0.23 ms clock, 32+0/4.4/0.36+7.4 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.025s 2%: 0.83+1.0+0.075 ms clock, 26+0/3.2/2.0+2.4 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.056s 1%: 0.14+2.0+0.060 ms clock, 4.6+0.30/6.3/1.4+1.9 ms cpu, 8->8->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.130s 1%: 0.14+2.8+0.067 ms clock, 4.5+0.26/10/0.21+2.1 ms cpu, 11->12->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user.test]
+gc 1 @0.004s 19%: 2.2+1.7+0.11 ms clock, 73+0/5.3/0.20+3.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.025s 7%: 0.14+1.3+0.028 ms clock, 4.7+0.22/4.5/0.25+0.90 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.082s 2%: 0.63+2.7+0.047 ms clock, 20+0/10/0.45+1.5 ms cpu, 9->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account
+gc 1 @0.011s 2%: 1.0+1.0+0.084 ms clock, 32+0/4.2/0.60+2.7 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.021s 2%: 0.094+1.4+0.092 ms clock, 3.0+0.25/5.5/0.90+2.9 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock]
+gc 1 @0.010s 2%: 0.54+1.3+0.043 ms clock, 17+0/4.3/1.0+1.4 ms cpu, 4->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.027s 2%: 0.12+1.7+0.073 ms clock, 3.9+0.28/5.7/0.66+2.3 ms cpu, 6->7->4 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.052s 1%: 0.22+2.9+0.087 ms clock, 7.1+0/9.5/0.49+2.8 ms cpu, 9->9->6 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock.test
+gc 1 @0.004s 5%: 0.71+1.6+0.10 ms clock, 22+0/5.6/0.16+3.2 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.027s 2%: 0.10+1.8+0.097 ms clock, 3.3+0.32/6.8/1.2+3.1 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc.test]
+gc 1 @0.004s 5%: 1.0+1.9+0.17 ms clock, 33+0/5.2/0+5.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.035s 1%: 0.10+2.0+0.048 ms clock, 3.2+0.12/5.0/0+1.5 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.063s 1%: 0.13+2.5+0.084 ms clock, 4.2+0.10/8.1/1.7+2.7 ms cpu, 9->9->5 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.142s 1%: 0.43+2.2+0.053 ms clock, 14+0/11/2.0+1.6 ms cpu, 12->12->7 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user]
+gc 1 @0.012s 3%: 1.1+1.0+0.16 ms clock, 36+0/4.9/0.62+5.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.024s 3%: 0.26+1.7+0.090 ms clock, 8.3+0/6.9/0.54+2.8 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth
+gc 1 @0.004s 5%: 1.0+1.8+0.091 ms clock, 32+0/5.2/0.14+2.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.030s 2%: 0.10+2.2+0.10 ms clock, 3.3+0.17/4.9/1.6+3.2 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.078s 1%: 1.5+4.8+0.081 ms clock, 49+0/19/1.4+2.5 ms cpu, 9->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.180s 1%: 0.30+3.8+0.024 ms clock, 9.7+0.011/12/0.51+0.77 ms cpu, 13->14->7 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user.test
+gc 1 @0.006s 3%: 1.1+1.1+0.062 ms clock, 36+0/4.6/0.88+1.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.023s 2%: 0.086+2.2+0.079 ms clock, 2.7+0.20/7.1/0.84+2.5 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc]
+gc 1 @0.010s 2%: 0.78+1.3+0.074 ms clock, 25+0/5.4/0.34+2.3 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.021s 2%: 0.13+1.6+0.11 ms clock, 4.3+0/5.3/1.6+3.7 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.040s 2%: 0.24+1.5+0.091 ms clock, 7.8+0.35/9.3/2.1+2.9 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc.test
+gc 1 @0.005s 5%: 1.0+1.6+0.18 ms clock, 32+0.030/6.2/0.11+5.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.025s 2%: 0.11+2.0+0.078 ms clock, 3.7+0.20/7.3/0.26+2.5 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth
+gc 1 @0.010s 2%: 1.0+1.0+0.066 ms clock, 32+0/4.3/0.66+2.1 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.020s 2%: 0.12+2.2+0.080 ms clock, 4.0+0/6.8/0.67+2.5 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 31 @0.640s 3%: 0.30+2.7+0.022 ms clock, 9.8+0.13/16/7.9+0.72 ms cpu, 17->17->10 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal
+gc 1 @0.004s 6%: 0.76+1.5+0.22 ms clock, 24+0/4.8/0.88+7.2 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.021s 3%: 0.43+1.9+0.086 ms clock, 13+0/7.4/1.3+2.7 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.070s 1%: 0.15+2.4+0.13 ms clock, 4.9+0.20/10/0.57+4.1 ms cpu, 11->11->6 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.131s 1%: 0.17+3.0+0.052 ms clock, 5.4+0.097/12/1.5+1.6 ms cpu, 13->13->8 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.265s 0%: 0.22+2.8+0.034 ms clock, 7.2+0.13/17/0.77+1.1 ms cpu, 17->18->9 MB, 18 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal
+gc 1 @0.013s 2%: 1.0+1.2+0.10 ms clock, 34+0/4.9/0.47+3.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.026s 2%: 0.16+1.2+0.053 ms clock, 5.3+0/6.1/1.1+1.6 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.044s 2%: 0.14+5.3+0.080 ms clock, 4.7+0/8.8/0.92+2.5 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding
+gc 1 @0.005s 4%: 1.1+0.99+0.081 ms clock, 37+0/4.8/0.76+2.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.028s 1%: 0.10+1.2+0.078 ms clock, 3.2+0.18/3.6/0.68+2.5 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.057s 1%: 0.12+1.5+0.065 ms clock, 3.8+0.22/8.5/1.8+2.1 ms cpu, 8->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.145s 0%: 0.17+2.2+0.095 ms clock, 5.5+0.21/10/3.1+3.0 ms cpu, 13->13->7 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine
+gc 1 @0.005s 4%: 0.91+3.4+0.023 ms clock, 29+0.047/6.5/0.34+0.73 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.035s 2%: 0.11+1.6+0.12 ms clock, 3.8+0.25/6.6/1.4+3.8 ms cpu, 7->7->4 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.064s 1%: 0.14+1.7+0.033 ms clock, 4.5+0.14/7.4/1.1+1.0 ms cpu, 10->10->5 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.106s 1%: 0.15+3.3+0.050 ms clock, 4.9+0.15/11/1.3+1.6 ms cpu, 11->11->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.179s 1%: 0.13+2.5+0.033 ms clock, 4.3+0.22/12/4.6+1.0 ms cpu, 14->15->9 MB, 15 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.321s 0%: 0.21+3.2+0.11 ms clock, 6.8+0/17/5.0+3.6 ms cpu, 18->19->11 MB, 20 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding
+gc 1 @0.008s 5%: 1.1+1.1+0.12 ms clock, 38+0/5.0/0.25+4.0 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.021s 4%: 0.25+2.9+0.30 ms clock, 8.0+0/6.4/0.75+9.8 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine
+gc 1 @0.012s 2%: 1.3+1.9+0.088 ms clock, 43+0/5.3/0.44+2.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.025s 2%: 0.10+2.1+0.13 ms clock, 3.3+0/8.2/0.34+4.3 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.043s 2%: 1.4+1.8+0.14 ms clock, 46+0/9.3/1.8+4.7 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture.test
+gc 1 @0.004s 4%: 0.87+0.96+0.093 ms clock, 28+0/2.1/0.42+3.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 3%: 0.14+0.80+0.12 ms clock, 4.5+0/4.0/0.84+3.8 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.029s 2%: 0.11+0.74+0.097 ms clock, 3.7+0/3.1/0.39+3.1 ms cpu, 12->12->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.109s 1%: 0.15+4.6+0.015 ms clock, 5.0+0.005/9.6/0.51+0.50 ms cpu, 24->24->14 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.test]
+gc 1 @0.006s 5%: 0.92+2.1+0.30 ms clock, 29+0/5.8/0.13+9.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.037s 2%: 1.2+3.1+0.13 ms clock, 39+0/8.4/0.91+4.4 ms cpu, 7->7->4 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.066s 2%: 0.17+1.8+0.074 ms clock, 5.7+0/9.1/1.0+2.3 ms cpu, 10->10->5 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.112s 1%: 0.16+2.1+0.057 ms clock, 5.3+0/10/1.2+1.8 ms cpu, 11->11->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.229s 1%: 0.14+2.7+0.081 ms clock, 4.6+0.21/13/4.2+2.6 ms cpu, 15->16->8 MB, 17 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody.test
+gc 1 @0.006s 3%: 0.90+0.70+0.093 ms clock, 28+0/2.0/0.15+2.9 ms cpu, 3->3->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.013s 3%: 0.12+0.78+0.077 ms clock, 4.0+0.073/3.7/0.45+2.4 ms cpu, 6->6->6 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.028s 2%: 0.10+0.98+0.065 ms clock, 3.3+0.014/3.9/0.23+2.1 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.116s 0%: 0.19+5.0+0.13 ms clock, 6.3+0.061/4.7/0.098+4.3 ms cpu, 21->22->12 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade
+gc 1 @0.006s 4%: 1.8+1.1+0.078 ms clock, 59+0/6.7/0.15+2.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.033s 1%: 0.096+4.6+0.11 ms clock, 3.0+0.67/6.3/0.86+3.6 ms cpu, 7->8->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.102s 1%: 0.17+1.5+0.065 ms clock, 5.5+0.10/8.2/1.2+2.0 ms cpu, 10->10->6 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest.test]
+gc 1 @0.004s 5%: 0.93+1.1+0.018 ms clock, 29+0/5.4/0.56+0.59 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.024s 2%: 0.088+1.4+0.092 ms clock, 2.8+0.43/5.2/0.11+2.9 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.045s 2%: 0.17+1.8+0.068 ms clock, 5.4+0/8.1/2.9+2.1 ms cpu, 9->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.134s 1%: 0.35+3.3+0.12 ms clock, 11+0/12/1.6+4.0 ms cpu, 13->14->8 MB, 14 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.test
+gc 1 @0.006s 3%: 0.93+0.62+0.047 ms clock, 29+0/2.7/0.28+1.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 14%: 0.82+5.8+2.9 ms clock, 26+0/5.0/1.3+95 ms cpu, 6->6->6 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.036s 8%: 0.11+0.96+0.046 ms clock, 3.5+0/3.6/0.25+1.4 ms cpu, 12->12->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.119s 3%: 0.15+1.2+0.083 ms clock, 5.1+0/4.8/1.1+2.6 ms cpu, 22->22->12 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 32 @0.924s 2%: 0.28+5.0+0.10 ms clock, 9.2+0.17/19/2.7+3.4 ms cpu, 17->17->10 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account]
+gc 1 @0.010s 2%: 0.91+1.9+0.056 ms clock, 29+0/5.9/0.14+1.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.021s 2%: 0.11+1.6+0.074 ms clock, 3.8+0/6.8/1.4+2.3 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.036s 2%: 0.17+7.7+0.019 ms clock, 5.7+0.70/7.7/0.035+0.62 ms cpu, 6->8->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.test]
+gc 1 @0.003s 5%: 0.66+1.6+0.080 ms clock, 21+0/5.5/0.20+2.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.024s 2%: 0.13+1.6+0.11 ms clock, 4.3+0.14/7.3/1.3+3.6 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.057s 1%: 0.15+1.6+0.11 ms clock, 5.0+0.17/7.0/1.4+3.5 ms cpu, 11->11->5 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.129s 1%: 0.37+2.6+0.056 ms clock, 11+0/13/2.2+1.8 ms cpu, 12->13->8 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.277s 0%: 0.21+3.1+0.083 ms clock, 6.7+0.14/14/3.3+2.6 ms cpu, 17->18->9 MB, 18 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade
+gc 1 @0.008s 3%: 0.86+4.4+0.15 ms clock, 27+0/4.2/0.18+4.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.test
+gc 1 @0.005s 4%: 1.1+2.0+0.071 ms clock, 35+0/4.6/1.2+2.2 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.026s 2%: 0.12+1.9+0.061 ms clock, 3.9+0.19/6.4/0.23+1.9 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/poolbench
+gc 1 @0.005s 5%: 1.1+1.5+0.13 ms clock, 37+0/6.5/0.022+4.3 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.031s 2%: 1.2+1.7+0.089 ms clock, 40+0/5.4/1.4+2.8 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.068s 1%: 0.14+1.7+0.093 ms clock, 4.5+0/8.7/2.0+2.9 ms cpu, 11->11->6 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.150s 1%: 2.8+1.7+0.048 ms clock, 92+0/11/4.2+1.5 ms cpu, 14->14->8 MB, 14 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest]
+gc 1 @0.012s 2%: 1.4+1.2+0.092 ms clock, 46+0/5.4/0.41+2.9 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.024s 2%: 0.15+1.8+0.082 ms clock, 5.0+0/6.7/0.51+2.6 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock.test
+gc 1 @0.004s 4%: 0.92+0.65+0.14 ms clock, 29+0/2.1/0.31+4.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 3%: 0.31+1.2+0.091 ms clock, 10+0/3.3/0.28+2.9 ms cpu, 6->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.030s 2%: 0.11+0.92+0.040 ms clock, 3.6+0.086/3.2/0.23+1.2 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.106s 0%: 0.12+0.91+0.095 ms clock, 3.8+0.068/4.8/0.46+3.0 ms cpu, 22->22->12 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth]
+gc 1 @0.009s 2%: 0.85+3.8+0.084 ms clock, 27+0/4.5/0.36+2.6 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.023s 2%: 0.16+2.9+0.064 ms clock, 5.3+0.18/6.0/0.033+2.0 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.040s 2%: 0.29+2.1+0.081 ms clock, 9.4+1.3/11/0.95+2.5 ms cpu, 7->7->5 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest.test
+gc 1 @0.005s 4%: 0.78+5.1+0.093 ms clock, 25+0/8.8/0.16+3.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.032s 2%: 0.27+1.7+0.098 ms clock, 8.8+0/6.0/0.77+3.1 ms cpu, 7->7->4 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.test
+gc 1 @0.004s 4%: 0.83+1.6+0.095 ms clock, 26+0/4.5/0.86+3.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.019s 2%: 0.11+1.8+0.097 ms clock, 3.5+0.21/6.3/0.29+3.1 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command
+gc 1 @0.005s 2%: 1.0+5.7+0.025 ms clock, 34+0.006/5.6/0.067+0.80 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.036s 1%: 0.39+2.5+0.056 ms clock, 12+0/6.0/0.69+1.8 ms cpu, 7->8->4 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.077s 1%: 0.14+3.8+0.066 ms clock, 4.7+0/9.0/1.9+2.1 ms cpu, 10->10->6 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.184s 0%: 0.51+3.8+0.10 ms clock, 16+0/10/1.9+3.3 ms cpu, 13->13->7 MB, 14 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/poolbench
+gc 1 @0.010s 3%: 1.0+1.4+0.10 ms clock, 32+0/5.3/0.36+3.3 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.022s 2%: 0.31+1.4+0.084 ms clock, 10+0/6.7/0.19+2.7 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.037s 2%: 0.12+2.7+0.075 ms clock, 3.9+0.12/8.5/0.28+2.4 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse
+gc 1 @0.005s 4%: 1.1+1.7+0.032 ms clock, 38+0.005/5.3/1.0+1.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.033s 2%: 0.36+2.0+0.018 ms clock, 11+0.006/10/1.8+0.60 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.067s 1%: 0.16+3.7+0.024 ms clock, 5.2+0.17/9.5/0.98+0.78 ms cpu, 9->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command
+gc 1 @0.009s 2%: 0.88+6.3+0.097 ms clock, 28+0/4.6/0.036+3.1 ms cpu, 3->5->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user.test
+gc 1 @0.005s 3%: 0.88+0.62+0.083 ms clock, 28+0/2.1/0.18+2.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.070+0.75+0.097 ms clock, 2.2+0.049/3.1/0.34+3.1 ms cpu, 6->6->6 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.030s 2%: 0.15+2.0+0.054 ms clock, 5.0+0.17/7.9/0.73+1.7 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.119s 0%: 0.17+1.3+0.017 ms clock, 5.5+0.31/4.9/0.61+0.54 ms cpu, 23->23->15 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox
+gc 1 @0.006s 7%: 1.0+2.9+0.29 ms clock, 34+0/9.1/0.47+9.4 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.030s 3%: 0.32+1.4+0.084 ms clock, 10+0/4.1/1.0+2.7 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.057s 2%: 0.74+3.8+0.019 ms clock, 23+0.006/7.6/1.0+0.62 ms cpu, 8->9->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.129s 1%: 0.16+3.3+0.13 ms clock, 5.1+0/13/3.9+4.4 ms cpu, 12->13->8 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.275s 0%: 1.4+2.4+0.10 ms clock, 45+0/8.5/8.2+3.3 ms cpu, 16->17->9 MB, 17 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse
+gc 1 @0.009s 3%: 0.88+4.1+0.14 ms clock, 28+0/5.3/0.29+4.6 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.025s 2%: 0.16+2.3+0.073 ms clock, 5.4+0/5.9/0.22+2.3 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade.test]
+gc 1 @0.004s 5%: 0.62+2.1+0.14 ms clock, 19+0/5.8/0.20+4.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.028s 2%: 0.14+1.6+0.093 ms clock, 4.7+0.79/5.0/0+3.0 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.069s 1%: 0.66+2.7+0.11 ms clock, 21+0/10/0.32+3.6 ms cpu, 9->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.162s 1%: 1.7+5.6+0.11 ms clock, 54+0/16/0.12+3.5 ms cpu, 13->14->7 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox
+gc 1 @0.009s 3%: 0.86+1.4+0.090 ms clock, 27+0/5.2/0.71+2.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.022s 2%: 0.30+1.7+0.068 ms clock, 9.6+0/6.7/0.60+2.1 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc.test
+gc 1 @0.006s 5%: 1.0+0.60+0.27 ms clock, 34+0/2.4/0.084+8.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.014s 12%: 0.13+0.76+1.8 ms clock, 4.1+0/2.9/0.27+57 ms cpu, 6->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.032s 7%: 0.10+1.2+0.10 ms clock, 3.4+0.14/4.8/0.70+3.4 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.123s 2%: 0.14+5.7+0.015 ms clock, 4.5+0.006/9.8/0.79+0.49 ms cpu, 24->24->14 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding.test]
+gc 1 @0.006s 3%: 1.0+4.5+0.13 ms clock, 32+0.006/4.8/1.1+4.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.033s 2%: 0.34+1.7+0.078 ms clock, 10+0/7.6/1.8+2.5 ms cpu, 7->7->4 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.069s 1%: 0.16+2.1+0.069 ms clock, 5.3+0.98/8.6/0.24+2.2 ms cpu, 10->10->5 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.115s 1%: 0.15+2.5+0.11 ms clock, 4.9+0.16/13/2.6+3.6 ms cpu, 12->12->8 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.202s 1%: 0.50+7.0+0.083 ms clock, 16+0/11/10+2.6 ms cpu, 16->16->10 MB, 18 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.311s 1%: 1.6+5.2+0.25 ms clock, 54+0/17/7.8+8.2 ms cpu, 19->19->11 MB, 21 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 33 @1.167s 1%: 0.14+3.4+0.12 ms clock, 4.6+0.12/17/2.9+3.9 ms cpu, 17->17->10 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade]
+gc 1 @0.011s 2%: 0.67+1.0+0.10 ms clock, 21+0/4.5/0.43+3.4 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.022s 2%: 0.099+2.1+0.087 ms clock, 3.1+0.17/6.9/0.82+2.7 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing
+gc 1 @0.004s 6%: 0.60+1.5+0.16 ms clock, 19+0.78/5.2/0.050+5.2 ms cpu, 3->3->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.025s 2%: 0.10+1.5+0.10 ms clock, 3.3+0.35/6.6/1.4+3.3 ms cpu, 7->8->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade.test
+gc 1 @0.006s 4%: 1.0+1.8+0.14 ms clock, 34+0/4.8/1.1+4.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.032s 1%: 0.55+2.4+0.017 ms clock, 17+0.22/5.6/0.73+0.55 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding]
+gc 1 @0.015s 2%: 0.90+1.9+0.092 ms clock, 28+0/5.7/0.22+2.9 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.025s 2%: 0.12+2.8+0.14 ms clock, 4.0+0.15/4.9/0.33+4.6 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.047s 2%: 0.47+5.1+0.26 ms clock, 15+0.20/7.9/0.90+8.5 ms cpu, 6->7->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse.test]
+gc 1 @0.003s 5%: 0.76+1.4+0.057 ms clock, 24+0/4.1/0.93+1.8 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.023s 2%: 0.092+1.7+0.10 ms clock, 2.9+0.14/7.3/1.3+3.2 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.056s 1%: 0.26+1.7+0.072 ms clock, 8.4+0/7.8/2.1+2.3 ms cpu, 10->10->6 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.140s 1%: 0.73+2.1+0.069 ms clock, 23+0/10/6.4+2.2 ms cpu, 13->14->8 MB, 14 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing
+gc 1 @0.007s 4%: 0.96+0.92+0.11 ms clock, 30+0/3.5/0.38+3.6 ms cpu, 3->3->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.023s 2%: 0.14+2.0+0.084 ms clock, 4.7+0/6.5/0.46+2.7 ms cpu, 4->5->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding.test
+gc 1 @0.007s 4%: 1.0+1.9+0.12 ms clock, 34+0/5.1/0.62+4.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.023s 3%: 0.10+2.0+0.10 ms clock, 3.3+0.16/6.8/0.28+3.2 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.test]
+gc 1 @0.004s 5%: 0.88+1.7+0.16 ms clock, 28+0/5.2/0+5.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.023s 3%: 0.11+1.2+0.076 ms clock, 3.8+0.13/7.7/0.79+2.4 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.057s 1%: 0.13+1.2+0.063 ms clock, 4.3+0.15/5.9/0.51+2.0 ms cpu, 11->11->5 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.104s 3%: 1.0+5.6+3.0 ms clock, 34+0/9.2/4.8+96 ms cpu, 11->11->7 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.189s 4%: 0.22+6.2+3.8 ms clock, 7.1+0/18/1.7+124 ms cpu, 15->15->10 MB, 16 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.377s 2%: 3.5+3.1+0.077 ms clock, 113+0/21/6.0+2.4 ms cpu, 21->22->12 MB, 23 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer
+gc 1 @0.004s 5%: 0.75+1.2+0.14 ms clock, 24+0/5.4/0.12+4.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.028s 2%: 0.45+1.8+0.061 ms clock, 14+0.008/5.7/1.0+1.9 ms cpu, 7->8->3 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.060s 1%: 0.67+8.2+0.11 ms clock, 21+0/8.1/1.8+3.5 ms cpu, 8->9->6 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.151s 1%: 0.96+4.0+0.081 ms clock, 30+0/14/0.033+2.6 ms cpu, 12->13->7 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse]
+gc 1 @0.008s 3%: 0.70+1.4+0.094 ms clock, 22+0/5.1/0.060+3.0 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.019s 3%: 0.12+1.8+0.074 ms clock, 4.0+0.11/5.9/0.49+2.3 ms cpu, 5->5->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.041s 2%: 0.58+6.7+0.11 ms clock, 18+0/8.2/0.92+3.7 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/mebenchadapter
+gc 1 @0.004s 4%: 0.88+1.6+0.081 ms clock, 28+0.24/5.0/0.048+2.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.026s 2%: 0.10+2.0+0.082 ms clock, 3.4+0.22/6.7/0.089+2.6 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.082s 1%: 2.8+0.24+0.24 ms clock, 92+0/7.2/5.3+7.9 ms cpu, 11->11->6 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse.test
+gc 1 @0.004s 4%: 0.64+1.9+0.049 ms clock, 20+0.048/5.7/0.24+1.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.022s 2%: 0.094+4.4+0.12 ms clock, 3.0+0.23/6.0/0.15+3.9 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot
+gc 1 @0.005s 2%: 0.88+6.0+0.023 ms clock, 28+0.005/4.3/1.7+0.75 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.041s 1%: 0.14+1.3+0.078 ms clock, 4.5+0.23/3.8/0.49+2.5 ms cpu, 7->7->3 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.064s 1%: 0.13+1.8+0.062 ms clock, 4.4+0/9.0/0.79+1.9 ms cpu, 8->8->5 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.116s 1%: 0.67+2.7+0.18 ms clock, 21+0/10/4.0+5.8 ms cpu, 11->11->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.227s 0%: 0.18+5.8+0.11 ms clock, 5.8+0.10/12/1.9+3.5 ms cpu, 15->16->8 MB, 17 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.test
+gc 1 @0.005s 3%: 0.82+1.7+0.062 ms clock, 26+0/5.6/0.42+2.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.025s 2%: 0.084+3.8+0.064 ms clock, 2.7+0.070/9.1/0.12+2.0 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal]
+gc 1 @0.014s 1%: 0.81+2.2+0.090 ms clock, 25+0/5.2/0.010+2.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.026s 2%: 1.0+3.9+0.099 ms clock, 33+0/8.0/0.43+3.1 ms cpu, 5->6->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.050s 2%: 0.53+2.5+0.087 ms clock, 17+0/12/0.92+2.8 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.068s 2%: 0.26+3.0+0.15 ms clock, 8.3+1.1/14/1.7+4.9 ms cpu, 10->11->6 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer
+gc 1 @0.014s 2%: 1.1+2.1+0.11 ms clock, 37+0/4.8/1.7+3.7 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.030s 1%: 0.47+3.7+0.068 ms clock, 15+0/6.4/0.32+2.1 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot
+gc 1 @0.009s 1%: 0.58+5.6+0.034 ms clock, 18+0.006/4.5/0.28+1.0 ms cpu, 3->5->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.024s 2%: 0.13+1.9+0.064 ms clock, 4.2+0/6.1/0.70+2.0 ms cpu, 5->6->4 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/mebenchadapter
+gc 1 @0.012s 2%: 1.4+1.8+0.16 ms clock, 44+0/4.2/0.85+5.3 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.025s 2%: 0.22+2.4+0.091 ms clock, 7.3+0/5.9/0.11+2.9 ms cpu, 4->5->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.045s 2%: 0.25+2.6+0.056 ms clock, 8.1+0/7.0/0.14+1.8 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.test]
+gc 1 @0.004s 2%: 0.89+5.0+0.066 ms clock, 28+0/3.5/1.9+2.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.039s 1%: 0.99+0.63+0.095 ms clock, 31+0/5.3/0.12+3.0 ms cpu, 7->7->3 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.058s 1%: 0.59+2.3+0.074 ms clock, 19+0/8.5/0.41+2.3 ms cpu, 8->8->5 MB, 9 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.116s 1%: 0.36+3.6+0.085 ms clock, 11+0/11/0.11+2.7 ms cpu, 12->12->8 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.205s 1%: 2.6+0.85+0.10 ms clock, 85+0/15/2.6+3.2 ms cpu, 16->16->9 MB, 18 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.312s 0%: 0.63+5.6+0.023 ms clock, 20+0/23/0.28+0.75 ms cpu, 18->18->10 MB, 19 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing.test]
+gc 1 @0.005s 4%: 0.80+1.7+0.12 ms clock, 25+0/5.2/0.39+3.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.031s 2%: 0.090+1.3+0.090 ms clock, 2.9+0.18/5.5/0.39+2.9 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.076s 1%: 0.57+2.0+0.35 ms clock, 18+0/11/1.5+11 ms cpu, 9->9->6 MB, 10 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command]
+gc 1 @0.011s 3%: 0.88+1.2+0.15 ms clock, 28+0/4.5/0.047+4.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.023s 3%: 0.15+1.9+0.072 ms clock, 4.8+0/7.1/0.29+2.3 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing]
+gc 1 @0.008s 2%: 0.72+1.0+0.10 ms clock, 23+0/3.5/0.52+3.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.022s 2%: 0.12+2.1+0.076 ms clock, 4.0+0/6.6/0.18+2.4 ms cpu, 4->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.test
+gc 1 @0.003s 5%: 0.85+1.4+0.098 ms clock, 27+0.18/3.9/1.0+3.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.033s 1%: 0.11+6.3+0.093 ms clock, 3.5+0.14/5.1/0.20+3.0 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing.test
+gc 1 @0.004s 5%: 0.73+1.6+0.11 ms clock, 23+0/5.3/0.35+3.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.025s 2%: 0.10+2.0+0.076 ms clock, 3.2+0.24/6.8/0.71+2.4 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.test
+gc 1 @0.004s 4%: 1.0+0.71+0.097 ms clock, 32+0/2.7/0.10+3.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.013s 2%: 0.18+3.9+0.028 ms clock, 5.9+0.10/2.1/0.27+0.92 ms cpu, 6->7->6 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.032s 2%: 0.15+1.2+0.092 ms clock, 4.8+0/3.8/0.66+2.9 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.127s 0%: 0.24+2.9+0.072 ms clock, 7.9+0/5.3/0.041+2.3 ms cpu, 24->24->14 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql
+gc 1 @0.004s 4%: 0.89+3.1+0.12 ms clock, 28+0/5.5/0.040+4.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.030s 2%: 0.36+2.3+0.067 ms clock, 11+0/8.8/0.52+2.1 ms cpu, 7->7->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.080s 1%: 0.13+1.6+0.042 ms clock, 4.3+0.13/6.7/1.7+1.3 ms cpu, 11->11->5 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.123s 1%: 0.15+3.1+0.083 ms clock, 4.9+0.17/10/2.5+2.6 ms cpu, 11->11->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.212s 1%: 0.53+6.4+0.085 ms clock, 17+0/22/3.5+2.7 ms cpu, 16->16->11 MB, 17 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.362s 0%: 0.47+8.3+0.058 ms clock, 15+0/24/0.97+1.8 ms cpu, 23->23->12 MB, 24 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 7 @0.539s 0%: 0.18+3.9+0.094 ms clock, 5.7+0.13/22/7.4+3.0 ms cpu, 26->26->15 MB, 27 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 34 @1.518s 1%: 2.0+3.6+0.076 ms clock, 64+0.32/18/2.1+2.4 ms cpu, 17->18->10 MB, 20 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka
+gc 1 @0.004s 6%: 0.78+3.0+0.23 ms clock, 25+0.007/5.6/0.15+7.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.029s 2%: 0.85+5.0+0.075 ms clock, 27+0/8.0/1.7+2.4 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.067s 1%: 0.44+1.8+0.093 ms clock, 14+0/5.3/2.3+2.9 ms cpu, 11->11->5 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.092s 1%: 0.67+3.2+0.069 ms clock, 21+0/11/5.1+2.2 ms cpu, 11->12->8 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.162s 1%: 2.5+3.0+0.094 ms clock, 81+0/13/10+3.0 ms cpu, 16->17->11 MB, 18 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.338s 0%: 3.1+6.9+0.10 ms clock, 101+0/25/6.9+3.4 ms cpu, 22->23->13 MB, 25 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest.test
+gc 1 @0.006s 3%: 1.0+0.92+0.075 ms clock, 33+0/2.1/0.31+2.4 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.013s 3%: 0.10+1.1+0.087 ms clock, 3.3+0.055/3.9/0.31+2.8 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.030s 2%: 1.4+0.46+0.065 ms clock, 44+0/1.7/3.1+2.0 ms cpu, 12->12->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.120s 0%: 0.28+1.2+0.018 ms clock, 8.9+0/5.4/0.34+0.59 ms cpu, 23->23->15 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/sequencerbench
+gc 1 @0.004s 4%: 1.0+1.2+0.10 ms clock, 33+0/4.5/0.75+3.3 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.021s 3%: 0.11+2.4+0.13 ms clock, 3.5+0.14/7.4/0.31+4.2 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.065s 1%: 0.12+3.5+0.046 ms clock, 4.0+0.31/8.4/2.2+1.4 ms cpu, 12->12->6 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.141s 1%: 0.86+2.1+0.084 ms clock, 27+0/13/0.63+2.6 ms cpu, 14->14->9 MB, 15 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox.test]
+gc 1 @0.005s 6%: 1.1+3.7+0.29 ms clock, 37+0/5.6/1.0+9.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.033s 2%: 0.48+5.2+0.060 ms clock, 15+0/10/1.3+1.9 ms cpu, 7->7->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.076s 4%: 1.9+8.3+3.0 ms clock, 61+0/7.1/4.0+97 ms cpu, 11->11->5 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.131s 3%: 1.9+2.3+0.076 ms clock, 61+0/13/0.69+2.4 ms cpu, 11->11->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.208s 2%: 0.49+5.6+0.097 ms clock, 15+0/12/4.5+3.1 ms cpu, 14->15->10 MB, 16 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.342s 1%: 0.23+5.4+0.079 ms clock, 7.3+0.14/17/4.8+2.5 ms cpu, 20->20->11 MB, 21 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql
+gc 1 @0.011s 2%: 0.80+1.3+0.13 ms clock, 25+0/5.6/0.31+4.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.023s 2%: 0.13+2.8+0.022 ms clock, 4.3+0/7.3/0.64+0.72 ms cpu, 5->6->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.043s 2%: 0.16+3.7+0.069 ms clock, 5.3+0/11/1.4+2.2 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/migrate
+gc 1 @0.004s 4%: 1.0+1.7+0.071 ms clock, 32+0/6.0/0.24+2.2 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.024s 5%: 0.15+3.8+1.1 ms clock, 5.0+0.40/6.4/1.1+37 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox]
+gc 1 @0.013s 2%: 0.78+1.1+0.062 ms clock, 25+0/5.1/0.41+2.0 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.023s 2%: 0.095+2.3+0.080 ms clock, 3.0+0.020/7.7/1.7+2.5 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.039s 2%: 0.15+2.4+0.074 ms clock, 4.9+0/9.6/0.98+2.3 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka
+gc 1 @0.014s 2%: 0.84+1.4+0.039 ms clock, 26+0/4.3/0.027+1.2 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.025s 2%: 0.83+2.1+0.22 ms clock, 26+0/7.9/0.47+7.3 ms cpu, 5->5->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.052s 2%: 0.31+11+0.10 ms clock, 10+0.099/18/1.0+3.2 ms cpu, 8->10->6 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/migrate
+gc 1 @0.009s 3%: 1.0+1.2+0.085 ms clock, 32+0/4.7/0.16+2.7 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/sequencerbench
+gc 1 @0.015s 1%: 0.97+4.5+0.090 ms clock, 31+0/4.8/0.17+2.9 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.032s 1%: 0.31+6.4+0.10 ms clock, 10+0/9.0/0+3.4 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.057s 2%: 0.21+4.8+0.099 ms clock, 6.9+0.43/15/0.38+3.1 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox.test
+gc 1 @0.004s 4%: 3.0+1.9+0.079 ms clock, 98+0/6.3/0.19+2.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.027s 2%: 0.15+1.2+0.061 ms clock, 5.1+0/6.1/1.5+1.9 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/tradereconcile
+gc 1 @0.004s 8%: 0.74+3.0+0.091 ms clock, 23+0/14/0.97+2.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.028s 3%: 0.16+1.4+0.086 ms clock, 5.1+0.26/5.8/0.66+2.7 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.066s 2%: 1.0+5.6+0.11 ms clock, 34+0.51/12/0.18+3.7 ms cpu, 10->11->7 MB, 10 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth.test
+gc 1 @0.004s 3%: 0.86+0.65+0.082 ms clock, 27+0/2.3/0.77+2.6 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.12+1.2+0.17 ms clock, 4.1+0.26/2.9/0.13+5.5 ms cpu, 6->6->5 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.040s 1%: 0.38+0.81+0.10 ms clock, 12+0.34/3.9/0.26+3.2 ms cpu, 12->12->11 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.132s 0%: 0.14+2.2+0.020 ms clock, 4.6+0/6.1/0.55+0.66 ms cpu, 22->22->14 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.170s 0%: 0.32+1.4+0.082 ms clock, 10+0/5.3/0.33+2.6 ms cpu, 28->28->16 MB, 28 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade.test
+gc 1 @0.004s 5%: 0.96+0.51+0.13 ms clock, 30+0/2.3/0.072+4.2 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 4%: 0.11+1.5+0.14 ms clock, 3.6+0/6.2/0.12+4.5 ms cpu, 6->6->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.030s 2%: 0.95+0.33+0.062 ms clock, 30+0/3.1/0.57+2.0 ms cpu, 12->12->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.099s 1%: 0.43+1.5+0.071 ms clock, 13+0/4.7/0.29+2.2 ms cpu, 22->22->13 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/tradereconcile
+gc 1 @0.008s 3%: 0.72+1.1+0.13 ms clock, 23+0/4.6/0.30+4.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.020s 3%: 0.11+1.2+0.060 ms clock, 3.6+0/6.3/1.3+1.9 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding.test
+gc 1 @0.006s 5%: 0.91+1.3+0.29 ms clock, 29+0/2.0/0+9.3 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.014s 3%: 0.45+3.9+0.14 ms clock, 14+0/4.0/0.19+4.6 ms cpu, 7->8->7 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.031s 3%: 0.30+5.0+0.10 ms clock, 9.6+0.078/7.0/0.15+3.4 ms cpu, 12->14->13 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.143s 1%: 0.33+3.7+1.6 ms clock, 10+0/5.3/0.27+52 ms cpu, 25->26->15 MB, 26 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.test]
+gc 1 @0.003s 4%: 0.72+1.5+0.015 ms clock, 23+0.29/4.3/0.16+0.50 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.019s 3%: 0.10+1.7+0.11 ms clock, 3.3+0.34/7.5/0.29+3.5 ms cpu, 6->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.052s 1%: 0.81+0.83+0.031 ms clock, 26+0/6.9/1.3+0.99 ms cpu, 10->11->5 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.088s 1%: 0.23+2.7+0.084 ms clock, 7.4+0/10/3.0+2.6 ms cpu, 11->11->7 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.179s 1%: 0.21+2.6+0.10 ms clock, 6.7+0.12/14/4.6+3.4 ms cpu, 15->15->10 MB, 16 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.357s 0%: 0.17+3.2+0.092 ms clock, 5.5+0/18/6.6+2.9 ms cpu, 20->21->11 MB, 21 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot.test]
+gc 1 @0.004s 4%: 0.88+2.4+0.096 ms clock, 28+0/4.7/0.80+3.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.031s 2%: 0.22+2.8+0.087 ms clock, 7.1+0/8.0/0.39+2.7 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.069s 2%: 0.18+1.8+0.95 ms clock, 5.9+0.082/6.8/1.9+30 ms cpu, 11->11->5 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.113s 2%: 0.15+4.0+0.047 ms clock, 4.8+0.22/17/0.51+1.5 ms cpu, 12->12->8 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.231s 2%: 2.1+1.3+2.1 ms clock, 67+0/18/1.0+70 ms cpu, 17->17->10 MB, 17 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.386s 1%: 0.13+3.5+0.080 ms clock, 4.4+0.087/17/4.2+2.5 ms cpu, 21->21->11 MB, 22 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.test
+gc 1 @0.004s 2%: 0.71+1.0+0.045 ms clock, 22+0/2.2/0.14+1.4 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 2%: 0.14+0.86+0.026 ms clock, 4.7+0/2.5/0.36+0.84 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.027s 1%: 0.11+1.2+0.078 ms clock, 3.7+0/3.8/0.18+2.5 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.132s 0%: 0.16+1.4+0.058 ms clock, 5.1+0/6.0/1.0+1.8 ms cpu, 22->23->12 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot]
+gc 1 @0.012s 2%: 1.1+1.0+0.078 ms clock, 36+0/4.9/0.19+2.4 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.022s 2%: 0.38+2.4+0.10 ms clock, 12+0/5.2/0.39+3.2 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.037s 2%: 0.14+2.0+0.065 ms clock, 4.5+0/8.6/1.6+2.0 ms cpu, 6->6->4 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer]
+gc 1 @0.013s 2%: 1.0+1.0+0.035 ms clock, 32+0/5.0/0.47+1.1 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.024s 2%: 0.12+1.2+0.082 ms clock, 3.9+0.20/5.7/0.45+2.6 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.045s 2%: 0.15+3.0+0.10 ms clock, 4.9+0/11/0.62+3.2 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.test
+gc 1 @0.005s 4%: 1.0+1.4+0.092 ms clock, 33+0/4.5/0.38+2.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.023s 2%: 0.089+1.7+0.072 ms clock, 2.8+0.10/5.9/0.54+2.3 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot.test
+gc 1 @0.005s 4%: 0.79+1.4+0.10 ms clock, 25+0/3.8/0.76+3.2 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.023s 2%: 0.12+1.9+0.084 ms clock, 3.8+0.093/7.5/0.96+2.7 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.test
+gc 1 @0.005s 3%: 0.82+0.75+0.095 ms clock, 26+0/2.2/0.31+3.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.013s 3%: 0.16+2.4+0.092 ms clock, 5.3+0.11/3.4/0+2.9 ms cpu, 6->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.036s 1%: 0.14+0.98+0.045 ms clock, 4.5+0/4.8/0.80+1.4 ms cpu, 13->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.133s 0%: 0.14+1.4+0.11 ms clock, 4.6+0/4.6/0.44+3.6 ms cpu, 23->23->13 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing.test
+gc 1 @0.005s 3%: 0.80+0.55+0.074 ms clock, 25+0/2.2/0.30+2.3 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 2%: 0.11+4.3+0.056 ms clock, 3.5+0/2.6/0.050+1.8 ms cpu, 6->8->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.033s 1%: 0.14+1.1+0.069 ms clock, 4.6+0.13/3.6/0.66+2.2 ms cpu, 12->13->11 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.143s 0%: 0.29+4.1+0.10 ms clock, 9.3+0/4.2/0.059+3.2 ms cpu, 22->23->16 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.test]
+gc 1 @0.004s 4%: 0.77+5.9+0.10 ms clock, 24+0.39/5.5/0.17+3.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.027s 3%: 0.14+2.9+0.10 ms clock, 4.5+0.26/13/1.2+3.3 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.083s 1%: 0.13+2.6+0.10 ms clock, 4.3+0.43/13/3.7+3.4 ms cpu, 12->12->7 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.134s 1%: 2.4+0.69+0.069 ms clock, 79+0/9.6/0.98+2.2 ms cpu, 15->15->6 MB, 16 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.185s 1%: 2.1+6.0+0.20 ms clock, 68+0/19/3.6+6.5 ms cpu, 13->13->9 MB, 14 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.275s 1%: 0.92+8.0+0.086 ms clock, 29+0/25/0.44+2.7 ms cpu, 18->19->12 MB, 20 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 7 @0.415s 1%: 0.44+11+0.073 ms clock, 14+0/41/0.98+2.3 ms cpu, 24->25->16 MB, 25 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 8 @0.729s 0%: 0.19+4.1+0.072 ms clock, 6.3+0.23/25/11+2.3 ms cpu, 32->32->18 MB, 34 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 9 @0.988s 0%: 0.17+4.8+0.076 ms clock, 5.5+0.36/32/24+2.4 ms cpu, 37->37->21 MB, 38 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.test]
+gc 1 @0.005s 4%: 0.78+3.4+0.31 ms clock, 25+0.13/4.6/0.31+10 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.020s 3%: 0.092+1.6+0.099 ms clock, 2.9+0/7.2/0.54+3.1 ms cpu, 7->7->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.058s 1%: 0.62+1.3+0.068 ms clock, 19+0/5.4/1.6+2.2 ms cpu, 10->10->5 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.085s 1%: 0.56+3.2+0.067 ms clock, 18+0/9.2/0.94+2.1 ms cpu, 10->10->7 MB, 11 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.131s 1%: 0.15+2.8+0.11 ms clock, 4.8+0/14/4.8+3.5 ms cpu, 14->15->10 MB, 16 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.221s 1%: 0.16+3.4+0.11 ms clock, 5.1+0.11/17/7.1+3.5 ms cpu, 19->20->13 MB, 22 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 7 @0.370s 0%: 0.21+3.4+0.11 ms clock, 6.7+0/19/12+3.6 ms cpu, 27->28->16 MB, 28 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.test
+gc 1 @0.004s 5%: 0.68+1.4+0.10 ms clock, 22+0/4.7/0.19+3.2 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.021s 3%: 0.089+1.6+0.11 ms clock, 2.8+0.12/6.0/0.47+3.5 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.test
+gc 1 @0.006s 4%: 1.2+1.5+0.081 ms clock, 38+0/4.3/0.92+2.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.027s 2%: 0.091+1.6+0.091 ms clock, 2.9+0.14/5.3/1.5+2.9 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka]
+gc 1 @0.015s 2%: 0.96+1.0+0.080 ms clock, 31+0/4.2/0.25+2.5 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.025s 2%: 0.086+2.0+0.014 ms clock, 2.7+0.016/8.0/0.70+0.46 ms cpu, 5->5->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.051s 2%: 0.16+3.6+0.030 ms clock, 5.3+0/12/0.42+0.98 ms cpu, 8->8->6 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.075s 2%: 0.43+2.5+0.13 ms clock, 13+0.17/12/3.9+4.3 ms cpu, 12->13->7 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine]
+gc 1 @0.017s 1%: 1.0+1.9+0.058 ms clock, 33+0/6.3/0.90+1.8 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.028s 2%: 0.11+2.2+0.037 ms clock, 3.6+0/8.1/1.2+1.1 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.041s 2%: 0.12+2.1+0.034 ms clock, 3.8+0/10/2.4+1.1 ms cpu, 7->7->5 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.067s 2%: 0.14+3.7+0.079 ms clock, 4.7+0.26/14/1.4+2.5 ms cpu, 10->10->7 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse.test
+gc 1 @0.005s 4%: 1.3+2.8+0.038 ms clock, 44+0/4.6/0.11+1.2 ms cpu, 3->5->4 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.017s 3%: 1.4+1.9+0.032 ms clock, 46+0/8.9/0.83+1.0 ms cpu, 7->7->6 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.042s 2%: 0.27+0.90+0.094 ms clock, 8.8+0/4.5/0.029+3.0 ms cpu, 14->14->12 MB, 14 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.159s 0%: 0.15+5.2+0.018 ms clock, 4.9+0/9.9/0.86+0.57 ms cpu, 23->23->14 MB, 24 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.187s 0%: 0.13+7.3+0.093 ms clock, 4.2+0/10/0.74+2.9 ms cpu, 29->30->21 MB, 30 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox.test
+gc 1 @0.006s 3%: 1.2+0.69+0.065 ms clock, 40+0/2.1/0.71+2.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.013s 3%: 0.10+0.84+0.055 ms clock, 3.2+0/4.7/0.96+1.7 ms cpu, 6->6->5 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.035s 1%: 0.12+1.0+0.020 ms clock, 3.9+0.054/4.1/0.33+0.66 ms cpu, 11->12->10 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.137s 0%: 0.13+0.75+0.070 ms clock, 4.2+0.073/4.3/0.89+2.2 ms cpu, 22->22->14 MB, 22 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot.test
+gc 1 @0.004s 4%: 0.78+0.73+0.11 ms clock, 25+0/1.8/0.35+3.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.070+0.60+0.073 ms clock, 2.2+0.089/2.5/0.052+2.3 ms cpu, 7->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.032s 1%: 0.12+0.89+0.054 ms clock, 3.9+0.016/3.0/0.24+1.7 ms cpu, 12->12->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.106s 0%: 0.13+1.2+0.067 ms clock, 4.3+0.12/4.5/0.15+2.1 ms cpu, 22->22->13 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.test
+gc 1 @0.004s 3%: 0.78+0.72+0.032 ms clock, 25+0/1.9/0.097+1.0 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.086+0.72+0.069 ms clock, 2.7+0/2.6/0.16+2.2 ms cpu, 6->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.027s 2%: 0.11+0.80+0.035 ms clock, 3.6+0/3.8/0.98+1.1 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.113s 0%: 0.13+0.90+0.019 ms clock, 4.3+0.052/4.5/0.71+0.62 ms cpu, 23->23->16 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.test
+gc 1 @0.004s 4%: 0.82+0.52+0.10 ms clock, 26+0/2.0/0.35+3.2 ms cpu, 3->3->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.012s 4%: 0.10+1.0+0.13 ms clock, 3.2+0.45/4.5/0.75+4.2 ms cpu, 6->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.028s 2%: 0.11+0.80+0.067 ms clock, 3.8+0.10/2.8/0.31+2.1 ms cpu, 12->13->11 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.093s 1%: 0.12+0.92+0.069 ms clock, 4.0+0.045/3.8/0.83+2.2 ms cpu, 22->23->12 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http
+gc 1 @0.005s 4%: 1.0+4.2+0.19 ms clock, 35+0.013/5.3/0.77+6.3 ms cpu, 3->5->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.028s 2%: 0.56+7.3+0.10 ms clock, 17+0/9.6/0.37+3.5 ms cpu, 7->8->6 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.084s 1%: 0.44+3.3+0.097 ms clock, 14+0/14/2.9+3.1 ms cpu, 12->12->9 MB, 14 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.126s 1%: 0.14+1.4+0.096 ms clock, 4.7+0.12/7.8/2.1+3.0 ms cpu, 17->17->7 MB, 19 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.157s 1%: 0.24+2.8+0.24 ms clock, 7.7+0.16/13/2.7+7.8 ms cpu, 14->14->10 MB, 16 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.227s 1%: 0.15+2.9+0.087 ms clock, 4.8+0.12/17/8.7+2.7 ms cpu, 19->19->14 MB, 22 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 7 @0.349s 1%: 0.16+4.2+0.037 ms clock, 5.2+0.18/23/14+1.1 ms cpu, 28->28->19 MB, 30 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 8 @0.605s 0%: 0.14+3.9+0.056 ms clock, 4.7+0.28/24/23+1.8 ms cpu, 38->39->22 MB, 40 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 9 @0.801s 0%: 0.14+4.1+0.074 ms clock, 4.6+0.15/26/27+2.3 ms cpu, 44->45->24 MB, 46 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http
+gc 1 @0.011s 2%: 0.67+1.4+0.032 ms clock, 21+0/5.3/0.32+1.0 ms cpu, 4->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.023s 2%: 0.086+2.0+0.042 ms clock, 2.7+0/8.0/1.6+1.3 ms cpu, 6->6->4 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.040s 2%: 0.11+2.4+0.091 ms clock, 3.6+0.021/10/2.3+2.9 ms cpu, 8->9->6 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.057s 2%: 0.11+3.0+0.070 ms clock, 3.7+0/13/2.4+2.2 ms cpu, 12->13->9 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.088s 2%: 0.11+5.5+0.056 ms clock, 3.7+0/21/5.1+1.8 ms cpu, 17->17->12 MB, 18 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator
+gc 1 @0.004s 5%: 0.70+1.6+0.11 ms clock, 22+0/4.7/0.15+3.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.024s 2%: 0.085+1.7+0.091 ms clock, 2.7+0.15/6.5/0.90+2.9 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.047s 2%: 0.11+2.5+0.062 ms clock, 3.7+0/8.7/1.3+1.9 ms cpu, 11->11->7 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.125s 1%: 0.14+3.1+0.040 ms clock, 4.5+0.13/14/0.96+1.2 ms cpu, 14->15->9 MB, 15 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator
+gc 1 @0.009s 3%: 1.0+0.93+0.11 ms clock, 32+0/4.2/0.41+3.6 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.020s 2%: 0.074+2.2+0.016 ms clock, 2.3+0/6.9/0.38+0.51 ms cpu, 5->5->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.034s 2%: 0.11+2.2+0.053 ms clock, 3.6+0/10/2.5+1.7 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.test
+gc 1 @0.004s 4%: 0.80+0.56+0.078 ms clock, 25+0/2.3/0.16+2.5 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.010s 4%: 0.13+0.87+0.075 ms clock, 4.2+0/3.0/0.62+2.4 ms cpu, 6->7->6 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.040s 1%: 0.11+1.0+0.054 ms clock, 3.8+0.10/3.6/0.45+1.7 ms cpu, 15->15->16 MB, 15 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.150s 0%: 0.12+7.0+0.067 ms clock, 3.9+0/11/0.84+2.1 ms cpu, 32->32->20 MB, 33 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.519s 0%: 0.15+1.3+0.081 ms clock, 4.9+0/6.1/0.93+2.6 ms cpu, 41->41->21 MB, 42 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/exchange
+gc 1 @0.004s 4%: 0.62+1.4+0.085 ms clock, 20+0/4.7/0.004+2.7 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.020s 2%: 0.12+1.4+0.093 ms clock, 3.8+0.33/6.5/0.59+3.0 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.044s 2%: 0.10+1.8+0.037 ms clock, 3.4+0.19/8.5/0.84+1.2 ms cpu, 12->13->7 MB, 13 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.089s 1%: 0.18+3.0+0.058 ms clock, 5.9+0.075/14/2.7+1.8 ms cpu, 15->15->10 MB, 15 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator.test]
+gc 1 @0.004s 5%: 0.76+1.6+0.13 ms clock, 24+0/4.8/0.52+4.4 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.021s 3%: 0.090+1.7+0.070 ms clock, 2.8+0.10/7.6/0.61+2.2 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.046s 2%: 0.14+1.8+0.072 ms clock, 4.6+0.17/8.0/1.9+2.3 ms cpu, 12->12->6 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.092s 1%: 0.11+2.7+0.091 ms clock, 3.8+0.21/12/3.2+2.9 ms cpu, 14->14->9 MB, 14 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.197s 1%: 0.15+2.5+0.071 ms clock, 5.0+0.11/14/5.9+2.2 ms cpu, 20->20->11 MB, 21 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 35 @2.876s 0%: 0.14+2.6+0.049 ms clock, 4.7+0.21/16/6.2+1.5 ms cpu, 20->21->10 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/exchange
+gc 1 @0.007s 3%: 0.86+1.1+0.10 ms clock, 27+0/4.3/0.19+3.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.017s 3%: 0.067+1.2+0.090 ms clock, 2.1+0/5.5/0.15+2.8 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.029s 3%: 0.13+1.9+0.10 ms clock, 4.2+0.19/9.1/1.4+3.2 ms cpu, 7->7->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.049s 2%: 0.12+2.4+0.084 ms clock, 3.8+0/12/3.7+2.7 ms cpu, 11->11->7 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/exchange	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/mebenchadapter	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/migrate	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/poolbench	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/sequencerbench	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/tradereconcile	[no test files]
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator]
+gc 1 @0.010s 2%: 0.69+1.4+0.11 ms clock, 22+0/4.6/0.79+3.7 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.019s 2%: 0.086+2.0+0.076 ms clock, 2.7+0/6.3/0.43+2.4 ms cpu, 4->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.036s 2%: 0.15+3.0+0.10 ms clock, 4.9+0/10/1.7+3.4 ms cpu, 7->8->5 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.057s 2%: 0.14+3.4+0.099 ms clock, 4.5+0/12/2.6+3.1 ms cpu, 10->11->7 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator.test
+gc 1 @0.004s 5%: 0.83+1.2+0.082 ms clock, 26+0/4.2/0.57+2.6 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.020s 3%: 0.11+1.4+0.095 ms clock, 3.7+0.12/5.8/0.44+3.0 ms cpu, 7->8->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.test]
+gc 1 @0.004s 8%: 0.65+2.1+0.48 ms clock, 20+0.012/4.5/0.49+15 ms cpu, 3->5->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.010s 7%: 0.072+2.2+0.098 ms clock, 2.3+0/8.0/1.5+3.1 ms cpu, 6->7->5 MB, 8 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 3 @0.029s 4%: 0.10+1.9+0.082 ms clock, 3.4+0.17/9.5/3.1+2.6 ms cpu, 10->10->8 MB, 12 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 4 @0.070s 2%: 0.12+3.4+0.076 ms clock, 4.1+0/16/3.3+2.4 ms cpu, 14->16->10 MB, 17 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 5 @0.108s 2%: 0.12+1.2+0.069 ms clock, 4.1+0.15/7.0/1.8+2.2 ms cpu, 19->19->7 MB, 23 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 6 @0.126s 2%: 0.17+2.0+0.091 ms clock, 5.4+0.050/10/6.4+2.9 ms cpu, 14->14->10 MB, 17 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 7 @0.183s 1%: 0.13+3.2+0.064 ms clock, 4.4+0.11/19/10+2.0 ms cpu, 22->22->15 MB, 23 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 8 @0.303s 1%: 0.12+3.1+0.064 ms clock, 4.0+0.22/22/21+2.0 ms cpu, 31->31->21 MB, 33 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 9 @0.519s 1%: 0.14+4.8+0.10 ms clock, 4.4+0.089/31/32+3.4 ms cpu, 41->42->26 MB, 43 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 10 @0.865s 0%: 0.16+4.1+0.073 ms clock, 5.3+0.17/28/40+2.3 ms cpu, 53->54->30 MB, 55 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 11 @1.175s 0%: 0.19+4.8+0.082 ms clock, 6.2+0.094/31/50+2.6 ms cpu, 60->61->33 MB, 62 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.test
+gc 1 @0.004s 3%: 0.61+1.5+0.060 ms clock, 19+0/4.9/0.61+1.9 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 1 MB globals, 32 P
+gc 2 @0.020s 2%: 0.074+1.2+0.091 ms clock, 2.3+0.10/5.0/0.94+2.9 ms cpu, 7->7->4 MB, 7 MB goal, 0 MB stacks, 1 MB globals, 32 P
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http
+# [github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http]
+gc 1 @0.012s 2%: 0.74+1.4+0.10 ms clock, 23+0/5.8/0.75+3.2 ms cpu, 3->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.021s 3%: 0.092+2.3+0.062 ms clock, 2.9+0.36/7.7/0.97+1.9 ms cpu, 4->5->4 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.037s 3%: 0.10+2.1+0.090 ms clock, 3.5+0.11/11/1.5+2.9 ms cpu, 7->8->5 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.053s 3%: 0.11+2.9+0.017 ms clock, 3.7+0.008/14/4.9+0.54 ms cpu, 11->12->8 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.077s 3%: 0.11+3.9+0.10 ms clock, 3.6+0.069/18/7.2+3.5 ms cpu, 15->16->11 MB, 17 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.114s 2%: 0.17+4.5+0.041 ms clock, 5.4+0.27/22/7.5+1.3 ms cpu, 21->22->15 MB, 23 MB goal, 0 MB stacks, 0 MB globals, 32 P
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account	1.036s
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator.test
+gc 1 @0.005s 3%: 0.80+0.60+0.058 ms clock, 25+0/2.7/0.12+1.8 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.010s 4%: 0.084+0.81+0.10 ms clock, 2.6+0.39/3.3/0.26+3.3 ms cpu, 6->6->5 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.035s 2%: 0.12+0.96+0.092 ms clock, 3.8+0.094/4.0/0.50+2.9 ms cpu, 11->11->9 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.053s 1%: 0.094+0.80+0.030 ms clock, 3.0+0/4.0/1.5+0.98 ms cpu, 18->19->17 MB, 19 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.222s 0%: 0.16+7.2+0.018 ms clock, 5.1+0/11/1.1+0.59 ms cpu, 37->37->20 MB, 37 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.355s 0%: 0.13+1.2+0.067 ms clock, 4.3+0/5.6/1.7+2.1 ms cpu, 41->41->25 MB, 42 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 7 @0.913s 0%: 0.17+1.3+0.098 ms clock, 5.5+0.094/5.8/1.4+3.1 ms cpu, 50->50->31 MB, 51 MB goal, 0 MB stacks, 0 MB globals, 32 P
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture	1.213s
+# github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.test
+gc 1 @0.004s 4%: 0.81+0.67+0.098 ms clock, 26+0/1.7/0.36+3.1 ms cpu, 3->4->3 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 2 @0.011s 3%: 0.089+0.77+0.015 ms clock, 2.8+0.12/2.6/0.27+0.49 ms cpu, 6->7->6 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 3 @0.040s 1%: 0.13+0.94+0.070 ms clock, 4.2+0.083/4.5/0.51+2.2 ms cpu, 12->13->10 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 4 @0.054s 1%: 0.10+1.2+0.061 ms clock, 3.5+0/4.4/0.53+1.9 ms cpu, 20->21->20 MB, 21 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 5 @0.225s 0%: 0.15+0.96+0.096 ms clock, 4.9+0/4.7/0.92+3.0 ms cpu, 39->39->22 MB, 40 MB goal, 0 MB stacks, 0 MB globals, 32 P
+gc 6 @0.411s 0%: 0.16+11+0.019 ms clock, 5.2+0/16/0.86+0.63 ms cpu, 49->49->31 MB, 49 MB goal, 0 MB stacks, 0 MB globals, 32 P
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth	9.652s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing	1.034s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody	1.023s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	4.051s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding	1.038s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	48.784s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka	1.116s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command	1.086s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock	1.044s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest	1.099s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox	1.155s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot	1.099s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal	1.356s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc	1.946s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc	1.435s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer	1.154s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator	1.085s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse	1.042s
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade	1.026s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user	10.789s
+	Command being timed: "env GODEBUG=gctrace=1 go test -race -count=1 ./..."
+	User time (seconds): 128.74
+	System time (seconds): 9.98
+	Percent of CPU this job got: 257%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:53.78
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 243504
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 151
+	Minor (reclaiming a frame) page faults: 1152673
+	Voluntary context switches: 143258
+	Involuntary context switches: 6349
+	Swaps: 0
+	File system inputs: 16
+	File system outputs: 456912
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

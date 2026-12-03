@@ -1,0 +1,84 @@
+gc 1 @0.110s 0%: 0.033+0.51+0.057 ms clock, 0.13+0.11/0.19/0.42+0.22 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 2 @0.126s 0%: 0.022+0.53+0.074 ms clock, 0.091+0.040/0.35/0.46+0.29 ms cpu, 3->3->0 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 3 @0.142s 0%: 0.037+0.57+0.056 ms clock, 0.14+0.078/0.24/0.56+0.22 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 4 @0.157s 0%: 0.030+0.88+0.060 ms clock, 0.12+0.15/0.39/0.70+0.24 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 5 @0.171s 0%: 0.036+0.74+0.25 ms clock, 0.14+0.090/0.34/0.69+1.0 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 6 @0.184s 0%: 0.036+0.73+0.055 ms clock, 0.14+0.051/0.54/0.83+0.22 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 7 @0.197s 0%: 0.037+0.81+0.057 ms clock, 0.14+0.089/0.50/0.58+0.23 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 8 @0.210s 0%: 0.034+0.87+0.21 ms clock, 0.13+0.025/0.60/0.81+0.85 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 9 @0.223s 0%: 0.031+0.88+0.060 ms clock, 0.12+0.023/0.57/0.85+0.24 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 10 @0.235s 0%: 0.037+0.99+0.054 ms clock, 0.15+0.023/0.68/1.1+0.21 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 11 @0.245s 1%: 0.037+0.89+0.055 ms clock, 0.15+0.034/0.70/1.1+0.22 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 12 @0.255s 1%: 0.026+1.1+0.064 ms clock, 0.10+0.021/0.81/1.1+0.25 ms cpu, 3->3->1 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 13 @0.265s 1%: 0.035+1.0+0.066 ms clock, 0.14+0.023/0.69/1.3+0.26 ms cpu, 3->3->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 14 @0.276s 1%: 0.029+0.79+0.006 ms clock, 0.11+0.021/0.57/1.1+0.025 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 15 @0.287s 1%: 0.038+0.82+0.057 ms clock, 0.15+0.026/0.66/1.1+0.23 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 16 @0.298s 1%: 0.030+1.0+0.007 ms clock, 0.12+0.033/0.91/1.2+0.030 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 17 @0.311s 1%: 0.028+1.1+0.055 ms clock, 0.11+0.031/0.79/1.6+0.22 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 18 @0.325s 1%: 0.028+1.0+0.054 ms clock, 0.11+0.060/0.72/1.4+0.21 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 19 @0.339s 1%: 0.037+1.3+0.064 ms clock, 0.15+0.051/0.91/1.7+0.25 ms cpu, 4->4->2 MB, 4 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 20 @0.352s 1%: 0.035+1.0+0.21 ms clock, 0.14+0.12/0.84/1.6+0.86 ms cpu, 4->4->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 21 @0.367s 1%: 0.037+1.1+0.056 ms clock, 0.14+0.024/0.86/1.5+0.22 ms cpu, 4->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 22 @0.381s 1%: 0.030+1.2+0.056 ms clock, 0.12+0.024/0.93/1.9+0.22 ms cpu, 5->5->2 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 23 @0.397s 1%: 0.040+1.3+0.094 ms clock, 0.16+0.14/0.96/1.9+0.37 ms cpu, 5->5->3 MB, 5 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 24 @0.414s 1%: 0.037+1.4+0.24 ms clock, 0.14+0.22/1.2/1.7+0.96 ms cpu, 5->6->3 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 25 @0.432s 1%: 0.029+1.4+0.058 ms clock, 0.11+0.22/1.2/2.1+0.23 ms cpu, 6->6->3 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 26 @0.450s 1%: 0.033+1.6+0.22 ms clock, 0.13+0.22/1.4/2.2+0.90 ms cpu, 6->6->3 MB, 6 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 27 @0.470s 1%: 0.042+1.7+0.006 ms clock, 0.16+0.051/1.4/3.0+0.026 ms cpu, 6->6->3 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 28 @0.489s 1%: 0.052+2.0+0.057 ms clock, 0.20+0.060/1.6/3.1+0.23 ms cpu, 6->7->3 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 29 @0.513s 1%: 0.041+1.9+0.23 ms clock, 0.16+0.20/1.5/3.2+0.94 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 30 @0.535s 1%: 0.041+1.8+0.083 ms clock, 0.16+0.16/1.5/3.0+0.33 ms cpu, 7->7->3 MB, 7 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 31 @0.556s 1%: 0.063+2.0+0.059 ms clock, 0.25+0.27/1.9/3.0+0.23 ms cpu, 7->7->4 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 32 @0.578s 1%: 0.043+2.4+0.24 ms clock, 0.17+0.067/2.1/3.6+0.97 ms cpu, 7->8->4 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 33 @0.600s 1%: 0.039+2.1+0.073 ms clock, 0.15+0.049/1.9/3.6+0.29 ms cpu, 8->8->4 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 34 @0.622s 1%: 0.032+2.3+0.22 ms clock, 0.12+0.033/2.0/4.1+0.90 ms cpu, 8->8->4 MB, 8 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 35 @0.645s 2%: 0.040+2.7+0.061 ms clock, 0.16+0.080/2.4/4.8+0.24 ms cpu, 8->8->4 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 36 @0.667s 2%: 0.041+2.9+0.058 ms clock, 0.16+0.22/2.4/4.9+0.23 ms cpu, 8->9->5 MB, 9 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 37 @0.691s 2%: 0.052+2.9+0.089 ms clock, 0.20+0.036/2.7/5.4+0.35 ms cpu, 9->9->5 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 38 @0.715s 2%: 0.040+3.6+0.081 ms clock, 0.16+0.075/3.2/6.4+0.32 ms cpu, 9->10->5 MB, 10 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 39 @0.743s 2%: 0.041+2.8+0.21 ms clock, 0.16+0.26/2.3/4.4+0.87 ms cpu, 10->10->5 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 40 @0.770s 2%: 0.043+2.8+0.053 ms clock, 0.17+0.062/2.5/5.1+0.21 ms cpu, 10->11->6 MB, 11 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 41 @0.798s 2%: 0.043+2.8+0.25 ms clock, 0.17+0.23/2.5/5.0+1.0 ms cpu, 10->11->6 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 42 @0.827s 2%: 0.040+3.2+0.057 ms clock, 0.16+0.057/3.0/5.7+0.22 ms cpu, 11->11->6 MB, 12 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 43 @0.857s 2%: 0.042+3.2+0.23 ms clock, 0.16+0.032/2.8/5.4+0.94 ms cpu, 11->12->6 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 44 @0.889s 2%: 0.041+3.0+0.060 ms clock, 0.16+0.26/2.7/5.4+0.24 ms cpu, 12->12->6 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 4 P
+gc 45 @0.922s 2%: 0.041+3.0+0.055 ms clock, 0.16+0.23/2.7/5.4+0.22 ms cpu, 12->13->7 MB, 13 MB goal, 0 MB stacks, 0 MB globals, 4 P
+Loading engine: /home/halllo-max/projects/crypto-exchange-worktrees/benchmark-integration/source/backend-final/bin/mebenchadapter.so
+Running benchmark (1996097 messages, scenario=static, mode=perf)...
+  Messages processed: 1996097
+  Trades emitted:     827
+  Wall time:          0.8552 s
+  Throughput:         2.33 M msgs/s
+  Engine threads:     after_init 8, after_run 9 (+1) — informational
+
+Correctness check:
+  Expected hash: 9803843ee404fc29c9a0aa5614f8f0d5a58b5c44fcac9ef89067886fcaaa30d1
+  Computed hash: 9803843ee404fc29c9a0aa5614f8f0d5a58b5c44fcac9ef89067886fcaaa30d1
+  Status: PASS
+
+Verdict: VALID
+
+Result file: results/mebenchadapter_static_perf_s23_20261203T010123_p984440.json
+	Command being timed: "env GOMAXPROCS=4 ME_GOGC=100 GODEBUG=gctrace=1 ./harness --engine /home/halllo-max/projects/crypto-exchange-worktrees/benchmark-integration/source/backend-final/bin/mebenchadapter.so --scenario static --mode perf"
+	User time (seconds): 3.92
+	System time (seconds): 0.51
+	Percent of CPU this job got: 84%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:05.27
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 440092
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 143770
+	Voluntary context switches: 1729
+	Involuntary context switches: 40
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 8
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
