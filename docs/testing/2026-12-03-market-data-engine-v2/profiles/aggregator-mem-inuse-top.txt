@@ -1,0 +1,35 @@
+File: marketdata.test
+Build ID: 514f77bdad921f997fcb492cad6352fa279825f6
+Type: inuse_space
+Time: 2026-12-03 14:43:33 CST
+Showing nodes accounting for 5646.63kB, 100% of 5646.63kB total
+      flat  flat%   sum%        cum   cum%
+ 5646.63kB   100%   100%  5646.63kB   100%  runtime.mallocgc
+         0     0%   100%  1536.02kB 27.20%  runtime.(*scavengerState).sleep
+         0     0%   100%  1536.02kB 27.20%  runtime.(*timer).maybeAdd
+         0     0%   100%  1536.02kB 27.20%  runtime.(*timer).modify
+         0     0%   100%  1536.02kB 27.20%  runtime.(*timer).reset (inline)
+         0     0%   100%  1536.02kB 27.20%  runtime.(*timers).addHeap
+         0     0%   100%  3590.56kB 63.59%  runtime.allocm
+         0     0%   100%  1536.02kB 27.20%  runtime.bgscavenge
+         0     0%   100%  1536.02kB 27.20%  runtime.growslice
+         0     0%   100%   512.56kB  9.08%  runtime.mProfStackInit (inline)
+         0     0%   100%   512.56kB  9.08%  runtime.main
+         0     0%   100%   512.56kB  9.08%  runtime.makeProfStackFP (inline)
+         0     0%   100%   512.56kB  9.08%  runtime.makeslice
+         0     0%   100%      513kB  9.09%  runtime.mcall
+         0     0%   100%   512.56kB  9.08%  runtime.mcommoninit
+         0     0%   100%     2565kB 45.43%  runtime.mstart
+         0     0%   100%     2565kB 45.43%  runtime.mstart0
+         0     0%   100%     2565kB 45.43%  runtime.mstart1
+         0     0%   100%  3590.56kB 63.59%  runtime.newm
+         0     0%   100%  3598.04kB 63.72%  runtime.newobject
+         0     0%   100%      513kB  9.09%  runtime.park_m
+         0     0%   100%   520.04kB  9.21%  runtime.procresize
+         0     0%   100%     2565kB 45.43%  runtime.resetspinning
+         0     0%   100%   520.04kB  9.21%  runtime.rt0_go
+         0     0%   100%   520.04kB  9.21%  runtime.schedinit
+         0     0%   100%     3078kB 54.51%  runtime.schedule
+         0     0%   100%   512.56kB  9.08%  runtime.startTemplateThread
+         0     0%   100%     3078kB 54.51%  runtime.startm
+         0     0%   100%     3078kB 54.51%  runtime.wakep

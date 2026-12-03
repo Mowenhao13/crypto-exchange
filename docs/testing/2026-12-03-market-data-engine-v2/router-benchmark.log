@@ -1,0 +1,11 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkRouterFanoutBySize/1000_events-32         	       1	   2123618 ns/op	   1087989 events/s	       438.9 md-p50-us	       694.7 md-p99-us	       394.5 outbox-p50-us	       636.6 outbox-p99-us	  954760 B/op	      55 allocs/op
+BenchmarkRouterFanoutBySize/10000_events-32        	       1	  12360376 ns/op	   1455132 events/s	       687.6 md-p50-us	       814.7 md-p99-us	       690.4 outbox-p50-us	       854.0 outbox-p99-us	 1765432 B/op	      52 allocs/op
+BenchmarkRouterFanoutBySize/100000_events-32       	       1	 140680142 ns/op	   1353343 events/s	       736.0 md-p50-us	      1104 md-p99-us	       744.9 outbox-p50-us	      1104 outbox-p99-us	 9686968 B/op	      55 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter	0.174s

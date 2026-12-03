@@ -1,10 +1,6 @@
 package engine
 
-import (
-	"context"
-
-	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc"
-)
+import "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream"
 
 // EventKind identifies the payload carried by an Event.
 type EventKind uint8
@@ -54,86 +50,11 @@ type TradeEvent struct {
 	Timestamp    int64
 }
 
-// EventQueue is a bounded asynchronous handoff from the single-writer matching
-// core to persistence and broadcast workers. Event values live in an SPSC ring;
-// channels only provide blocking and wake-up signals.
-type EventQueue struct {
-	events    *spsc.Ring[Event]
-	available chan struct{}
-	space     chan struct{}
-}
+// EventQueue is the bounded SPSC handoff used between the matching core and the
+// event router. Only the matching-core goroutine may publish, and only the
+// router goroutine may consume.
+type EventQueue = eventstream.Queue[Event]
 
 func NewEventQueue(capacity int) *EventQueue {
-	if capacity < 1 {
-		panic("engine: event queue capacity must be positive")
-	}
-	return &EventQueue{
-		events:    spsc.New[Event](uint64(capacity)),
-		available: make(chan struct{}, 1),
-		space:     make(chan struct{}, 1),
-	}
-}
-
-// Publish applies backpressure when the queue is full. Callers must not mutate
-// an event after publishing it. Only the matching-core goroutine may publish.
-func (q *EventQueue) Publish(event Event) {
-	for {
-		if q.events.TryPush(event) {
-			notify(q.available)
-			return
-		}
-		<-q.space
-	}
-}
-
-// TryPublish publishes without blocking and reports whether space was available.
-func (q *EventQueue) TryPublish(event Event) bool {
-	if !q.events.TryPush(event) {
-		return false
-	}
-	notify(q.available)
-	return true
-}
-
-// Next waits for the oldest event or context cancellation. Only one goroutine
-// may consume from an EventQueue.
-func (q *EventQueue) Next(ctx context.Context) (Event, bool) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return Event{}, false
-		}
-		if event, ok := q.TryNext(); ok {
-			return event, true
-		}
-		select {
-		case <-q.available:
-		case <-ctx.Done():
-			return Event{}, false
-		}
-	}
-}
-
-// TryNext returns the oldest event without blocking.
-func (q *EventQueue) TryNext() (Event, bool) {
-	event, ok := q.events.TryPop()
-	if !ok {
-		return Event{}, false
-	}
-	notify(q.space)
-	return event, true
-}
-
-// Len returns an upper-bound snapshot of the queued event count.
-func (q *EventQueue) Len() int {
-	return int(q.events.Len())
-}
-
-func notify(signal chan struct{}) {
-	select {
-	case signal <- struct{}{}:
-	default:
-	}
+	return eventstream.New[Event](capacity)
 }

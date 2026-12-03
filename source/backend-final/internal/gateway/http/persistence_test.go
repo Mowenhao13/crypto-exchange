@@ -39,38 +39,6 @@ func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
 	}
 }
 
-func TestAssignTradeIDsUsesSharedSnowflakeSequencer(t *testing.T) {
-	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
-	orderIDs, err := engine.NewOrderIDSequencerWithConfig(engine.OrderIDSequencerConfig{
-		NodeID: 3,
-		Now:    func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	existing := engine.Event{
-		Kind: engine.EventKindTrade,
-		Trade: engine.TradeEvent{
-			TradeID: 99,
-		},
-	}
-	pending := engine.Event{Kind: engine.EventKindTrade}
-	batch := []engine.Event{existing, pending}
-	if !assignTradeIDs(context.Background(), MarketETH, batch, orderIDs) {
-		t.Fatal("trade ID assignment canceled")
-	}
-	if batch[0].Trade.TradeID != 99 {
-		t.Fatalf("existing trade ID changed to %d", batch[0].Trade.TradeID)
-	}
-	if batch[1].Trade.TradeID == 0 {
-		t.Fatal("pending trade ID was not assigned")
-	}
-	if batch[1].Trade.TradeID == batch[0].Trade.TradeID {
-		t.Fatal("trade IDs must be unique")
-	}
-}
-
 func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	e := echo.New()

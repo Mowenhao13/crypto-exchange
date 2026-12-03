@@ -1,0 +1,37 @@
+File: marketdata.test
+Build ID: 514f77bdad921f997fcb492cad6352fa279825f6
+Type: alloc_space
+Time: 2026-12-03 14:43:33 CST
+Showing nodes accounting for 61.81MB, 100% of 61.81MB total
+Showing top 30 nodes out of 54
+      flat  flat%   sum%        cum   cum%
+      18MB 29.12% 29.12%    51.09MB 82.66%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*Aggregator).Apply
+      14MB 22.65% 51.77%    23.59MB 38.16%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).applyOrderLocked
+    9.59MB 15.51% 67.29%     9.59MB 15.51%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).set
+    6.50MB 10.52% 77.80%     6.50MB 10.52%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.publicTrade (inline)
+    5.51MB  8.92% 86.72%     5.51MB  8.92%  runtime.mallocgc
+    2.50MB  4.04% 90.77%        3MB  4.86%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).applyTradeLocked
+    1.72MB  2.79% 93.55%     1.72MB  2.79%  runtime/pprof.StartCPUProfile
+    1.10MB  1.78% 95.34%     1.10MB  1.78%  compress/flate.newDeflateFast (inline)
+       1MB  1.62% 96.95%        1MB  1.62%  testing.(*B).ResetTimer
+    0.88MB  1.43% 98.38%     1.98MB  3.21%  compress/flate.NewWriter (inline)
+    0.50MB  0.81% 99.19%     0.50MB  0.81%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).insertCandleStartLocked
+    0.50MB  0.81%   100%     0.50MB  0.81%  compress/gzip.NewWriterLevel
+         0     0%   100%     1.10MB  1.78%  compress/flate.(*compressor).init
+         0     0%   100%     1.98MB  3.21%  compress/gzip.(*Writer).Write
+         0     0%   100%     9.59MB 15.51%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).adjustLevelLocked
+         0     0%   100%    31.09MB 50.30%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.BenchmarkAggregatorDepthBySize.func1
+         0     0%   100%       20MB 32.36%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.BenchmarkAggregatorTradesBySize.func1
+         0     0%   100%     1.72MB  2.79%  main.main
+         0     0%   100%     1.50MB  2.43%  runtime.(*scavengerState).sleep
+         0     0%   100%     1.50MB  2.43%  runtime.(*timer).maybeAdd
+         0     0%   100%     1.50MB  2.43%  runtime.(*timer).modify
+         0     0%   100%     1.50MB  2.43%  runtime.(*timer).reset (inline)
+         0     0%   100%     1.50MB  2.43%  runtime.(*timers).addHeap
+         0     0%   100%     3.51MB  5.67%  runtime.allocm
+         0     0%   100%     1.50MB  2.43%  runtime.bgscavenge
+         0     0%   100%     1.50MB  2.43%  runtime.growslice
+         0     0%   100%     0.50MB  0.81%  runtime.mProfStackInit (inline)
+         0     0%   100%     2.22MB  3.60%  runtime.main
+         0     0%   100%     0.50MB  0.81%  runtime.makeProfStackFP (inline)
+         0     0%   100%     0.50MB  0.81%  runtime.makeslice
