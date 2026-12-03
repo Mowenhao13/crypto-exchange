@@ -10,6 +10,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox"
+	"github.com/sirupsen/logrus"
 )
 
 type marketAssets struct {
@@ -30,15 +31,24 @@ func assetsForMarket(market string) (marketAssets, error) {
 	}
 }
 
-type Consumer struct {
-	accounts *account.Service
+type Options struct {
+	OnBalanceChanged func(account.BalanceSnapshot)
 }
 
-func NewConsumer(accounts *account.Service) (*Consumer, error) {
+type Consumer struct {
+	accounts *account.Service
+	options  Options
+}
+
+func NewConsumer(accounts *account.Service, options ...Options) (*Consumer, error) {
 	if accounts == nil {
 		return nil, fmt.Errorf("clearing: account service must not be nil")
 	}
-	return &Consumer{accounts: accounts}, nil
+	var config Options
+	if len(options) > 0 {
+		config = options[0]
+	}
+	return &Consumer{accounts: accounts, options: config}, nil
 }
 
 func (c *Consumer) Run(ctx context.Context, outbox *outbox.Outbox) error {
@@ -49,14 +59,26 @@ func (c *Consumer) Run(ctx context.Context, outbox *outbox.Outbox) error {
 }
 
 func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
-	if record.Event.Kind == engine.EventKindOrderState {
-		return c.handleOrderState(ctx, record)
-	}
-	if record.Event.Kind != engine.EventKindTrade {
+	event := record.Event
+	switch event.Kind {
+	case engine.EventKindOrderState:
+		if err := c.handleOrderState(ctx, event); err != nil {
+			return err
+		}
+		c.publishOrderBalance(ctx, event)
+		return nil
+	case engine.EventKindTrade:
+		if err := c.handleTrade(ctx, event); err != nil {
+			return fmt.Errorf("clearing: settle outbox index %d: %w", record.Index, err)
+		}
+		c.publishTradeBalances(ctx, event)
+		return nil
+	default:
 		return nil
 	}
+}
 
-	event := record.Event
+func (c *Consumer) handleTrade(ctx context.Context, event engine.Event) error {
 	assets, err := assetsForMarket(event.Market)
 	if err != nil {
 		return err
@@ -81,7 +103,7 @@ func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
 		QuoteAmount:             quoteAmount,
 	}
 	if err := c.accounts.SettleTrade(ctx, settlement); err != nil {
-		return fmt.Errorf("clearing: settle outbox index %d: %w", record.Index, err)
+		return err
 	}
 
 	for _, order := range []engine.OrderSnapshot{event.Trade.AskOrder, event.Trade.BidOrder} {
@@ -96,16 +118,76 @@ func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
 	return nil
 }
 
-func (c *Consumer) handleOrderState(ctx context.Context, record outbox.Record) error {
-	order := record.Event.Order.Order
-	if !terminalOrderStatus(order.Status) {
-		return nil
-	}
-	if _, err := c.accounts.ReleaseReservation(ctx, OrderReservationID(order.ID)); err != nil &&
-		!errors.Is(err, account.ErrReservationNotFound) {
-		return fmt.Errorf("clearing: release terminal order reservation for order %d: %w", order.ID, err)
+func (c *Consumer) handleOrderState(ctx context.Context, event engine.Event) error {
+	order := event.Order.Order
+	if terminalOrderStatus(order.Status) {
+		if _, err := c.accounts.ReleaseReservation(ctx, OrderReservationID(order.ID)); err != nil &&
+			!errors.Is(err, account.ErrReservationNotFound) {
+			return fmt.Errorf("clearing: release terminal order reservation for order %d: %w", order.ID, err)
+		}
 	}
 	return nil
+}
+
+func (c *Consumer) publishOrderBalance(ctx context.Context, event engine.Event) {
+	if c.options.OnBalanceChanged == nil || event.Order.Order.UserID <= 0 {
+		return
+	}
+	assets, err := assetsForMarket(event.Market)
+	if err != nil {
+		logrus.WithError(err).WithField("market", event.Market).Warn("publish private order balance")
+		return
+	}
+	currency := assets.base
+	if event.Order.Order.Bid {
+		currency = assets.quote
+	}
+	c.publishBalance(ctx, event.Order.Order.UserID, currency)
+}
+
+func (c *Consumer) publishTradeBalances(ctx context.Context, event engine.Event) {
+	if c.options.OnBalanceChanged == nil {
+		return
+	}
+	assets, err := assetsForMarket(event.Market)
+	if err != nil {
+		logrus.WithError(err).WithField("market", event.Market).Warn("publish private trade balances")
+		return
+	}
+	keys := []assetKey{
+		{userID: event.Trade.BidOrder.UserID, currency: assets.base},
+		{userID: event.Trade.BidOrder.UserID, currency: assets.quote},
+		{userID: event.Trade.AskOrder.UserID, currency: assets.base},
+		{userID: event.Trade.AskOrder.UserID, currency: assets.quote},
+	}
+	seen := make(map[assetKey]struct{}, len(keys))
+	for _, key := range keys {
+		if key.userID <= 0 {
+			continue
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		c.publishBalance(ctx, key.userID, key.currency)
+	}
+}
+
+type assetKey struct {
+	userID   int64
+	currency string
+}
+
+func (c *Consumer) publishBalance(ctx context.Context, userID int64, currency string) {
+	balance, err := c.accounts.Balance(ctx, userID, currency)
+	if err != nil {
+		logrus.WithError(err).WithFields(logrus.Fields{
+			"userID":   userID,
+			"currency": currency,
+		}).Warn("load balance for private stream")
+		return
+	}
+	c.options.OnBalanceChanged(balance)
 }
 
 func terminalOrderStatus(status engine.OrderStatus) bool {

@@ -19,6 +19,7 @@ func BenchmarkRouterFanoutBySize(b *testing.B) {
 				total             time.Duration
 				marketDataLatency []time.Duration
 				outboxLatency     []time.Duration
+				privateLatency    []time.Duration
 			)
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -27,7 +28,16 @@ func BenchmarkRouterFanoutBySize(b *testing.B) {
 				upstream := eventstream.New[engine.Event](1_024)
 				marketData := eventstream.New[engine.Event](1_024)
 				outbox := eventstream.New[engine.Event](1_024)
-				router, err := New("ETH", upstream, marketData, outbox, newTestOrderIDs(b), Options{})
+				privateData := eventstream.New[engine.Event](1_024)
+				router, err := New(
+					"ETH",
+					upstream,
+					marketData,
+					outbox,
+					privateData,
+					newTestOrderIDs(b),
+					Options{},
+				)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -43,10 +53,12 @@ func BenchmarkRouterFanoutBySize(b *testing.B) {
 				starts := make([]time.Time, size)
 				marketLatencies := make([]time.Duration, size)
 				outboxLatencies := make([]time.Duration, size)
+				privateLatencies := make([]time.Duration, size)
 				var consumers sync.WaitGroup
-				consumers.Add(2)
+				consumers.Add(3)
 				go consumeLatencies(ctx, marketData, starts, marketLatencies, &consumers)
 				go consumeLatencies(ctx, outbox, starts, outboxLatencies, &consumers)
+				go consumeLatencies(ctx, privateData, starts, privateLatencies, &consumers)
 
 				started := time.Now()
 				for eventIndex := 0; eventIndex < size; eventIndex++ {
@@ -65,6 +77,7 @@ func BenchmarkRouterFanoutBySize(b *testing.B) {
 				routerWait.Wait()
 				marketDataLatency = append(marketDataLatency, marketLatencies...)
 				outboxLatency = append(outboxLatency, outboxLatencies...)
+				privateLatency = append(privateLatency, privateLatencies...)
 			}
 
 			if total > 0 {
@@ -74,6 +87,8 @@ func BenchmarkRouterFanoutBySize(b *testing.B) {
 			b.ReportMetric(percentileMicros(marketDataLatency, 0.99), "md-p99-us")
 			b.ReportMetric(percentileMicros(outboxLatency, 0.50), "outbox-p50-us")
 			b.ReportMetric(percentileMicros(outboxLatency, 0.99), "outbox-p99-us")
+			b.ReportMetric(percentileMicros(privateLatency, 0.50), "private-p50-us")
+			b.ReportMetric(percentileMicros(privateLatency, 0.99), "private-p99-us")
 		})
 	}
 }

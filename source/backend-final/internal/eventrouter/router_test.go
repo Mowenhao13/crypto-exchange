@@ -15,8 +15,9 @@ func TestRouterFansOutSameTradeEventWithAssignedID(t *testing.T) {
 	upstream := eventstream.New[engine.Event](8)
 	marketData := eventstream.New[engine.Event](8)
 	outbox := eventstream.New[engine.Event](8)
+	privateData := eventstream.New[engine.Event](8)
 	orderIDs := newTestOrderIDs(t)
-	router, err := New("ETH", upstream, marketData, outbox, orderIDs, Options{})
+	router, err := New("ETH", upstream, marketData, outbox, privateData, orderIDs, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,14 +46,28 @@ func TestRouterFansOutSameTradeEventWithAssignedID(t *testing.T) {
 	}
 	marketEvent := nextEvent(t, marketData, ctx)
 	outboxEvent := nextEvent(t, outbox, ctx)
+	privateEvent := nextEvent(t, privateData, ctx)
 	if marketEvent.Trade.TradeID == 0 {
 		t.Fatal("market-data trade ID was not assigned")
 	}
-	if marketEvent.Trade.TradeID != outboxEvent.Trade.TradeID {
-		t.Fatalf("trade IDs diverged: market=%d outbox=%d", marketEvent.Trade.TradeID, outboxEvent.Trade.TradeID)
+	if marketEvent.Trade.TradeID != outboxEvent.Trade.TradeID ||
+		marketEvent.Trade.TradeID != privateEvent.Trade.TradeID {
+		t.Fatalf(
+			"trade IDs diverged: market=%d outbox=%d private=%d",
+			marketEvent.Trade.TradeID,
+			outboxEvent.Trade.TradeID,
+			privateEvent.Trade.TradeID,
+		)
 	}
-	if marketEvent.Sequence != event.Sequence || outboxEvent.Sequence != event.Sequence {
-		t.Fatalf("sequence diverged: market=%d outbox=%d", marketEvent.Sequence, outboxEvent.Sequence)
+	if marketEvent.Sequence != event.Sequence ||
+		outboxEvent.Sequence != event.Sequence ||
+		privateEvent.Sequence != event.Sequence {
+		t.Fatalf(
+			"sequence diverged: market=%d outbox=%d private=%d",
+			marketEvent.Sequence,
+			outboxEvent.Sequence,
+			privateEvent.Sequence,
+		)
 	}
 
 	preset := event
@@ -63,8 +78,16 @@ func TestRouterFansOutSameTradeEventWithAssignedID(t *testing.T) {
 	}
 	marketEvent = nextEvent(t, marketData, ctx)
 	outboxEvent = nextEvent(t, outbox, ctx)
-	if marketEvent.Trade.TradeID != 99 || outboxEvent.Trade.TradeID != 99 {
-		t.Fatalf("preset trade ID was overwritten: market=%d outbox=%d", marketEvent.Trade.TradeID, outboxEvent.Trade.TradeID)
+	privateEvent = nextEvent(t, privateData, ctx)
+	if marketEvent.Trade.TradeID != 99 ||
+		outboxEvent.Trade.TradeID != 99 ||
+		privateEvent.Trade.TradeID != 99 {
+		t.Fatalf(
+			"preset trade ID was overwritten: market=%d outbox=%d private=%d",
+			marketEvent.Trade.TradeID,
+			outboxEvent.Trade.TradeID,
+			privateEvent.Trade.TradeID,
+		)
 	}
 	cancel()
 	wait.Wait()
@@ -76,7 +99,16 @@ func TestRouterPreservesOrderAcrossBothDownstreams(t *testing.T) {
 	upstream := eventstream.New[engine.Event](64)
 	marketData := eventstream.New[engine.Event](64)
 	outbox := eventstream.New[engine.Event](64)
-	router, err := New("ETH", upstream, marketData, outbox, newTestOrderIDs(t), Options{})
+	privateData := eventstream.New[engine.Event](64)
+	router, err := New(
+		"ETH",
+		upstream,
+		marketData,
+		outbox,
+		privateData,
+		newTestOrderIDs(t),
+		Options{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +124,12 @@ func TestRouterPreservesOrderAcrossBothDownstreams(t *testing.T) {
 
 	marketSequences := make([]uint64, eventCount)
 	outboxSequences := make([]uint64, eventCount)
+	privateSequences := make([]uint64, eventCount)
 	var consumers sync.WaitGroup
-	consumers.Add(2)
+	consumers.Add(3)
 	go consumeSequences(ctx, marketData, marketSequences, &consumers)
 	go consumeSequences(ctx, outbox, outboxSequences, &consumers)
+	go consumeSequences(ctx, privateData, privateSequences, &consumers)
 
 	for sequence := uint64(1); sequence <= eventCount; sequence++ {
 		if !upstream.PublishContext(ctx, engine.Event{
@@ -111,12 +145,15 @@ func TestRouterPreservesOrderAcrossBothDownstreams(t *testing.T) {
 	routerWait.Wait()
 
 	for index := range marketSequences {
-		if marketSequences[index] != uint64(index+1) || outboxSequences[index] != marketSequences[index] {
+		if marketSequences[index] != uint64(index+1) ||
+			outboxSequences[index] != marketSequences[index] ||
+			privateSequences[index] != marketSequences[index] {
 			t.Fatalf(
-				"event[%d] market=%d outbox=%d",
+				"event[%d] market=%d outbox=%d private=%d",
 				index,
 				marketSequences[index],
 				outboxSequences[index],
+				privateSequences[index],
 			)
 		}
 	}
@@ -126,7 +163,16 @@ func TestRouterCancellationUnblocksFullDownstream(t *testing.T) {
 	upstream := eventstream.New[engine.Event](8)
 	marketData := eventstream.New[engine.Event](1)
 	outbox := eventstream.New[engine.Event](1)
-	router, err := New("ETH", upstream, marketData, outbox, newTestOrderIDs(t), Options{})
+	privateData := eventstream.New[engine.Event](1)
+	router, err := New(
+		"ETH",
+		upstream,
+		marketData,
+		outbox,
+		privateData,
+		newTestOrderIDs(t),
+		Options{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +204,7 @@ func TestRouterCancellationUnblocksFullDownstream(t *testing.T) {
 }
 
 func TestRouterRejectsInvalidDependencies(t *testing.T) {
-	if _, err := New("", nil, nil, nil, nil, Options{}); !errors.Is(err, ErrInvalidRouter) {
+	if _, err := New("", nil, nil, nil, nil, nil, Options{}); !errors.Is(err, ErrInvalidRouter) {
 		t.Fatalf("error = %v, want ErrInvalidRouter", err)
 	}
 }

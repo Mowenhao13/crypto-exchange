@@ -1,0 +1,22 @@
+File: privatedata.test
+Build ID: 801fda4cfc470da26f501777769c151644c0c621
+Type: alloc_space
+Time: 2026-12-03 16:15:46 CST
+Showing nodes accounting for 37242.05kB, 100% of 37242.05kB total
+Showing top 15 nodes out of 42
+      flat  flat%   sum%        cum   cum%
+23555.95kB 63.25% 63.25% 31371.95kB 84.24%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata.BenchmarkHubPublishOrder
+    7816kB 20.99% 84.24%     7816kB 20.99%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata.(*Hub).Subscribe
+ 2059.04kB  5.53% 89.77%  2059.04kB  5.53%  runtime.mallocgc
+ 1762.94kB  4.73% 94.50%  1762.94kB  4.73%  runtime/pprof.StartCPUProfile
+  512.08kB  1.37% 95.88%   512.08kB  1.37%  compress/gzip.NewWriterLevel
+  512.02kB  1.37% 97.25%   512.02kB  1.37%  testing.(*B).ResetTimer
+  512.01kB  1.37% 98.63%   512.01kB  1.37%  fmt.(*fmt).fmtSbx
+     512kB  1.37%   100%      512kB  1.37%  os.newFile
+         0     0%   100%   512.01kB  1.37%  fmt.(*fmt).fmtBx (inline)
+         0     0%   100%   512.01kB  1.37%  fmt.(*pp).doPrintf
+         0     0%   100%   512.01kB  1.37%  fmt.(*pp).fmtBytes
+         0     0%   100%   512.01kB  1.37%  fmt.(*pp).printArg
+         0     0%   100%   512.01kB  1.37%  fmt.Sprintf
+         0     0%   100%  2274.96kB  6.11%  main.main
+         0     0%   100%      512kB  1.37%  os.Open

@@ -24,12 +24,13 @@ type Options struct {
 }
 
 type Router struct {
-	market     string
-	upstream   *eventstream.Queue[engine.Event]
-	marketData *eventstream.Queue[engine.Event]
-	outbox     *eventstream.Queue[engine.Event]
-	orderIDs   *engine.OrderIDSequencer
-	onError    func(error)
+	market      string
+	upstream    *eventstream.Queue[engine.Event]
+	marketData  *eventstream.Queue[engine.Event]
+	outbox      *eventstream.Queue[engine.Event]
+	privateData *eventstream.Queue[engine.Event]
+	orderIDs    *engine.OrderIDSequencer
+	onError     func(error)
 }
 
 func New(
@@ -37,6 +38,7 @@ func New(
 	upstream *eventstream.Queue[engine.Event],
 	marketData *eventstream.Queue[engine.Event],
 	outbox *eventstream.Queue[engine.Event],
+	privateData *eventstream.Queue[engine.Event],
 	orderIDs *engine.OrderIDSequencer,
 	options Options,
 ) (*Router, error) {
@@ -44,6 +46,7 @@ func New(
 		upstream == nil ||
 		marketData == nil ||
 		outbox == nil ||
+		privateData == nil ||
 		orderIDs == nil {
 		return nil, ErrInvalidRouter
 	}
@@ -51,17 +54,18 @@ func New(
 		options.OnError = func(error) {}
 	}
 	return &Router{
-		market:     market,
-		upstream:   upstream,
-		marketData: marketData,
-		outbox:     outbox,
-		orderIDs:   orderIDs,
-		onError:    options.OnError,
+		market:      market,
+		upstream:    upstream,
+		marketData:  marketData,
+		outbox:      outbox,
+		privateData: privateData,
+		orderIDs:    orderIDs,
+		onError:     options.OnError,
 	}, nil
 }
 
 // Run is the only consumer of the upstream SPSC queue. Each consumed event is
-// assigned a trade ID when needed, then enqueued to both downstream SPSC queues.
+// assigned a trade ID when needed, then enqueued to all downstream SPSC queues.
 // Fan-out is not atomic across queues; if one downstream queue is full, the
 // router stops consuming upstream and applies blocking backpressure to matching.
 func (r *Router) Run(ctx context.Context) {
@@ -83,6 +87,9 @@ func (r *Router) Run(ctx context.Context) {
 			return
 		}
 		if !r.outbox.PublishContext(ctx, event) {
+			return
+		}
+		if !r.privateData.PublishContext(ctx, event) {
 			return
 		}
 	}
