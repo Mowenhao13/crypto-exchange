@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
@@ -16,11 +17,19 @@ const (
 
 	commandFixedSizeV1 = 45
 	commandFixedSizeV2 = 55
+
+	minCommandsPerEncodeShard = 32
+	maxPooledEncodeBufferSize = 4 << 20
 )
 
 var (
 	ErrInvalidCommand  = errors.New("command: invalid command")
 	ErrInvalidEncoding = errors.New("command: invalid encoding")
+	encodeBufferPool   = sync.Pool{
+		New: func() any {
+			return new([]byte)
+		},
+	}
 )
 
 type Kind uint8
@@ -64,6 +73,13 @@ type Journal struct {
 	log *wal.Log
 }
 
+// BatchOptions controls command batch encoding.
+type BatchOptions struct {
+	// EncodeShards divides a batch into contiguous encoding shards. Payloads are
+	// still appended to the WAL in their original order.
+	EncodeShards int
+}
+
 func Open(dir string, options wal.Options) (*Journal, error) {
 	log, err := wal.Open(dir, options)
 	if err != nil {
@@ -81,14 +97,18 @@ func (j *Journal) Append(cmd Command) (uint64, error) {
 }
 
 func (j *Journal) AppendBatch(commands []Command) ([]uint64, error) {
-	payloads := make([][]byte, len(commands))
-	for i, cmd := range commands {
-		payload, err := Encode(cmd)
-		if err != nil {
-			return nil, err
-		}
-		payloads[i] = payload
+	return j.AppendBatchWithOptions(commands, BatchOptions{})
+}
+
+// AppendBatchWithOptions encodes commands, then writes the payloads in input
+// order. Encoding shards write disjoint slices of payloads and WAL order is not
+// affected by shard completion order.
+func (j *Journal) AppendBatchWithOptions(commands []Command, options BatchOptions) ([]uint64, error) {
+	payloads, buffers, err := encodeCommandBatch(commands, options.EncodeShards)
+	if err != nil {
+		return nil, err
 	}
+	defer releaseEncodeBuffers(buffers)
 	return j.log.AppendBatch(payloads)
 }
 
@@ -232,6 +252,119 @@ func AppendEncode(dst []byte, cmd Command) ([]byte, error) {
 
 func encode(cmd Command) ([]byte, error) {
 	return appendEncode(nil, cmd), nil
+}
+
+type encodeShardError struct {
+	index int
+	err   error
+}
+
+func encodeCommandBatch(commands []Command, shards int) ([][]byte, []*[]byte, error) {
+	if len(commands) == 0 {
+		return [][]byte{}, nil, nil
+	}
+	shards = normalizedEncodeShards(len(commands), shards)
+	payloads := make([][]byte, len(commands))
+	buffers := make([]*[]byte, shards)
+	errs := make([]encodeShardError, shards)
+
+	var wait sync.WaitGroup
+	encodeShard := func(shard int) {
+		defer wait.Done()
+		start, end := encodeShardBounds(len(commands), shards, shard)
+
+		buffer := encodeBufferPool.Get().(*[]byte)
+		buf := (*buffer)[:0]
+		required := 0
+		for i := start; i < end; i++ {
+			required += commandFixedSizeV2 + len(commands[i].Market)
+		}
+		if cap(buf) < required {
+			buf = make([]byte, 0, required)
+		}
+
+		for i := start; i < end; i++ {
+			offset := len(buf)
+			var err error
+			buf, err = AppendEncode(buf, commands[i])
+			if err != nil {
+				errs[shard] = encodeShardError{index: i, err: err}
+				break
+			}
+			payloads[i] = buf[offset:len(buf):len(buf)]
+		}
+		*buffer = buf
+		buffers[shard] = buffer
+	}
+
+	if shards == 1 {
+		wait.Add(1)
+		encodeShard(0)
+	} else {
+		wait.Add(shards)
+		for shard := 0; shard < shards; shard++ {
+			go encodeShard(shard)
+		}
+	}
+	wait.Wait()
+
+	firstErr := encodeShardError{index: len(commands)}
+	for _, shardErr := range errs {
+		if shardErr.err != nil && shardErr.index < firstErr.index {
+			firstErr = shardErr
+		}
+	}
+	if firstErr.err != nil {
+		releaseEncodeBuffers(buffers)
+		return nil, nil, firstErr.err
+	}
+	return payloads, buffers, nil
+}
+
+func normalizedEncodeShards(commands, requested int) int {
+	if requested <= 1 || commands < 2 {
+		return 1
+	}
+	maxShards := commands / minCommandsPerEncodeShard
+	if maxShards < 1 {
+		maxShards = 1
+	}
+	if requested > maxShards {
+		requested = maxShards
+	}
+	if requested > commands {
+		requested = commands
+	}
+	return requested
+}
+
+func encodeShardBounds(total, shards, shard int) (int, int) {
+	base := total / shards
+	remainder := total % shards
+	extra := shard
+	if extra > remainder {
+		extra = remainder
+	}
+	start := shard*base + extra
+	end := start + base
+	if shard < remainder {
+		end++
+	}
+	return start, end
+}
+
+func releaseEncodeBuffers(buffers []*[]byte) {
+	for _, buffer := range buffers {
+		if buffer == nil {
+			continue
+		}
+		if cap(*buffer) > maxPooledEncodeBufferSize {
+			*buffer = nil
+		} else {
+			*buffer = (*buffer)[:0]
+		}
+		encodeBufferPool.Put(buffer)
+	}
 }
 
 func appendEncode(dst []byte, cmd Command) []byte {

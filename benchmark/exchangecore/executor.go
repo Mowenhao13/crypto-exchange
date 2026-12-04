@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"math"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"sync"
@@ -32,12 +33,14 @@ type bookExecutor struct {
 	orderSymbols map[engine.OrderID]int
 	journal      *persistencecommand.Journal
 	journalPath  string
+	encodeShards int
 }
 
 func newBookExecutor(
 	workerID, workers int,
 	symbols int,
 	orderPoolCapacities []int,
+	encodeShards int,
 ) *bookExecutor {
 	books := make(map[int]*engine.Orderbook)
 	for symbol := 0; symbol < symbols; symbol++ {
@@ -63,6 +66,7 @@ func newBookExecutor(
 		books:        books,
 		active:       make(map[engine.OrderID]trackedOrder),
 		orderSymbols: make(map[engine.OrderID]int),
+		encodeShards: encodeShards,
 	}
 }
 
@@ -149,7 +153,10 @@ func (e *bookExecutor) executeBatch(commands []Command) error {
 		}
 		primitives = append(primitives, compiled...)
 	}
-	if _, err := e.journal.AppendBatch(primitives); err != nil {
+	if _, err := e.journal.AppendBatchWithOptions(
+		primitives,
+		persistencecommand.BatchOptions{EncodeShards: e.encodeShards},
+	); err != nil {
 		return fmt.Errorf("benchmark: append journal batch: %w", err)
 	}
 	for _, primitive := range primitives {
@@ -411,12 +418,13 @@ type engineWorker struct {
 func newEngineWorker(
 	id, workers, symbols, queueSize, groupCommitSize int,
 	orderPoolCapacities []int,
+	encodeShards int,
 ) *engineWorker {
 	worker := &engineWorker{
 		id:              id,
 		workers:         workers,
 		groupCommitSize: groupCommitSize,
-		executor:        newBookExecutor(id, workers, symbols, orderPoolCapacities),
+		executor:        newBookExecutor(id, workers, symbols, orderPoolCapacities, encodeShards),
 		batchCh:         make(chan batchRequest, 1),
 		taskCh:          make(chan taskRequest, queueSize),
 		done:            make(chan struct{}),
@@ -502,6 +510,7 @@ type EngineOptions struct {
 	GroupCommitSize           int
 	Journaling                bool
 	JournalRoot               string
+	JournalEncodeShards       int
 	OrderPoolCapacityBySymbol []int
 }
 
@@ -522,6 +531,9 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 	}
 	if options.GroupCommitSize < 1 {
 		options.GroupCommitSize = 1
+	}
+	if options.JournalEncodeShards < 1 {
+		options.JournalEncodeShards = defaultJournalEncodeShards(options.MatchingEngines)
 	}
 	if len(options.OrderPoolCapacityBySymbol) != 0 &&
 		len(options.OrderPoolCapacityBySymbol) != plan.Symbols {
@@ -545,6 +557,7 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 			options.RingBufferSize,
 			options.GroupCommitSize,
 			options.OrderPoolCapacityBySymbol,
+			options.JournalEncodeShards,
 		)
 		engine.workers[worker] = engineWorker
 	}
@@ -557,6 +570,21 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 		}
 	}
 	return engine, nil
+}
+
+func defaultJournalEncodeShards(workers int) int {
+	const maxEncodeShardsPerWorker = 4
+	if workers < 1 {
+		workers = 1
+	}
+	shards := runtime.GOMAXPROCS(0) / workers
+	if shards < 1 {
+		shards = 1
+	}
+	if shards > maxEncodeShardsPerWorker {
+		shards = maxEncodeShardsPerWorker
+	}
+	return shards
 }
 
 // recommendedOrderPoolCapacities tracks the maximum simultaneously live GTC
