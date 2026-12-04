@@ -34,11 +34,12 @@ func runJournaling(
 		}
 
 		engine, err := NewEngine(scenario.Plan, EngineOptions{
-			MatchingEngines: scenario.Performance.MatchingEngines,
-			RingBufferSize:  scenario.Performance.RingBufferSize,
-			GroupCommitSize: scenario.Performance.MessagesInGroupLimit,
-			Journaling:      true,
-			JournalRoot:     journalRoot,
+			MatchingEngines:           scenario.Performance.MatchingEngines,
+			RingBufferSize:            scenario.Performance.RingBufferSize,
+			GroupCommitSize:           scenario.Performance.MessagesInGroupLimit,
+			Journaling:                true,
+			JournalRoot:               journalRoot,
+			OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 		})
 		if err != nil {
 			_ = os.RemoveAll(journalRoot)

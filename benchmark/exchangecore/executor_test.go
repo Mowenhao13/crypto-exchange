@@ -24,8 +24,9 @@ func TestEngineExecutesGeneratedWorkloadDeterministically(t *testing.T) {
 
 	run := func() uint64 {
 		engine, err := NewEngine(plan, EngineOptions{
-			MatchingEngines: 2,
-			RingBufferSize:  4096,
+			MatchingEngines:           2,
+			RingBufferSize:            4096,
+			OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 		})
 		if err != nil {
 			t.Fatal(err)

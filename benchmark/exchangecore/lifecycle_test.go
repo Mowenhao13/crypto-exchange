@@ -9,7 +9,12 @@ func TestPersistenceWorkloadLifecycleRemainsExecutable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	executor := newBookExecutor(0, 1, scenario.Plan.Symbols)
+	executor := newBookExecutor(
+		0,
+		1,
+		scenario.Plan.Symbols,
+		recommendedOrderPoolCapacities(workload),
+	)
 	for _, command := range workload.Fill {
 		if err := executor.execute(command); err != nil {
 			t.Fatal(err)

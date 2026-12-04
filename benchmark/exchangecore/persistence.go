@@ -26,7 +26,7 @@ func runPersistence(
 	haveExpected := false
 
 	for iteration := 0; iteration < iterations; iteration++ {
-		engine, cleanup, err := newPreparedEngine(ctx, scenario, workload.Fill, iteration)
+		engine, cleanup, err := newPreparedEngine(ctx, scenario, workload, iteration)
 		if err != nil {
 			return nil, validation, err
 		}

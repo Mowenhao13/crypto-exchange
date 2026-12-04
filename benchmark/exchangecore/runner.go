@@ -108,7 +108,7 @@ func runThroughput(
 	haveExpected := false
 
 	for iteration := 0; iteration < iterations; iteration++ {
-		engine, cleanup, err := newPreparedEngine(ctx, scenario, workload.Fill, iteration)
+		engine, cleanup, err := newPreparedEngine(ctx, scenario, workload, iteration)
 		if err != nil {
 			return nil, validation, err
 		}
@@ -222,7 +222,7 @@ func runScheduledCycle(
 	if targetTPS < 1 {
 		return LatencyRate{}, fmt.Errorf("target tps must be positive")
 	}
-	engine, cleanup, err := newPreparedEngine(ctx, scenario, workload.Fill, targetTPS)
+	engine, cleanup, err := newPreparedEngine(ctx, scenario, workload, targetTPS)
 	if err != nil {
 		return LatencyRate{}, err
 	}
@@ -292,7 +292,7 @@ func runCommandLatency(
 	haveExpected := false
 
 	for iteration := 0; iteration < iterations; iteration++ {
-		engine, cleanup, err := newPreparedEngine(ctx, scenario, workload.Fill, iteration)
+		engine, cleanup, err := newPreparedEngine(ctx, scenario, workload, iteration)
 		if err != nil {
 			return nil, validation, err
 		}
@@ -460,7 +460,7 @@ func runScheduleWithSink(
 	sink LatencySink,
 	warmup bool,
 ) (LatencyRate, error) {
-	engine, cleanup, err := newPreparedEngine(ctx, scenario, workload.Fill, targetTPS)
+	engine, cleanup, err := newPreparedEngine(ctx, scenario, workload, targetTPS)
 	if err != nil {
 		return LatencyRate{}, err
 	}
@@ -513,7 +513,7 @@ func runScheduleWithSink(
 func newPreparedEngine(
 	ctx context.Context,
 	scenario Scenario,
-	fill []Command,
+	workload Workload,
 	nonce int,
 ) (*Engine, func(), error) {
 	var (
@@ -531,18 +531,19 @@ func newPreparedEngine(
 		}
 	}
 	engine, err := NewEngine(scenario.Plan, EngineOptions{
-		MatchingEngines: scenario.Performance.MatchingEngines,
-		RingBufferSize:  scenario.Performance.RingBufferSize,
-		GroupCommitSize: scenario.Performance.MessagesInGroupLimit,
-		Journaling:      scenario.Plan.Journaling,
-		JournalRoot:     journalRoot,
+		MatchingEngines:           scenario.Performance.MatchingEngines,
+		RingBufferSize:            scenario.Performance.RingBufferSize,
+		GroupCommitSize:           scenario.Performance.MessagesInGroupLimit,
+		Journaling:                scenario.Plan.Journaling,
+		JournalRoot:               journalRoot,
+		OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 	})
 	if err != nil {
 		cleanup()
 		return nil, cleanup, err
 	}
-	if len(fill) > 0 {
-		if _, err := engine.ExecuteBatch(ctx, fill); err != nil {
+	if len(workload.Fill) > 0 {
+		if _, err := engine.ExecuteBatch(ctx, workload.Fill); err != nil {
 			engine.Close()
 			cleanup()
 			return nil, cleanup, fmt.Errorf("benchmark: prefill: %w", err)

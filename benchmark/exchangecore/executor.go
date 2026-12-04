@@ -34,13 +34,21 @@ type bookExecutor struct {
 	journalPath  string
 }
 
-func newBookExecutor(workerID, workers int, symbols int) *bookExecutor {
+func newBookExecutor(
+	workerID, workers int,
+	symbols int,
+	orderPoolCapacities []int,
+) *bookExecutor {
 	books := make(map[int]*engine.Orderbook)
 	for symbol := 0; symbol < symbols; symbol++ {
 		if symbol%workers != workerID {
 			continue
 		}
-		book := engine.NewOrderbookWithTradeHistory(false)
+		options := engine.OrderbookOptions{KeepTrades: false}
+		if symbol < len(orderPoolCapacities) {
+			options.OrderPoolCapacity = orderPoolCapacities[symbol]
+		}
+		book := engine.NewOrderbookWithOptions(options)
 		if err := book.SetMarketRules(engine.MarketRules{
 			PriceTick:   1,
 			BaseLotSize: 1,
@@ -163,19 +171,22 @@ func (e *bookExecutor) applyPrimitive(command persistencecommand.Command) error 
 	}
 	switch command.Kind {
 	case persistencecommand.KindPlaceLimit:
-		order := command.Order()
-		trades, err := book.PlaceLimitOrder(command.Price, order)
+		trades, err := book.PlaceLimitOrderSpec(command.Price, command.OrderSpec())
 		if err != nil {
 			return fmt.Errorf("benchmark: place %d: %w", command.OrderID, err)
 		}
 		e.applyMakerFills(trades)
-		if command.TimeInForce == engine.TimeInForceGTC && order.Size > 0 {
+		remaining := command.Size
+		for _, trade := range trades {
+			remaining -= trade.Size
+		}
+		if command.TimeInForce == engine.TimeInForceGTC && remaining > 0 {
 			e.active[command.OrderID] = trackedOrder{
 				id:        command.OrderID,
 				symbol:    symbol,
 				bid:       command.Bid,
 				price:     command.Price,
-				remaining: order.Size,
+				remaining: remaining,
 			}
 		}
 		return nil
@@ -397,12 +408,15 @@ type engineWorker struct {
 	done            chan struct{}
 }
 
-func newEngineWorker(id, workers, symbols, queueSize, groupCommitSize int) *engineWorker {
+func newEngineWorker(
+	id, workers, symbols, queueSize, groupCommitSize int,
+	orderPoolCapacities []int,
+) *engineWorker {
 	worker := &engineWorker{
 		id:              id,
 		workers:         workers,
 		groupCommitSize: groupCommitSize,
-		executor:        newBookExecutor(id, workers, symbols),
+		executor:        newBookExecutor(id, workers, symbols, orderPoolCapacities),
 		batchCh:         make(chan batchRequest, 1),
 		taskCh:          make(chan taskRequest, queueSize),
 		done:            make(chan struct{}),
@@ -483,11 +497,12 @@ func (w *engineWorker) run() {
 }
 
 type EngineOptions struct {
-	MatchingEngines int
-	RingBufferSize  int
-	GroupCommitSize int
-	Journaling      bool
-	JournalRoot     string
+	MatchingEngines           int
+	RingBufferSize            int
+	GroupCommitSize           int
+	Journaling                bool
+	JournalRoot               string
+	OrderPoolCapacityBySymbol []int
 }
 
 type Engine struct {
@@ -508,6 +523,14 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 	if options.GroupCommitSize < 1 {
 		options.GroupCommitSize = 1
 	}
+	if len(options.OrderPoolCapacityBySymbol) != 0 &&
+		len(options.OrderPoolCapacityBySymbol) != plan.Symbols {
+		return nil, fmt.Errorf(
+			"benchmark: order pool capacities=%d, expected symbols=%d",
+			len(options.OrderPoolCapacityBySymbol),
+			plan.Symbols,
+		)
+	}
 	engine := &Engine{
 		workers:   make([]*engineWorker, options.MatchingEngines),
 		symbols:   plan.Symbols,
@@ -521,6 +544,7 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 			plan.Symbols,
 			options.RingBufferSize,
 			options.GroupCommitSize,
+			options.OrderPoolCapacityBySymbol,
 		)
 		engine.workers[worker] = engineWorker
 	}
@@ -533,6 +557,49 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 		}
 	}
 	return engine, nil
+}
+
+// recommendedOrderPoolCapacities tracks the maximum simultaneously live GTC
+// orders per symbol. This is a conservative upper bound because maker fills can
+// release prefill slots earlier. The extra slot covers the in-flight order
+// acquired before PlaceLimitOrderSpec either rests or terminates.
+func recommendedOrderPoolCapacities(workload Workload) []int {
+	symbols := workload.Plan.Symbols
+	if symbols < 1 {
+		return nil
+	}
+
+	live := make([]int, symbols)
+	peak := make([]int, symbols)
+	observe := func(symbol int) {
+		if live[symbol] > peak[symbol] {
+			peak[symbol] = live[symbol]
+		}
+	}
+
+	for _, command := range workload.Fill {
+		live[command.Symbol]++
+		observe(command.Symbol)
+	}
+	for _, command := range workload.Benchmark {
+		switch command.Kind {
+		case CommandPlace:
+			if command.OrderType == BenchmarkGTC || command.OrderType == 0 {
+				live[command.Symbol]++
+			}
+		case CommandCancel:
+			if live[command.Symbol] > 0 {
+				live[command.Symbol]--
+			}
+		}
+		observe(command.Symbol)
+	}
+
+	capacities := make([]int, symbols)
+	for symbol := range capacities {
+		capacities[symbol] = maxInt(1, peak[symbol]+1)
+	}
+	return capacities
 }
 
 func (e *Engine) ExecuteBatch(ctx context.Context, commands []Command) (uint64, error) {
