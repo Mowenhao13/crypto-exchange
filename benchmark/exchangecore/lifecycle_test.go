@@ -14,6 +14,7 @@ func TestPersistenceWorkloadLifecycleRemainsExecutable(t *testing.T) {
 		1,
 		scenario.Plan.Symbols,
 		recommendedOrderPoolCapacities(workload),
+		1,
 	)
 	for _, command := range workload.Fill {
 		if err := executor.execute(command); err != nil {

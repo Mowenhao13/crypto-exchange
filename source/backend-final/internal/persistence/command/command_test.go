@@ -3,6 +3,7 @@ package command
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"testing"
@@ -557,6 +558,139 @@ func TestJournalBatchValidationWritesNothing(t *testing.T) {
 	}
 	if last != 0 {
 		t.Fatalf("invalid batch advanced WAL index to %d", last)
+	}
+}
+
+func TestJournalParallelEncodingPreservesBatchOrder(t *testing.T) {
+	dir := t.TempDir()
+	journal, err := Open(dir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	commands := make([]Command, 513)
+	for i := range commands {
+		commands[i] = Command{
+			Kind:      KindPlaceLimit,
+			Market:    fmt.Sprintf("S-%03d", i%17),
+			OrderID:   engine.OrderID(i + 1),
+			UserID:    int64(i%31 + 1),
+			Size:      float64(i%9 + 1),
+			Price:     float64(10_000 + i%101),
+			Bid:       i%2 == 0,
+			Timestamp: int64(i + 1),
+		}
+	}
+	indexes, err := journal.AppendBatchWithOptions(commands, BatchOptions{EncodeShards: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, index := range indexes {
+		if index != uint64(i+1) {
+			t.Fatalf("index[%d] = %d, want %d", i, index, i+1)
+		}
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+
+	var replayed []Command
+	if err := reopened.Replay(func(_ uint64, command Command) error {
+		replayed = append(replayed, command)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(replayed, commands) {
+		t.Fatal("parallel encoding changed WAL command order or content")
+	}
+}
+
+func TestJournalParallelEncodingValidationWritesNothing(t *testing.T) {
+	journal, err := Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+
+	commands := make([]Command, 128)
+	for i := range commands {
+		commands[i] = Command{
+			Kind:      KindCancel,
+			Market:    "ETH-USDT",
+			OrderID:   engine.OrderID(i + 1),
+			Timestamp: int64(i + 1),
+		}
+	}
+	commands[97].Timestamp = 0
+	if _, err := journal.AppendBatchWithOptions(commands, BatchOptions{EncodeShards: 4}); !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("expected invalid command error, got %v", err)
+	}
+	last, err := journal.LastIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last != 0 {
+		t.Fatalf("invalid parallel batch advanced WAL index to %d", last)
+	}
+}
+
+func BenchmarkEncodeCommandBatchShards(b *testing.B) {
+	commands := make([]Command, 4_096)
+	for i := range commands {
+		commands[i] = Command{
+			Kind:         KindPlaceLimit,
+			Market:       fmt.Sprintf("SYMBOL-%05d", i%997),
+			OrderID:      engine.OrderID(i + 1),
+			UserID:       int64(i%10_000 + 1),
+			Size:         float64(i%100 + 1),
+			Price:        float64(10_000 + i%1_000),
+			Bid:          i%2 == 0,
+			Timestamp:    int64(i + 1),
+			QuantityUnit: engine.QuantityUnitBase,
+			TimeInForce:  engine.TimeInForceGTC,
+		}
+	}
+
+	b.Run("legacy-per-command-allocation", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			payloads := make([][]byte, len(commands))
+			for j, command := range commands {
+				payload, err := Encode(command)
+				if err != nil {
+					b.Fatal(err)
+				}
+				payloads[j] = payload
+			}
+			if len(payloads) != len(commands) {
+				b.Fatalf("payloads = %d, want %d", len(payloads), len(commands))
+			}
+		}
+	})
+
+	for _, shards := range []int{1, 2, 4, 8} {
+		b.Run(fmt.Sprintf("shards-%d", shards), func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				payloads, buffers, err := encodeCommandBatch(commands, shards)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(payloads) != len(commands) {
+					b.Fatalf("payloads = %d, want %d", len(payloads), len(commands))
+				}
+				releaseEncodeBuffers(buffers)
+			}
+		})
 	}
 }
 
