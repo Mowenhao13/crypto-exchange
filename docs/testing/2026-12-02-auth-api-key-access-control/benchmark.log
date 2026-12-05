@@ -1,9 +1,0 @@
-goos: linux
-goarch: amd64
-pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth
-cpu: QEMU Virtual CPU version 2.5+
-BenchmarkAuthenticateSession-4           	  132880	     17974 ns/op	    3768 B/op	      53 allocs/op
-BenchmarkAuthenticateSessionParallel-4   	  378228	      5977 ns/op	    3768 B/op	      53 allocs/op
-BenchmarkAuthenticateAPIKey-4            	 2315218	      1034 ns/op	      64 B/op	       2 allocs/op
-BenchmarkAuthenticateAPIKeyParallel-4    	 7225173	       352.7 ns/op	      64 B/op	       2 allocs/op
-PASS
