@@ -1,3 +1,0 @@
-running journaling_multi_symbol_medium family=journaling scale=full ...
-  status=true duration=1m18.528584243s workload={GTC:1519476 IOC:87235 FOKBudget:1485 Cancel:180717 Move:2453519 Reduce:7568 TradeCandidates:88720} output=../docs/testing/2026-12-04-wal-encoding-shard-parallel/baseline/results/journaling_multi_symbol_medium.json
-  journaling iter=0 bytes=616728817 original=0.297M/s replay=0.207M/s ratio=0.70

@@ -1,6 +1,0 @@
-=== RUN   TestKafkaIndependentConsumerGroups
---- PASS: TestKafkaIndependentConsumerGroups (1.16s)
-=== RUN   TestKafkaPipelinePersistsBothStoresIdempotently
---- PASS: TestKafkaPipelinePersistsBothStoresIdempotently (1.19s)
-PASS
-ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka	3.449s

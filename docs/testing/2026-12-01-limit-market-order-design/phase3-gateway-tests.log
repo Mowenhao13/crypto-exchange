@@ -1,9 +1,0 @@
-# internal/fuzz
-gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
-=== RUN   TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve
-time="2026-12-02T00:50:48+08:00" level=info msg="order matched" avgPrice=100 market=ETH size=1 walIndex=2
---- PASS: TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve (0.21s)
-=== RUN   TestLimitFOKUnfillableReleasesReservation
---- PASS: TestLimitFOKUnfillableReleasesReservation (0.20s)
-PASS
-ok  	github.com/anthdm/crypto-exchange/internal/gateway/http	0.436s

@@ -1,7 +1,0 @@
-goos: linux
-goarch: amd64
-pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter
-cpu: QEMU Virtual CPU version 2.5+
-BenchmarkRouterFanoutBySize/10000_events-32         	       1	  19497168 ns/op	    946123 events/s	      1062 md-p50-us	      1273 md-p99-us	      1055 outbox-p50-us	      1262 outbox-p99-us	      1049 private-p50-us	      1262 private-p99-us	 2381600 B/op	      73 allocs/op
-PASS
-ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter	0.033s

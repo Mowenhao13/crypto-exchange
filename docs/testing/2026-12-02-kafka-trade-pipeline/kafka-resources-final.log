@@ -1,8 +1,0 @@
-MemoryCurrent=686944256
-MemoryPeak=688144384
-CPUUsageNSec=40001675000
-TasksCurrent=138
-    PID    PPID   RSS    VSZ %CPU %MEM     ELAPSED COMMAND
- 743121       1 687160 13769380 5.7  1.0     11:29 java
-  S0     S1     E      O      M     CCS    YGC     YGCT     FGC    FGCT     CGC    CGCT       GCT   
-  0.00  81.35  31.46  19.16  97.74  91.59      9     0.043     0     0.000     4     0.005     0.048

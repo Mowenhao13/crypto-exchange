@@ -1,6 +1,0 @@
-scenario	gc_cycles	max_heap_before_mb	max_heap_after_gc_mb	final_heap_after_gc_mb	max_gc_cpu_pct	max_rss_kib	process_wall_s	throughput_msgs_per_s	verdict
-static	45	13	7	7	2	440092	5.27	2.33	VALID
-normal	80	3	1	1	1	438016	5.41	1.86	VALID
-swing-25	76	3	1	1	1	438044	5.44	1.84	VALID
-swing-40	73	4	0	0	1	437924	5.41	1.90	VALID
-flash-crash	71	3	0	0	1	438496	5.39	1.98	VALID
