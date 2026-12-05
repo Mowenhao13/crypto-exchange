@@ -100,13 +100,22 @@ type SlowCommand struct {
 }
 
 type HiccupReport struct {
-	Rate            int               `json:"rate"`
-	ThresholdNS     int64             `json:"threshold_ns"`
-	Cycles          int               `json:"cycles"`
-	HiccupCount     uint64            `json:"hiccup_count"`
-	MaxHiccupNS     int64             `json:"max_hiccup_ns"`
-	SampleHiccupsNS []int64           `json:"sample_hiccups_ns"`
-	Histogram       HistogramSnapshot `json:"histogram"`
+	Rate                int                              `json:"rate"`
+	ThresholdNS         int64                            `json:"threshold_ns"`
+	Cycles              int                              `json:"cycles"`
+	HiccupCount         uint64                           `json:"hiccup_count"`
+	MaxHiccupNS         int64                            `json:"max_hiccup_ns"`
+	SampleHiccupsNS     []int64                          `json:"sample_hiccups_ns"`
+	Histogram           HistogramSnapshot                `json:"histogram"`
+	LatencySampleStride uint64                           `json:"latency_sample_stride"`
+	ByOperation         map[string]HiccupOperationReport `json:"by_operation,omitempty"`
+}
+
+type HiccupOperationReport struct {
+	Count             uint64            `json:"count"`
+	Frequency         float64           `json:"frequency"`
+	OfferedRatePerSec float64           `json:"offered_rate_per_sec"`
+	Latency           HistogramSnapshot `json:"latency"`
 }
 
 type PersistenceIteration struct {

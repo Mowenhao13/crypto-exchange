@@ -363,16 +363,20 @@ func runCommandLatency(
 }
 
 type hiccupSink struct {
-	mu        sync.Mutex
-	histogram *Histogram
-	threshold int64
-	count     uint64
-	max       int64
-	samples   []int64
+	mu         sync.Mutex
+	histogram  *Histogram
+	operations *commandOperationMetrics
+	threshold  int64
+	count      uint64
+	max        int64
+	samples    []int64
 }
 
 func (s *hiccupSink) RecordNanos(nanos int64) {
 	s.histogram.RecordNanos(nanos)
+	if s.operations != nil {
+		s.operations.recordCompletion(nanos)
+	}
 	if nanos <= s.threshold {
 		return
 	}
@@ -392,9 +396,16 @@ func runHiccups(
 	scenario Scenario,
 	workload Workload,
 ) (*HiccupReport, ValidationReport, error) {
+	if scenario.Performance.MatchingEngines != 1 {
+		return nil, ValidationReport{}, fmt.Errorf(
+			"benchmark: hiccup command metrics require one matching engine, got %d",
+			scenario.Performance.MatchingEngines,
+		)
+	}
 	sink := &hiccupSink{
-		histogram: NewHistogram(),
-		threshold: scenario.HiccupThreshold.Nanoseconds(),
+		histogram:  NewHistogram(),
+		operations: newCommandOperationMetrics(workload.Benchmark, scenario.HiccupCycles),
+		threshold:  scenario.HiccupThreshold.Nanoseconds(),
 	}
 	validation := ValidationReport{
 		BalanceCheck:    "not_available_in_standalone_matching_core",
@@ -441,14 +452,17 @@ func runHiccups(
 	validation.Passed = true
 	validation.ExpectedHash = expectedHash
 	validation.ObservedHash = expectedHash
+	histogram := sink.histogram.Snapshot()
 	return &HiccupReport{
-		Rate:            scenario.HiccupRate,
-		ThresholdNS:     sink.threshold,
-		Cycles:          scenario.HiccupCycles,
-		HiccupCount:     sink.count,
-		MaxHiccupNS:     sink.max,
-		SampleHiccupsNS: sink.samples,
-		Histogram:       sink.histogram.Snapshot(),
+		Rate:                scenario.HiccupRate,
+		ThresholdNS:         sink.threshold,
+		Cycles:              scenario.HiccupCycles,
+		HiccupCount:         sink.count,
+		MaxHiccupNS:         sink.max,
+		SampleHiccupsNS:     sink.samples,
+		Histogram:           histogram,
+		LatencySampleStride: commandOperationLatencySampleStride,
+		ByOperation:         sink.operations.snapshot(scenario.HiccupRate),
 	}, validation, nil
 }
 

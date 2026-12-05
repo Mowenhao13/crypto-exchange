@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
+	"sort"
 	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/benchmark/exchangecore"
@@ -218,11 +219,31 @@ func printResult(result exchangecore.Result, path string) {
 	}
 	if result.Hiccups != nil {
 		fmt.Printf(
-			"  hiccups count=%d worst=%.3fms threshold=%.3fms\n",
+			"  hiccups count=%d worst=%.3fms threshold=%.3fms latency_sample_stride=%d\n",
 			result.Hiccups.HiccupCount,
 			float64(result.Hiccups.MaxHiccupNS)/1e6,
 			float64(result.Hiccups.ThresholdNS)/1e6,
+			result.Hiccups.LatencySampleStride,
 		)
+		operations := make([]string, 0, len(result.Hiccups.ByOperation))
+		for operation := range result.Hiccups.ByOperation {
+			operations = append(operations, operation)
+		}
+		sort.Strings(operations)
+		for _, operation := range operations {
+			metrics := result.Hiccups.ByOperation[operation]
+			fmt.Printf(
+				"  hiccup operation=%s count=%d frequency=%.3f%% offered=%.1f/s samples=%d p50=%.3fms p99=%.3fms worst=%.3fms\n",
+				operation,
+				metrics.Count,
+				metrics.Frequency*100,
+				metrics.OfferedRatePerSec,
+				metrics.Latency.Count,
+				float64(metrics.Latency.P50NS)/1e6,
+				float64(metrics.Latency.P99NS)/1e6,
+				float64(metrics.Latency.MaxNS)/1e6,
+			)
+		}
 	}
 	if result.Persistence != nil {
 		for _, iteration := range result.Persistence.Iterations {
