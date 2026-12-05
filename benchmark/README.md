@@ -152,6 +152,16 @@ coordinated-omission 特性。
 
 默认固定 500K commands/s，记录超过 200µs 的完成延迟、最大 hiccup 和样本。
 
+`hiccup_margin` 额外输出 `hiccups.by_operation`：
+
+- 每个命令类型的精确命令数量和频率
+- 按 offered rate 折算的命令类型频率
+- 该类型的完成延迟分位数
+
+命令数量在 benchmark 前扫描 workload 得到，不占用热路径。按类型延迟按确定性的
+`latency_sample_stride=64` 采样，即每 64 条完成命令采样 1 条。采样记录使用无锁、
+固定桶 histogram，不产生分配；完成时间戳在进入统计逻辑前已经确定。
+
 ### Persistence
 
 - 在 benchmark 前捕获 prefill snapshot。

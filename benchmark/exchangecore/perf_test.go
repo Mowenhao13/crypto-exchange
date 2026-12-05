@@ -5,6 +5,7 @@ package exchangecore
 import (
 	"context"
 	"os"
+	"sort"
 	"testing"
 )
 
@@ -118,12 +119,31 @@ func runFamilyTests(t *testing.T, family Family) {
 			}
 			if result.Hiccups != nil {
 				t.Logf(
-					"hiccups count=%d threshold=%.3fms worst=%.3fms p99=%.3fms",
+					"hiccups count=%d threshold=%.3fms worst=%.3fms p99=%.3fms latency_sample_stride=%d",
 					result.Hiccups.HiccupCount,
 					float64(result.Hiccups.ThresholdNS)/1e6,
 					float64(result.Hiccups.MaxHiccupNS)/1e6,
 					float64(result.Hiccups.Histogram.P99NS)/1e6,
+					result.Hiccups.LatencySampleStride,
 				)
+				operations := make([]string, 0, len(result.Hiccups.ByOperation))
+				for operation := range result.Hiccups.ByOperation {
+					operations = append(operations, operation)
+				}
+				sort.Strings(operations)
+				for _, operation := range operations {
+					metrics := result.Hiccups.ByOperation[operation]
+					t.Logf(
+						"hiccup operation=%s count=%d frequency=%.3f%% samples=%d p50=%.3fms p99=%.3fms worst=%.3fms",
+						operation,
+						metrics.Count,
+						metrics.Frequency*100,
+						metrics.Latency.Count,
+						float64(metrics.Latency.P50NS)/1e6,
+						float64(metrics.Latency.P99NS)/1e6,
+						float64(metrics.Latency.MaxNS)/1e6,
+					)
+				}
 			}
 			if result.Persistence != nil {
 				for _, iteration := range result.Persistence.Iterations {
