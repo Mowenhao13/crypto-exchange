@@ -1,0 +1,3 @@
+running journaling_multi_symbol_medium family=journaling scale=full ...
+  status=true duration=1m18.44583381s workload={GTC:1519476 IOC:87235 FOKBudget:1485 Cancel:180717 Move:2453519 Reduce:7568 TradeCandidates:88720} output=../docs/testing/2026-12-05-wal-async-fdatasync/results/profile-medium/journaling_multi_symbol_medium.json
+  journaling iter=0 bytes=616728817 original=0.451M/s replay=0.213M/s ratio=0.47

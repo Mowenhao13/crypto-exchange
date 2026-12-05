@@ -1,0 +1,116 @@
+{
+  "scenario": {
+    "id": "latency_journaling_margin",
+    "family": "latency-journaling",
+    "description": "single-margin offered-rate latency with disk journaling",
+    "plan": {
+      "name": "single-margin",
+      "symbols": 1,
+      "users": 1000,
+      "accounts": 2000,
+      "prefill_orders": 1000,
+      "benchmark_commands": 3000000,
+      "symbol_mode": "margin",
+      "prefill_mode": "orders-number",
+      "avalanche_ioc": false,
+      "journaling": true,
+      "snapshot": false,
+      "expected_orderbook_depth": 1000
+    },
+    "performance": {
+      "name": "latency",
+      "ring_buffer_size": 32768,
+      "matching_engines": 1,
+      "risk_engines": 1,
+      "messages_in_group_limit": 256,
+      "max_group_duration": 10000,
+      "send_l2_for_every_command": false,
+      "l2_refresh_depth": 8,
+      "wait_strategy": "busy-spin",
+      "order_book_implementation": "direct"
+    },
+    "iterations": 0,
+    "warmup_cycles": 1,
+    "command_iterations": 0,
+    "latency_start_rate": 200000,
+    "latency_rate_step": 100000,
+    "latency_warmup_rate": 1000000,
+    "max_latency_rates": 1,
+    "hiccup_rate": 0,
+    "hiccup_threshold": 0,
+    "hiccup_cycles": 0
+  },
+  "scale": "full",
+  "workload": {
+    "gtc": 270196,
+    "ioc": 87195,
+    "fok_budget": 1557,
+    "cancel": 179759,
+    "move": 2454907,
+    "reduce": 7386,
+    "trade_candidates": 88752
+  },
+  "started_at": "2026-12-05T15:02:18.722881558+08:00",
+  "duration": 58701158527,
+  "memory": {
+    "before": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 237460616,
+      "heap_inuse": 238149632,
+      "heap_idle": 4792320,
+      "heap_released": 4792320,
+      "heap_objects": 269883,
+      "sys": 248355144,
+      "num_gc": 1,
+      "pause_total_ns": 59530,
+      "gc_cpu_fraction": 0.00609878738406242
+    },
+    "after": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 690840,
+      "heap_inuse": 1056768,
+      "heap_idle": 509599744,
+      "heap_released": 509108224,
+      "heap_objects": 518,
+      "sys": 520456568,
+      "num_gc": 21,
+      "pause_total_ns": 2930496,
+      "gc_cpu_fraction": 0.0003443258170453199
+    }
+  },
+  "validation": {
+    "passed": true,
+    "expected_hash": 12588671672365965203,
+    "observed_hash": 12588671672365965203,
+    "command_errors": 0,
+    "crossed_books": 0,
+    "balance_check": "not_available_in_standalone_matching_core",
+    "final_state_check": "deterministic_snapshot_hash_and_uncrossed_books"
+  },
+  "latency": {
+    "rates": [
+      {
+        "target_tps": 200000,
+        "achieved_tps": 103711.90117585432,
+        "warmup": false,
+        "duration_ns": 28926284891,
+        "histogram": {
+          "count": 3000000,
+          "min_ns": 1583172,
+          "mean_ns": 6288333158,
+          "max_ns": 13927056715,
+          "p50_ns": 6033506304,
+          "p90_ns": 12108955648,
+          "p95_ns": 12905873408,
+          "p99_ns": 13207863296,
+          "p999_ns": 13920894976,
+          "p9999_ns": 13929283584
+        },
+        "state_hash": 12588671672365965203,
+        "command_errors": 0
+      }
+    ]
+  }
+}

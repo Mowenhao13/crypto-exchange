@@ -1,0 +1,13 @@
+captured_at=2026-12-05T15:30:28+08:00
+uname=Linux Halllo-max-studio 7.0.0-28-generic #28~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Wed Jul  1 15:50:57 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+cpu_model=QEMU Virtual CPU version 2.5+
+cpu_count=32
+memory=62Gi
+swap=4.0Gi
+disk=250G total, 100G available
+go_version=go version go1.26.11 linux/amd64
+benchmark_gomaxprocs=4
+benchmark_gogc=100
+benchmark_seed=23
+git_branch=feat/disk-journaling-perf
+git_base_commit=8ee6c691ea181038c6f70990a00ab2a131199676

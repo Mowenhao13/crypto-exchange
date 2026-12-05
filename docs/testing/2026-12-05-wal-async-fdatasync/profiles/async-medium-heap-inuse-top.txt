@@ -1,0 +1,30 @@
+File: perfbench-async-v6
+Build ID: 59ae48fca52e9f9b5201e750da14d5fa7094f3b3
+Type: inuse_space
+Time: 2026-12-05 15:26:13 CST
+Showing nodes accounting for 3242.32kB, 100% of 3242.32kB total
+      flat  flat%   sum%        cum   cum%
+ 1546.04kB 47.68% 47.68%  1546.04kB 47.68%  runtime.mallocgc
+ 1184.27kB 36.53% 84.21%  1184.27kB 36.53%  runtime/pprof.StartCPUProfile
+     512kB 15.79%   100%      512kB 15.79%  os.newFile
+         0     0%   100%  1696.28kB 52.32%  main.main
+         0     0%   100%  1696.28kB 52.32%  main.startCPUProfile
+         0     0%   100%      512kB 15.79%  os.Create (inline)
+         0     0%   100%      512kB 15.79%  os.OpenFile
+         0     0%   100%      512kB 15.79%  os.openFileNolog
+         0     0%   100%     1026kB 31.64%  runtime.allocm
+         0     0%   100%  1696.28kB 52.32%  runtime.main
+         0     0%   100%      513kB 15.82%  runtime.mcall
+         0     0%   100%      513kB 15.82%  runtime.mstart
+         0     0%   100%      513kB 15.82%  runtime.mstart0
+         0     0%   100%      513kB 15.82%  runtime.mstart1
+         0     0%   100%     1026kB 31.64%  runtime.newm
+         0     0%   100%  1546.04kB 47.68%  runtime.newobject
+         0     0%   100%      513kB 15.82%  runtime.park_m
+         0     0%   100%   520.04kB 16.04%  runtime.procresize
+         0     0%   100%     1026kB 31.64%  runtime.resetspinning
+         0     0%   100%   520.04kB 16.04%  runtime.rt0_go
+         0     0%   100%   520.04kB 16.04%  runtime.schedinit
+         0     0%   100%     1026kB 31.64%  runtime.schedule
+         0     0%   100%     1026kB 31.64%  runtime.startm
+         0     0%   100%     1026kB 31.64%  runtime.wakep

@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/anishathalye/porcupine"
 )
 
 func TestWALAppendBatchAndReopen(t *testing.T) {
@@ -22,7 +25,7 @@ func TestWALAppendBatchAndReopen(t *testing.T) {
 	}
 
 	payloads := [][]byte{[]byte("alpha"), []byte("beta"), []byte("gamma")}
-	indexes, err := log.AppendBatch(payloads)
+	indexes, err := appendBatchAndWait(context.Background(), log, payloads)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +60,255 @@ func TestWALAppendBatchAndReopen(t *testing.T) {
 	assertEqual(t, last, uint64(3))
 }
 
+func TestWALAppendFutureCompletesAfterSyncAndReleasesOnce(t *testing.T) {
+	syncStarted := make(chan struct{})
+	allowSync := make(chan struct{})
+	var startOnce sync.Once
+	var releases atomic.Int32
+
+	log, err := Open(t.TempDir(), Options{
+		syncFile: func(file *os.File) error {
+			startOnce.Do(func() {
+				close(syncStarted)
+			})
+			<-allowSync
+			return syncData(file)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	future, err := log.AppendBatch(context.Background(), Batch{
+		Payloads: [][]byte{[]byte("alpha"), []byte("beta")},
+		Release: func(error) {
+			releases.Add(1)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-syncStarted:
+	case <-time.After(time.Second):
+		t.Fatal("writer did not start fdatasync")
+	}
+	select {
+	case <-future.Done():
+		t.Fatal("future completed before fdatasync returned")
+	default:
+	}
+
+	close(allowSync)
+	indexes, err := future.Wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, indexes, []uint64{1, 2})
+	if got := releases.Load(); got != 1 {
+		t.Fatalf("release calls = %d, want 1", got)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := releases.Load(); got != 1 {
+		t.Fatalf("release calls after close = %d, want 1", got)
+	}
+}
+
+func TestWALCloseDrainsAcceptedFutures(t *testing.T) {
+	log, err := Open(t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const batches = 20
+	futures := make([]*AppendFuture, batches)
+	for i := range futures {
+		future, err := log.AppendBatch(context.Background(), Batch{
+			Payloads: [][]byte{[]byte(fmt.Sprintf("record-%02d", i))},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		futures[i] = future
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for i, future := range futures {
+		indexes, err := future.Wait(context.Background())
+		if err != nil {
+			t.Fatalf("future %d: %v", i, err)
+		}
+		assertEqual(t, indexes, []uint64{uint64(i + 1)})
+	}
+}
+
+func TestWALSyncFailureFailsAcceptedFutures(t *testing.T) {
+	syncStarted := make(chan struct{})
+	allowSync := make(chan struct{})
+	var startOnce sync.Once
+	syncErr := errors.New("injected sync failure")
+
+	log, err := Open(t.TempDir(), Options{
+		syncFile: func(*os.File) error {
+			startOnce.Do(func() {
+				close(syncStarted)
+			})
+			<-allowSync
+			return syncErr
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := log.AppendBatch(context.Background(), Batch{
+		Payloads: [][]byte{[]byte("first")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-syncStarted:
+	case <-time.After(time.Second):
+		t.Fatal("writer did not start fdatasync")
+	}
+	second, err := log.AppendBatch(context.Background(), Batch{
+		Payloads: [][]byte{[]byte("second")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(allowSync)
+
+	if _, err := first.Wait(context.Background()); !errors.Is(err, syncErr) {
+		t.Fatalf("first future error = %v", err)
+	}
+	if _, err := second.Wait(context.Background()); !errors.Is(err, syncErr) {
+		t.Fatalf("second future error = %v", err)
+	}
+	select {
+	case <-log.failed:
+	case <-time.After(time.Second):
+		t.Fatal("writer did not publish failed state")
+	}
+	if _, err := log.AppendBatch(context.Background(), Batch{
+		Payloads: [][]byte{[]byte("late")},
+	}); !errors.Is(err, syncErr) {
+		t.Fatalf("append after failure error = %v", err)
+	}
+	if err := log.Close(); !errors.Is(err, syncErr) {
+		t.Fatalf("close error = %v", err)
+	}
+}
+
+func TestWALWriteQueueAppliesContextBackpressure(t *testing.T) {
+	syncStarted := make(chan struct{})
+	allowSync := make(chan struct{})
+	var startOnce sync.Once
+
+	log, err := Open(t.TempDir(), Options{
+		WriteQueueSize: 1,
+		syncFile: func(file *os.File) error {
+			startOnce.Do(func() {
+				close(syncStarted)
+			})
+			<-allowSync
+			return syncData(file)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := log.Append(context.Background(), []byte("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-syncStarted:
+	case <-time.After(time.Second):
+		t.Fatal("writer did not start fdatasync")
+	}
+	second, err := log.Append(context.Background(), []byte("second"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := log.Append(ctx, []byte("third")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("full queue append error = %v", err)
+	}
+
+	close(allowSync)
+	if _, err := first.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWALInlineModeUsesFutureWithoutWriterGoroutine(t *testing.T) {
+	log, err := Open(t.TempDir(), Options{WriteMode: WriteModeInline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	future, err := log.AppendBatch(context.Background(), Batch{
+		Payloads: [][]byte{[]byte("inline")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexes, err := future.Wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, indexes, []uint64{1})
+	batches, records := log.Stats()
+	if batches != 1 || records != 1 {
+		t.Fatalf("stats batches=%d records=%d", batches, records)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWALInlineModePropagatesSyncFailure(t *testing.T) {
+	syncErr := errors.New("inline sync failure")
+	log, err := Open(t.TempDir(), Options{
+		WriteMode: WriteModeInline,
+		syncFile: func(*os.File) error {
+			return syncErr
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	future, err := log.Append(context.Background(), []byte("inline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := future.Wait(context.Background()); !errors.Is(err, syncErr) {
+		t.Fatalf("future error = %v", err)
+	}
+	select {
+	case <-log.failed:
+	case <-time.After(time.Second):
+		t.Fatal("inline WAL did not publish failed state")
+	}
+	if err := log.Close(); !errors.Is(err, syncErr) {
+		t.Fatalf("close error = %v", err)
+	}
+}
+
 func TestWALRotatesSegmentsAndReplaysInOrder(t *testing.T) {
 	dir := t.TempDir()
 	log, err := Open(dir, Options{MaxSegmentBytes: 80})
@@ -65,7 +317,7 @@ func TestWALRotatesSegmentsAndReplaysInOrder(t *testing.T) {
 	}
 	for i := 0; i < 5; i++ {
 		payload := bytes.Repeat([]byte{byte(i)}, 16)
-		if _, err := log.Append(payload); err != nil {
+		if _, err := appendAndWait(context.Background(), log, payload); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,7 +367,7 @@ func TestWALRepairsIncompleteTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.Append([]byte("durable")); err != nil {
+	if _, err := appendAndWait(context.Background(), log, []byte("durable")); err != nil {
 		t.Fatal(err)
 	}
 	if err := log.Close(); err != nil {
@@ -159,7 +411,7 @@ func TestWALRepairsIncompleteTail(t *testing.T) {
 	assertEqual(t, len(records), 1)
 	assertEqual(t, string(records[0].Data), "durable")
 
-	next, err := reopened.Append([]byte("after-repair"))
+	next, err := appendAndWait(context.Background(), reopened, []byte("after-repair"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +427,7 @@ func TestWALRejectsChecksumCorruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.Append([]byte("checksum-protected")); err != nil {
+	if _, err := appendAndWait(context.Background(), log, []byte("checksum-protected")); err != nil {
 		t.Fatal(err)
 	}
 	if err := log.Close(); err != nil {
@@ -204,7 +456,11 @@ func TestWALIterateFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	if _, err := log.AppendBatch([][]byte{[]byte("a"), []byte("b"), []byte("c"), []byte("d")}); err != nil {
+	if _, err := appendBatchAndWait(
+		context.Background(),
+		log,
+		[][]byte{[]byte("a"), []byte("b"), []byte("c"), []byte("d")},
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -230,7 +486,7 @@ func TestWALIterateFromUsesRebuiltSparseCheckpoints(t *testing.T) {
 	for i := range payloads {
 		payloads[i] = []byte("payload")
 	}
-	if _, err := log.AppendBatch(payloads); err != nil {
+	if _, err := appendBatchAndWait(context.Background(), log, payloads); err != nil {
 		t.Fatal(err)
 	}
 	if err := log.Close(); err != nil {
@@ -265,7 +521,11 @@ func TestWALTruncateBeforeKeepsTailAndIndexContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 10; i++ {
-		if _, err := log.Append([]byte(fmt.Sprintf("record-%02d", i))); err != nil {
+		if _, err := appendAndWait(
+			context.Background(),
+			log,
+			[]byte(fmt.Sprintf("record-%02d", i)),
+		); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -296,7 +556,7 @@ func TestWALTruncateBeforeKeepsTailAndIndexContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertEqual(t, indexes, []uint64{6, 7, 8, 9, 10})
-	next, err := reopened.Append([]byte("after-truncate"))
+	next, err := appendAndWait(context.Background(), reopened, []byte("after-truncate"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +571,11 @@ func TestWALTruncateAllStillContinuesIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.AppendBatch([][]byte{[]byte("one"), []byte("two"), []byte("three")}); err != nil {
+	if _, err := appendBatchAndWait(
+		context.Background(),
+		log,
+		[][]byte{[]byte("one"), []byte("two"), []byte("three")},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if err := log.TruncateBefore(4); err != nil {
@@ -333,7 +597,7 @@ func TestWALTruncateAllStillContinuesIndex(t *testing.T) {
 	if last != 3 {
 		t.Fatalf("last index = %d", last)
 	}
-	next, err := reopened.Append([]byte("four"))
+	next, err := appendAndWait(context.Background(), reopened, []byte("four"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +612,7 @@ func TestWALRejectsCorruptBaseIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.Append([]byte("one")); err != nil {
+	if _, err := appendAndWait(context.Background(), log, []byte("one")); err != nil {
 		t.Fatal(err)
 	}
 	if err := log.TruncateBefore(1); err != nil {
@@ -418,7 +682,7 @@ func TestWALConcurrentBatchAppendsHaveUniqueIndexes(t *testing.T) {
 				for i := range payloads {
 					payloads[i] = []byte(fmt.Sprintf("%02d:%02d:%02d", worker, batch, i))
 				}
-				appended, err := log.AppendBatch(payloads)
+				appended, err := appendBatchAndWait(context.Background(), log, payloads)
 				if err != nil {
 					t.Errorf("append batch: %v", err)
 					return
@@ -444,6 +708,77 @@ func TestWALConcurrentBatchAppendsHaveUniqueIndexes(t *testing.T) {
 		if !seen[index] {
 			t.Fatalf("missing index %d", index)
 		}
+	}
+}
+
+func TestWALConcurrentAppendFuturesAreLinearizable(t *testing.T) {
+	const (
+		workers     = 16
+		perProducer = 20
+	)
+
+	log, err := Open(t.TempDir(), Options{MaxSegmentBytes: 8 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+
+	history := make([]porcupine.Operation, 0, workers*perProducer)
+	var historyMu sync.Mutex
+	var waitGroup sync.WaitGroup
+	waitGroup.Add(workers)
+	for worker := 0; worker < workers; worker++ {
+		worker := worker
+		go func() {
+			defer waitGroup.Done()
+			for i := 0; i < perProducer; i++ {
+				call := time.Now().UnixNano()
+				future, err := log.Append(
+					context.Background(),
+					[]byte(fmt.Sprintf("%02d:%02d", worker, i)),
+				)
+				if err != nil {
+					t.Errorf("append: %v", err)
+					return
+				}
+				indexes, err := future.Wait(context.Background())
+				if err != nil {
+					t.Errorf("wait: %v", err)
+					return
+				}
+				ret := time.Now().UnixNano()
+				historyMu.Lock()
+				history = append(history, porcupine.Operation{
+					ClientId: worker,
+					Input:    struct{}{},
+					Call:     call,
+					Output:   indexes[0],
+					Return:   ret,
+				})
+				historyMu.Unlock()
+			}
+		}()
+	}
+	waitGroup.Wait()
+
+	model := porcupine.Model{
+		Init: func() interface{} {
+			return uint64(0)
+		},
+		Step: func(state interface{}, _ interface{}, output interface{}) (bool, interface{}) {
+			current := state.(uint64)
+			index := output.(uint64)
+			if index != current+1 {
+				return false, state
+			}
+			return true, index
+		},
+		Equal: func(left interface{}, right interface{}) bool {
+			return left.(uint64) == right.(uint64)
+		},
+	}
+	if result := porcupine.CheckOperationsTimeout(model, history, 5*time.Second); result != porcupine.Ok {
+		t.Fatalf("concurrent append history is not linearizable: %s", result)
 	}
 }
 
@@ -613,7 +948,7 @@ func BenchmarkWALAppendBatch(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, err := log.AppendBatch(payloads); err != nil {
+				if _, err := appendBatchAndWait(context.Background(), log, payloads); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -623,6 +958,26 @@ func BenchmarkWALAppendBatch(b *testing.B) {
 			}
 		})
 	}
+}
+
+func appendAndWait(ctx context.Context, log *Log, payload []byte) (uint64, error) {
+	future, err := log.Append(ctx, payload)
+	if err != nil {
+		return 0, err
+	}
+	indexes, err := future.Wait(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return indexes[0], nil
+}
+
+func appendBatchAndWait(ctx context.Context, log *Log, payloads [][]byte) ([]uint64, error) {
+	future, err := log.AppendBatch(ctx, Batch{Payloads: payloads})
+	if err != nil {
+		return nil, err
+	}
+	return future.Wait(ctx)
 }
 
 func onlySegment(t *testing.T, dir string) string {

@@ -1,0 +1,126 @@
+{
+  "scenario": {
+    "id": "journaling_multi_symbol_medium",
+    "family": "journaling",
+    "description": "medium snapshot plus journal recovery",
+    "plan": {
+      "name": "medium",
+      "symbols": 200,
+      "users": 2000,
+      "accounts": 5000,
+      "prefill_orders": 5000,
+      "benchmark_commands": 20000,
+      "symbol_mode": "mixed",
+      "prefill_mode": "orders-number-plus-quarter",
+      "avalanche_ioc": false,
+      "journaling": true,
+      "snapshot": false,
+      "expected_orderbook_depth": 100
+    },
+    "performance": {
+      "name": "throughput",
+      "ring_buffer_size": 65536,
+      "matching_engines": 4,
+      "risk_engines": 2,
+      "messages_in_group_limit": 4096,
+      "max_group_duration": 4000000,
+      "send_l2_for_every_command": false,
+      "l2_refresh_depth": 8,
+      "wait_strategy": "busy-spin",
+      "order_book_implementation": "direct"
+    },
+    "iterations": 3,
+    "warmup_cycles": 1,
+    "command_iterations": 2,
+    "latency_start_rate": 20000,
+    "latency_rate_step": 20000,
+    "latency_warmup_rate": 50000,
+    "max_latency_rates": 3,
+    "hiccup_rate": 0,
+    "hiccup_threshold": 0,
+    "hiccup_cycles": 1
+  },
+  "scale": "smoke",
+  "workload": {
+    "gtc": 8098,
+    "ioc": 577,
+    "fok_budget": 12,
+    "cancel": 1205,
+    "move": 16307,
+    "reduce": 51,
+    "trade_candidates": 589
+  },
+  "started_at": "2026-12-05T14:20:22.054902595+08:00",
+  "duration": 3406620595,
+  "memory": {
+    "before": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 2897560,
+      "heap_inuse": 3235840,
+      "heap_idle": 4825088,
+      "heap_released": 4759552,
+      "heap_objects": 5340,
+      "sys": 12278024,
+      "num_gc": 0,
+      "pause_total_ns": 0,
+      "gc_cpu_fraction": 0
+    },
+    "after": {
+      "go_version": "go1.26.11",
+      "gomaxprocs": 4,
+      "heap_alloc": 622824,
+      "heap_inuse": 983040,
+      "heap_idle": 82313216,
+      "heap_released": 82165760,
+      "heap_objects": 424,
+      "sys": 90892568,
+      "num_gc": 22,
+      "pause_total_ns": 3039293,
+      "gc_cpu_fraction": 0.004406983481181361
+    }
+  },
+  "validation": {
+    "passed": true,
+    "expected_hash": 11187033085713555520,
+    "observed_hash": 11187033085713555520,
+    "command_errors": 0,
+    "crossed_books": 0,
+    "balance_check": "not_available_in_standalone_matching_core",
+    "final_state_check": "snapshot_plus_journal_replay_state_hash"
+  },
+  "journaling": {
+    "iterations": [
+      {
+        "iteration": 0,
+        "journal_bytes": 3852921,
+        "write_duration_ns": 593668473,
+        "replay_duration_ns": 71530868,
+        "original_million_per_sec": 0.033688836294326854,
+        "replay_million_per_sec": 0.2795995709153145,
+        "replay_ratio": 8.299472515837499,
+        "state_hash": 11187033085713555520
+      },
+      {
+        "iteration": 1,
+        "journal_bytes": 3852921,
+        "write_duration_ns": 33283488,
+        "replay_duration_ns": 60660580,
+        "original_million_per_sec": 0.6008985596701885,
+        "replay_million_per_sec": 0.32970340870463155,
+        "replay_ratio": 0.5486839723589849,
+        "state_hash": 11187033085713555520
+      },
+      {
+        "iteration": 2,
+        "journal_bytes": 3852921,
+        "write_duration_ns": 37452414,
+        "replay_duration_ns": 61035521,
+        "original_million_per_sec": 0.5340109718962307,
+        "replay_million_per_sec": 0.32767804177505094,
+        "replay_ratio": 0.6136166839634252,
+        "state_hash": 11187033085713555520
+      }
+    ]
+  }
+}

@@ -1,0 +1,3 @@
+running latency_journaling_multi_symbol_medium family=latency-journaling scale=smoke ...
+  status=true duration=1.710876063s workload={GTC:6817 IOC:580 FOKBudget:14 Cancel:1185 Move:16359 Reduce:45 TradeCandidates:594} output=../docs/testing/2026-12-05-wal-async-fdatasync/results/async-v4-latency-smoke/latency_journaling_multi_symbol_medium.json
+  latency target=20000/s achieved=19946/s p50=1.740ms p99=134.414ms p99.99=143.720ms worst=143.889ms

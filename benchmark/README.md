@@ -165,9 +165,12 @@ coordinated-omission 特性。
 
 - prefill 后创建 snapshot。
 - benchmark 期间每个 worker 写入 WAL。
-- 吞吐 journaling 使用 group batch，每次 group 一次 AppendBatch/fsync。
-- latency journaling 也按 `MessagesInGroupLimit` 聚合 WAL 批次，再统一完成命令；
-  延迟仍从计划发送时间计算到整批完成，保留 coordinated omission。
+- WAL 使用 `AppendBatch -> Future.Wait` durability API；只有覆盖该批次的
+  `fdatasync` 完成后，命令才能 apply 或 ACK。
+- `journaling` 与 `throughput-journaling` 使用 async writer，每 worker 最多保留
+  2 个 in-flight batch，使下一批编码与当前批 `fdatasync` 重叠。
+- `latency-journaling` 使用相同的 Future API 和 group batch，但采用 inline
+  durable 路径，避免低队列深度下 writer goroutine 的 park/wake 长尾。
 - 恢复时 Restore snapshot，再从 snapshot 后 WAL index replay。
 - 校验 replay state hash。
 

@@ -16,13 +16,17 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
 )
 
 const (
-	DefaultMaxSegmentBytes int64 = 64 << 20
-	segmentSuffix                = ".wal"
-	checkpointInterval           = 256
-	baseIndexFile                = "wal.base"
+	DefaultMaxSegmentBytes    int64 = 64 << 20
+	segmentSuffix                   = ".wal"
+	checkpointInterval              = 256
+	baseIndexFile                   = "wal.base"
+	defaultWriteQueueCapacity       = 64
+	defaultWriteBatchRecords        = 16 * 1024
+	defaultWriteBatchBytes          = 16 << 20
 )
 
 var (
@@ -42,6 +46,11 @@ var (
 type Options struct {
 	MaxSegmentBytes int64
 	Now             func() time.Time
+	WriteQueueSize  int
+	MaxBatchRecords int
+	MaxBatchBytes   int64
+	WriteMode       WriteMode
+	syncFile        func(*os.File) error
 }
 
 func (o Options) normalized() Options {
@@ -51,11 +60,27 @@ func (o Options) normalized() Options {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.WriteQueueSize <= 0 {
+		o.WriteQueueSize = defaultWriteQueueCapacity
+	}
+	if o.MaxBatchRecords <= 0 {
+		o.MaxBatchRecords = defaultWriteBatchRecords
+	}
+	if o.MaxBatchBytes <= 0 {
+		o.MaxBatchBytes = defaultWriteBatchBytes
+	}
+	if o.WriteMode == "" {
+		o.WriteMode = WriteModeAsync
+	}
+	if o.syncFile == nil {
+		o.syncFile = syncData
+	}
 	return o
 }
 
 // Log is a segmented binary write-ahead log. AppendBatch writes all frames in a
-// batch before performing one sync per touched segment.
+// batch before performing one sync per touched segment. Durable appends are
+// processed asynchronously by one writer goroutine.
 type Log struct {
 	mu sync.Mutex
 
@@ -76,6 +101,19 @@ type Log struct {
 	writeErr  error
 	closed    bool
 	lock      *filelock.Lock
+
+	submitMu       sync.RWMutex
+	closing        bool
+	closeErr       error
+	requests       *mpsc.Queue[walWriteRequest]
+	spaceAvailable chan struct{}
+	failed         chan struct{}
+	failOnce       sync.Once
+	doneOnce       sync.Once
+	done           chan struct{}
+
+	batches uint64
+	records uint64
 }
 
 type checkpoint struct {
@@ -146,12 +184,16 @@ func Open(dir string, options Options) (*Log, error) {
 	}
 
 	log := &Log{
-		dir:         dir,
-		opt:         options,
-		nextIndex:   nextIndex,
-		baseIndex:   baseIndex,
-		checkpoints: checkpoints,
-		lock:        lock,
+		dir:            dir,
+		opt:            options,
+		nextIndex:      nextIndex,
+		baseIndex:      baseIndex,
+		checkpoints:    checkpoints,
+		lock:           lock,
+		requests:       mpsc.New[walWriteRequest](uint64(options.WriteQueueSize)),
+		spaceAvailable: make(chan struct{}, 1),
+		failed:         make(chan struct{}),
+		done:           make(chan struct{}),
 	}
 
 	if len(paths) > 0 {
@@ -177,88 +219,10 @@ func Open(dir string, options Options) (*Log, error) {
 		log.currentRecords = currentRecords
 	}
 	lockOwned = false
+	if options.WriteMode == WriteModeAsync {
+		go log.run()
+	}
 	return log, nil
-}
-
-// Append durably appends one payload and returns its monotonic index.
-func (l *Log) Append(payload []byte) (uint64, error) {
-	indexes, err := l.AppendBatch([][]byte{payload})
-	if err != nil {
-		return 0, err
-	}
-	return indexes[0], nil
-}
-
-// AppendBatch durably appends payloads in order. All records in the batch are
-// visible only after their segment sync completes.
-func (l *Log) AppendBatch(payloads [][]byte) ([]uint64, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if l.closed {
-		return nil, ErrClosed
-	}
-	if l.writeErr != nil {
-		return nil, l.writeErr
-	}
-	if len(payloads) == 0 {
-		return []uint64{}, nil
-	}
-	if uint64(len(payloads)) > ^uint64(0)-l.nextIndex {
-		return nil, ErrIndexExhausted
-	}
-	for _, payload := range payloads {
-		if len(payload) > maxPayloadSize {
-			return nil, ErrPayloadTooLarge
-		}
-	}
-
-	indexes := make([]uint64, len(payloads))
-	newCheckpoints := make([]checkpoint, 0, len(payloads)/checkpointInterval+1)
-
-	l.writeBuf = l.writeBuf[:0]
-	for i, payload := range payloads {
-		index := l.nextIndex + uint64(i)
-		indexes[i] = index
-		frameSize := int64(recordHeaderSize) + int64(len(payload))
-		bufferedSize := l.currentSize + int64(len(l.writeBuf))
-		if l.current == nil || (bufferedSize > 0 && bufferedSize+frameSize > l.opt.MaxSegmentBytes) {
-			if err := l.flushWriteBuffer(); err != nil {
-				l.writeErr = err
-				return nil, err
-			}
-			if err := l.rotate(indexes[i]); err != nil {
-				l.writeErr = err
-				return nil, err
-			}
-		}
-		if l.currentRecords%checkpointInterval == 0 {
-			newCheckpoints = append(newCheckpoints, checkpoint{
-				index:  indexes[i],
-				path:   l.currentPath,
-				offset: l.currentSize + int64(len(l.writeBuf)),
-			})
-		}
-		var err error
-		l.writeBuf, err = appendRecord(l.writeBuf, index, l.opt.Now().UnixNano(), payload)
-		if err != nil {
-			l.writeErr = err
-			return nil, err
-		}
-		l.currentRecords++
-	}
-	if err := l.flushWriteBuffer(); err != nil {
-		l.writeErr = err
-		return nil, err
-	}
-	if err := syncData(l.current); err != nil {
-		l.writeErr = fmt.Errorf("wal: sync: %w", err)
-		return nil, l.writeErr
-	}
-
-	l.checkpoints = append(l.checkpoints, newCheckpoints...)
-	l.nextIndex += uint64(len(payloads))
-	return indexes, nil
 }
 
 func (l *Log) flushWriteBuffer() error {
@@ -275,7 +239,7 @@ func (l *Log) flushWriteBuffer() error {
 
 func (l *Log) rotate(firstIndex uint64) error {
 	if l.current != nil {
-		if err := syncData(l.current); err != nil {
+		if err := l.opt.syncFile(l.current); err != nil {
 			return fmt.Errorf("wal: sync previous segment: %w", err)
 		}
 		if err := l.current.Close(); err != nil {
@@ -475,53 +439,6 @@ func (l *Log) BaseIndex() (uint64, error) {
 		return 0, ErrClosed
 	}
 	return l.baseIndex, nil
-}
-
-func (l *Log) Sync() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		return ErrClosed
-	}
-	if l.writeErr != nil {
-		return l.writeErr
-	}
-	if l.current == nil {
-		return nil
-	}
-	if err := syncData(l.current); err != nil {
-		l.writeErr = fmt.Errorf("wal: sync: %w", err)
-		return l.writeErr
-	}
-	return nil
-}
-
-func (l *Log) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		return nil
-	}
-	l.closed = true
-	var result error
-	if l.current != nil && l.writeErr == nil {
-		if err := syncData(l.current); err != nil {
-			result = fmt.Errorf("wal: final sync: %w", err)
-		}
-	}
-	if l.current != nil {
-		if err := l.current.Close(); err != nil && result == nil {
-			result = fmt.Errorf("wal: close active segment: %w", err)
-		}
-		l.current = nil
-	}
-	if l.lock != nil {
-		if err := l.lock.Close(); err != nil && result == nil {
-			result = fmt.Errorf("wal: release directory lock: %w", err)
-		}
-		l.lock = nil
-	}
-	return result
 }
 
 func scanSegment(path string, repairTail bool) (segmentScan, error) {

@@ -27,13 +27,15 @@ type trackedOrder struct {
 }
 
 type bookExecutor struct {
-	workerID     int
-	books        map[int]*engine.Orderbook
-	active       map[engine.OrderID]trackedOrder
-	orderSymbols map[engine.OrderID]int
-	journal      *persistencecommand.Journal
-	journalPath  string
-	encodeShards int
+	workerID        int
+	books           map[int]*engine.Orderbook
+	booksByMarket   map[string]*engine.Orderbook
+	symbolsByMarket map[string]int
+	active          map[engine.OrderID]trackedOrder
+	journal         *persistencecommand.Journal
+	journalPath     string
+	encodeShards    int
+	journalMode     wal.WriteMode
 }
 
 func newBookExecutor(
@@ -41,8 +43,11 @@ func newBookExecutor(
 	symbols int,
 	orderPoolCapacities []int,
 	encodeShards int,
+	journalMode wal.WriteMode,
 ) *bookExecutor {
 	books := make(map[int]*engine.Orderbook)
+	booksByMarket := make(map[string]*engine.Orderbook, symbols/workers+1)
+	symbolsByMarket := make(map[string]int, symbols/workers+1)
 	for symbol := 0; symbol < symbols; symbol++ {
 		if symbol%workers != workerID {
 			continue
@@ -60,13 +65,17 @@ func newBookExecutor(
 			panic(fmt.Sprintf("benchmark: configure orderbook: %v", err))
 		}
 		books[symbol] = book
+		booksByMarket[marketName(symbol)] = book
+		symbolsByMarket[marketName(symbol)] = symbol
 	}
 	return &bookExecutor{
-		workerID:     workerID,
-		books:        books,
-		active:       make(map[engine.OrderID]trackedOrder),
-		orderSymbols: make(map[engine.OrderID]int),
-		encodeShards: encodeShards,
+		workerID:        workerID,
+		books:           books,
+		booksByMarket:   booksByMarket,
+		symbolsByMarket: symbolsByMarket,
+		active:          make(map[engine.OrderID]trackedOrder),
+		encodeShards:    encodeShards,
+		journalMode:     journalMode,
 	}
 }
 
@@ -75,7 +84,10 @@ func (e *bookExecutor) enableJournaling(root string) error {
 		return fmt.Errorf("benchmark: journal root is required")
 	}
 	path := filepath.Join(root, fmt.Sprintf("worker-%03d", e.workerID))
-	journal, err := persistencecommand.Open(path, wal.Options{MaxSegmentBytes: 256 << 20})
+	journal, err := persistencecommand.Open(path, wal.Options{
+		MaxSegmentBytes: 256 << 20,
+		WriteMode:       e.journalMode,
+	})
 	if err != nil {
 		return err
 	}
@@ -85,80 +97,140 @@ func (e *bookExecutor) enableJournaling(root string) error {
 }
 
 func (e *bookExecutor) execute(benchmarkCommand Command) error {
-	if e.books[benchmarkCommand.Symbol] == nil {
-		return fmt.Errorf(
-			"benchmark: symbol %d is not assigned to worker %d",
-			benchmarkCommand.Symbol,
-			e.workerID,
-		)
-	}
-	timestamp := benchmarkCommand.Timestamp
-	if timestamp <= 0 {
-		timestamp = int64(benchmarkCommand.Seq) + 1
-	}
-	benchmarkCommand.Timestamp = timestamp
-	e.orderSymbols[benchmarkCommand.OrderID] = benchmarkCommand.Symbol
-
-	primitives, err := compileCommand(benchmarkCommand)
+	primitives, err := e.prepareBatch([]Command{benchmarkCommand})
 	if err != nil {
 		return err
 	}
 	if e.journal != nil {
-		if _, err := e.journal.AppendBatch(primitives); err != nil {
+		future, err := e.submitJournaled(context.Background(), primitives)
+		if err != nil {
 			return fmt.Errorf("benchmark: append journal: %w", err)
 		}
-	}
-	for _, primitive := range primitives {
-		if err := e.applyPrimitive(primitive); err != nil {
-			return fmt.Errorf(
-				"benchmark: command seq=%d kind=%s order=%d: %w",
-				benchmarkCommand.Seq,
-				benchmarkCommand.Kind,
-				benchmarkCommand.OrderID,
-				err,
-			)
+		if _, err := future.Wait(context.Background()); err != nil {
+			return fmt.Errorf("benchmark: wait journal: %w", err)
 		}
+	}
+	if err := e.applyPrepared(primitives); err != nil {
+		return fmt.Errorf(
+			"benchmark: command seq=%d kind=%s order=%d: %w",
+			benchmarkCommand.Seq,
+			benchmarkCommand.Kind,
+			benchmarkCommand.OrderID,
+			err,
+		)
 	}
 	return nil
 }
 
-func (e *bookExecutor) executeBatch(commands []Command) error {
-	if e.journal == nil {
-		for _, benchmarkCommand := range commands {
-			if err := e.execute(benchmarkCommand); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
+func (e *bookExecutor) prepareBatch(commands []Command) ([]persistencecommand.Command, error) {
 	primitives := make([]persistencecommand.Command, 0, len(commands)*2)
 	for _, benchmarkCommand := range commands {
 		if e.books[benchmarkCommand.Symbol] == nil {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"benchmark: symbol %d is not assigned to worker %d",
 				benchmarkCommand.Symbol,
 				e.workerID,
 			)
 		}
-		timestamp := benchmarkCommand.Timestamp
-		if timestamp <= 0 {
-			timestamp = int64(benchmarkCommand.Seq) + 1
-		}
-		benchmarkCommand.Timestamp = timestamp
-		e.orderSymbols[benchmarkCommand.OrderID] = benchmarkCommand.Symbol
 		compiled, err := compileCommand(benchmarkCommand)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		primitives = append(primitives, compiled...)
 	}
-	if _, err := e.journal.AppendBatchWithOptions(
+	return primitives, nil
+}
+
+func (e *bookExecutor) submitJournaled(
+	ctx context.Context,
+	primitives []persistencecommand.Command,
+) (*wal.AppendFuture, error) {
+	return e.journal.AppendBatch(
+		ctx,
 		primitives,
 		persistencecommand.BatchOptions{EncodeShards: e.encodeShards},
-	); err != nil {
-		return fmt.Errorf("benchmark: append journal batch: %w", err)
+	)
+}
+
+func (e *bookExecutor) executeBatch(commands []Command) error {
+	primitives, err := e.prepareBatch(commands)
+	if err != nil {
+		return err
 	}
+	if e.journal != nil {
+		future, err := e.submitJournaled(context.Background(), primitives)
+		if err != nil {
+			return fmt.Errorf("benchmark: append journal batch: %w", err)
+		}
+		if _, err := future.Wait(context.Background()); err != nil {
+			return fmt.Errorf("benchmark: wait journal batch: %w", err)
+		}
+	}
+	return e.applyPrepared(primitives)
+}
+
+type journaledBatch struct {
+	primitives []persistencecommand.Command
+	future     *wal.AppendFuture
+}
+
+func (e *bookExecutor) executeJournaled(
+	ctx context.Context,
+	commands []Command,
+	groupSize, depth int,
+) error {
+	if e.journal == nil {
+		return fmt.Errorf("benchmark: journaling is not enabled")
+	}
+	if groupSize < 1 {
+		groupSize = len(commands)
+	}
+	if depth < 2 {
+		depth = 2
+	}
+
+	inFlight := make([]journaledBatch, 0, depth)
+	drainOne := func() error {
+		batch := inFlight[0]
+		inFlight = inFlight[1:]
+		if _, err := batch.future.Wait(ctx); err != nil {
+			return fmt.Errorf("benchmark: wait journal batch: %w", err)
+		}
+		return e.applyPrepared(batch.primitives)
+	}
+
+	for start := 0; start < len(commands); start += groupSize {
+		end := start + groupSize
+		if end > len(commands) {
+			end = len(commands)
+		}
+		primitives, err := e.prepareBatch(commands[start:end])
+		if err != nil {
+			return err
+		}
+		future, err := e.submitJournaled(ctx, primitives)
+		if err != nil {
+			return fmt.Errorf("benchmark: append journal batch: %w", err)
+		}
+		inFlight = append(inFlight, journaledBatch{
+			primitives: primitives,
+			future:     future,
+		})
+		if len(inFlight) >= depth {
+			if err := drainOne(); err != nil {
+				return err
+			}
+		}
+	}
+	for len(inFlight) > 0 {
+		if err := drainOne(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *bookExecutor) applyPrepared(primitives []persistencecommand.Command) error {
 	for _, primitive := range primitives {
 		if err := e.applyPrimitive(primitive); err != nil {
 			return err
@@ -168,14 +240,11 @@ func (e *bookExecutor) executeBatch(commands []Command) error {
 }
 
 func (e *bookExecutor) applyPrimitive(command persistencecommand.Command) error {
-	symbol, ok := e.orderSymbols[command.OrderID]
-	if !ok {
-		return fmt.Errorf("benchmark: missing symbol for order %d", command.OrderID)
-	}
-	book := e.books[symbol]
+	book := e.booksByMarket[command.Market]
 	if book == nil {
-		return fmt.Errorf("benchmark: missing book for %s", command.Market)
+		return fmt.Errorf("benchmark: missing book for market %s", command.Market)
 	}
+	symbol := e.symbolsByMarket[command.Market]
 	switch command.Kind {
 	case persistencecommand.KindPlaceLimit:
 		trades, err := book.PlaceLimitOrderSpec(command.Price, command.OrderSpec())
@@ -390,8 +459,11 @@ func writeBool(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, 
 }
 
 type batchRequest struct {
-	commands []Command
-	response chan error
+	ctx             context.Context
+	commands        []Command
+	groupSize       int
+	journalPipeline bool
+	response        chan error
 }
 
 type LatencySink interface {
@@ -419,15 +491,23 @@ func newEngineWorker(
 	id, workers, symbols, queueSize, groupCommitSize int,
 	orderPoolCapacities []int,
 	encodeShards int,
+	journalMode wal.WriteMode,
 ) *engineWorker {
 	worker := &engineWorker{
 		id:              id,
 		workers:         workers,
 		groupCommitSize: groupCommitSize,
-		executor:        newBookExecutor(id, workers, symbols, orderPoolCapacities, encodeShards),
-		batchCh:         make(chan batchRequest, 1),
-		taskCh:          make(chan taskRequest, queueSize),
-		done:            make(chan struct{}),
+		executor: newBookExecutor(
+			id,
+			workers,
+			symbols,
+			orderPoolCapacities,
+			encodeShards,
+			journalMode,
+		),
+		batchCh: make(chan batchRequest, 1),
+		taskCh:  make(chan taskRequest, queueSize),
+		done:    make(chan struct{}),
 	}
 	go worker.run()
 	return worker
@@ -441,12 +521,24 @@ func (w *engineWorker) run() {
 			if !ok {
 				return
 			}
+			assigned := make([]Command, 0, len(batch.commands)/w.workers+1)
+			for _, command := range batch.commands {
+				if command.Symbol%w.workers == w.id {
+					assigned = append(assigned, command)
+				}
+			}
+			if batch.journalPipeline {
+				batch.response <- w.executor.executeJournaled(
+					batch.ctx,
+					assigned,
+					batch.groupSize,
+					2,
+				)
+				continue
+			}
 			if w.executor.journal == nil {
 				var result error
-				for _, command := range batch.commands {
-					if command.Symbol%w.workers != w.id {
-						continue
-					}
+				for _, command := range assigned {
 					if err := w.executor.execute(command); err != nil {
 						result = err
 						break
@@ -454,12 +546,6 @@ func (w *engineWorker) run() {
 				}
 				batch.response <- result
 				continue
-			}
-			assigned := make([]Command, 0, len(batch.commands)/w.workers+1)
-			for _, command := range batch.commands {
-				if command.Symbol%w.workers == w.id {
-					assigned = append(assigned, command)
-				}
 			}
 			batch.response <- w.executor.executeBatch(assigned)
 		case task, ok := <-w.taskCh:
@@ -511,6 +597,7 @@ type EngineOptions struct {
 	Journaling                bool
 	JournalRoot               string
 	JournalEncodeShards       int
+	JournalWriteMode          wal.WriteMode
 	OrderPoolCapacityBySymbol []int
 }
 
@@ -535,6 +622,9 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 	if options.JournalEncodeShards < 1 {
 		options.JournalEncodeShards = defaultJournalEncodeShards(options.MatchingEngines)
 	}
+	if options.JournalWriteMode == "" {
+		options.JournalWriteMode = wal.WriteModeAsync
+	}
 	if len(options.OrderPoolCapacityBySymbol) != 0 &&
 		len(options.OrderPoolCapacityBySymbol) != plan.Symbols {
 		return nil, fmt.Errorf(
@@ -558,6 +648,7 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 			options.GroupCommitSize,
 			options.OrderPoolCapacityBySymbol,
 			options.JournalEncodeShards,
+			options.JournalWriteMode,
 		)
 		engine.workers[worker] = engineWorker
 	}
@@ -585,6 +676,13 @@ func defaultJournalEncodeShards(workers int) int {
 		shards = maxEncodeShardsPerWorker
 	}
 	return shards
+}
+
+func journalWriteModeForFamily(family Family) wal.WriteMode {
+	if family == FamilyLatencyJournaling {
+		return wal.WriteModeInline
+	}
+	return wal.WriteModeAsync
 }
 
 // recommendedOrderPoolCapacities tracks the maximum simultaneously live GTC
@@ -638,10 +736,57 @@ func (e *Engine) ExecuteBatch(ctx context.Context, commands []Command) (uint64, 
 }
 
 func (e *Engine) ExecuteOnly(ctx context.Context, commands []Command) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	responses := make(chan error, len(e.workers))
 	for _, worker := range e.workers {
 		select {
-		case worker.batchCh <- batchRequest{commands: commands, response: responses}:
+		case worker.batchCh <- batchRequest{
+			ctx:      ctx,
+			commands: commands,
+			response: responses,
+		}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	for range e.workers {
+		select {
+		case err := <-responses:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// ExecuteJournaled runs ordered per-worker WAL pipelines. The next batch is
+// encoded and submitted while the previous batch waits for fdatasync.
+func (e *Engine) ExecuteJournaled(
+	ctx context.Context,
+	commands []Command,
+	groupSize int,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !e.options.Journaling {
+		return fmt.Errorf("benchmark: journaling is not enabled")
+	}
+	responses := make(chan error, len(e.workers))
+	for _, worker := range e.workers {
+		select {
+		case worker.batchCh <- batchRequest{
+			ctx:             ctx,
+			commands:        commands,
+			groupSize:       groupSize,
+			journalPipeline: true,
+			response:        responses,
+		}:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
