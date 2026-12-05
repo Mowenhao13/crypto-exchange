@@ -240,11 +240,23 @@ func TestRecoverSnapshotThenReplayRemainder(t *testing.T) {
 			Timestamp: 103,
 		},
 		{
+			Kind:         command.KindMove,
+			Market:       "ETH-USDT",
+			OrderID:      engine.OrderID(3),
+			UserID:       30,
+			Size:         5,
+			Price:        9_800,
+			Bid:          true,
+			Timestamp:    104,
+			QuantityUnit: engine.QuantityUnitBase,
+			TimeInForce:  engine.TimeInForceGTC,
+		},
+		{
 			Kind:      command.KindCancel,
 			Market:    "ETH-USDT",
 			OrderID:   engine.OrderID(1),
 			UserID:    10,
-			Timestamp: 104,
+			Timestamp: 105,
 		},
 	}
 	for _, cmd := range secondCommands {
@@ -325,6 +337,13 @@ func applyJournaledCommand(t *testing.T, journal *command.Journal, book *engine.
 		_, applyErr = book.PlaceMarketOrder(order)
 	case command.KindCancel:
 		applyErr = book.CancelOrderByID(cmd.OrderID)
+	case command.KindMove:
+		_, applyErr = book.MoveOrderByIDAt(
+			cmd.OrderID,
+			cmd.Price,
+			cmd.Size,
+			cmd.Timestamp,
+		)
 	default:
 		t.Fatalf("unknown command kind %d", cmd.Kind)
 	}

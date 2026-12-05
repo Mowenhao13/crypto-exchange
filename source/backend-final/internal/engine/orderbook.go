@@ -347,7 +347,7 @@ func (o *Order) fill(size float64) {
 }
 
 // Limit is one price level. Orders are linked in FIFO order and the level is
-// also embedded in a price treap, so moving between levels allocates nothing.
+// embedded in a price treap. Empty levels can be reused through a bounded pool.
 type Limit struct {
 	Price       float64
 	TotalVolume float64
@@ -362,7 +362,20 @@ type Limit struct {
 }
 
 func NewLimit(price float64) *Limit {
-	return &Limit{Price: price, priority: levelPriority(price)}
+	limit := &Limit{}
+	limit.reset(price)
+	return limit
+}
+
+func (l *Limit) reset(price float64) {
+	l.Price = price
+	l.TotalVolume = 0
+	l.head = nil
+	l.tail = nil
+	l.size = 0
+	l.left = nil
+	l.right = nil
+	l.priority = levelPriority(price)
 }
 
 func (l *Limit) Len() int {
@@ -455,14 +468,18 @@ func snapshotOrder(o *Order) OrderSnapshot {
 }
 
 type priceTree struct {
-	root *Limit
-	bid  bool
+	root     *Limit
+	bid      bool
+	bestNode *Limit
 }
 
 func (t *priceTree) insert(l *Limit) {
 	l.left = nil
 	l.right = nil
 	t.root = insertLevel(t.root, l, t.bid)
+	if t.bestNode == nil || priceBefore(l.Price, t.bestNode.Price, t.bid) {
+		t.bestNode = l
+	}
 }
 
 func insertLevel(root, node *Limit, bid bool) *Limit {
@@ -485,8 +502,12 @@ func insertLevel(root, node *Limit, bid bool) *Limit {
 }
 
 func (t *priceTree) remove(price float64) bool {
+	wasBest := t.bestNode != nil && t.bestNode.Price == price
 	var removed bool
 	t.root, removed = removeLevel(t.root, price, t.bid)
+	if removed && wasBest {
+		t.bestNode = leftmostLevel(t.root)
+	}
 	return removed
 }
 
@@ -523,7 +544,10 @@ func mergeLevels(left, right *Limit, bid bool) *Limit {
 }
 
 func (t *priceTree) best() *Limit {
-	node := t.root
+	return t.bestNode
+}
+
+func leftmostLevel(node *Limit) *Limit {
 	if node == nil {
 		return nil
 	}
@@ -606,13 +630,17 @@ type Orderbook struct {
 	events         *EventQueue
 	nextEventIndex uint64
 	orderPool      *OrderPool
+	freeLimits     *Limit
+	freeLimitCount int
+	limitPoolCap   int
 }
 
-// OrderbookOptions controls optional trade retention and bounded order reuse.
-// A zero OrderPoolCapacity keeps direct order construction for tests and tools.
+// OrderbookOptions controls optional trade retention and bounded order/level
+// reuse. Zero pool capacities keep direct allocation for tests and tools.
 type OrderbookOptions struct {
 	KeepTrades        bool
 	OrderPoolCapacity int
+	LimitPoolCapacity int
 }
 
 func NewOrderbook() *Orderbook {
@@ -631,18 +659,22 @@ func NewOrderbookWithOptions(options OrderbookOptions) *Orderbook {
 	if options.OrderPoolCapacity < 0 {
 		panic("engine: order pool capacity must not be negative")
 	}
+	if options.LimitPoolCapacity < 0 {
+		panic("engine: limit pool capacity must not be negative")
+	}
 	if options.OrderPoolCapacity > 0 {
 		pool = NewOrderPool(options.OrderPoolCapacity, 1)
 	}
 	return &Orderbook{
-		asks:       priceTree{},
-		bids:       priceTree{bid: true},
-		rules:      DefaultMarketRules(),
-		askLimits:  make(map[float64]*Limit),
-		bidLimits:  make(map[float64]*Limit),
-		orders:     make(map[OrderID]*Order),
-		keepTrades: options.KeepTrades,
-		orderPool:  pool,
+		asks:         priceTree{},
+		bids:         priceTree{bid: true},
+		rules:        DefaultMarketRules(),
+		askLimits:    make(map[float64]*Limit),
+		bidLimits:    make(map[float64]*Limit),
+		orders:       make(map[OrderID]*Order),
+		keepTrades:   options.KeepTrades,
+		orderPool:    pool,
+		limitPoolCap: options.LimitPoolCapacity,
 	}
 }
 
@@ -718,16 +750,30 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 
 	ob.mu.Lock()
 	defer ob.mu.Unlock()
-	rules := ob.rules
-	if err := rules.ValidatePrice(price); err != nil {
-		return nil, fmt.Errorf("invalid limit price: %w", err)
-	}
-	if err := rules.ValidateBaseQuantity(o.OriginalSize); err != nil {
-		return nil, err
+	return ob.placeLimitOrderLocked(price, o, nil, false, false)
+}
+
+func (ob *Orderbook) placeLimitOrderLocked(
+	price float64,
+	o *Order,
+	reusableLimit *Limit,
+	existing bool,
+	prevalidated bool,
+) ([]TradeEvent, error) {
+	if !prevalidated {
+		rules := ob.rules
+		if err := rules.ValidatePrice(price); err != nil {
+			return nil, fmt.Errorf("invalid limit price: %w", err)
+		}
+		if err := rules.ValidateBaseQuantity(o.OriginalSize); err != nil {
+			return nil, err
+		}
 	}
 
-	if _, exists := ob.orders[o.ID]; exists {
-		return nil, fmt.Errorf("order %d already exists", o.ID)
+	if !existing {
+		if _, exists := ob.orders[o.ID]; exists {
+			return nil, fmt.Errorf("order %d already exists", o.ID)
+		}
 	}
 
 	o.Type = OrderTypeLimit
@@ -740,6 +786,9 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 		o.Status = OrderStatusExpired
 		o.TerminationReason = TerminationReasonFOKUnfillable
 		ob.emitOrderState(o, price, o.Status, timestamp)
+		if existing {
+			delete(ob.orders, o.ID)
+		}
 		return nil, nil
 	}
 	trades := ob.match(o, price, timestamp)
@@ -749,12 +798,20 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 			o.Status = OrderStatusExpired
 			o.TerminationReason = TerminationReasonIOCExpired
 			ob.emitOrderState(o, price, o.Status, timestamp)
+			if existing {
+				delete(ob.orders, o.ID)
+			}
 			return trades, nil
 		}
 
 		limit := ob.limit(o.Bid, price)
 		if limit == nil {
-			limit = NewLimit(price)
+			if reusableLimit != nil {
+				reusableLimit.reset(price)
+				limit = reusableLimit
+			} else {
+				limit = ob.acquireLimit(price)
+			}
 			if o.Bid {
 				ob.bidLimits[price] = limit
 				ob.bids.insert(limit)
@@ -762,11 +819,15 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 				ob.askLimits[price] = limit
 				ob.asks.insert(limit)
 			}
+		} else if reusableLimit != nil {
+			ob.releaseLimit(reusableLimit)
 		}
 		limit.add(o)
 		limit.TotalVolume += o.Size
 		ob.addVolume(o.Bid, o.Size)
-		ob.orders[o.ID] = o
+		if !existing {
+			ob.orders[o.ID] = o
+		}
 		if len(trades) > 0 {
 			o.Status = OrderStatusPartiallyFilled
 		} else {
@@ -774,6 +835,9 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 		}
 	} else {
 		o.Status = OrderStatusFilled
+		if existing {
+			delete(ob.orders, o.ID)
+		}
 	}
 
 	ob.emitOrderState(o, price, o.Status, timestamp)
@@ -801,6 +865,102 @@ func (ob *Orderbook) PlaceLimitOrderSpec(price float64, spec OrderSpec) ([]Trade
 		ob.releaseOrder(o)
 	}
 	return trades, err
+}
+
+// MoveOrderByIDAt atomically keeps an existing GTC order ID while changing its
+// price and size. The eligible move behavior is equivalent to canceling and
+// reinserting the order: queue priority is lost, original/fill sizes restart,
+// and the order receives the new timestamp. Inputs are validated before any
+// book mutation, so a rejected move leaves the original order untouched.
+func (ob *Orderbook) MoveOrderByIDAt(
+	id OrderID,
+	price float64,
+	size float64,
+	timestamp int64,
+) ([]TradeEvent, error) {
+	ob.mu.Lock()
+	defer ob.mu.Unlock()
+
+	o, ok := ob.orders[id]
+	if !ok {
+		return nil, fmt.Errorf("order %d not found", id)
+	}
+	if o.Limit == nil {
+		return nil, fmt.Errorf("order %d is not open", id)
+	}
+	rules := ob.rules
+	oldLimit := o.Limit
+	oldPrice := oldLimit.Price
+	oldSize := o.Size
+	if price != oldPrice {
+		if err := rules.ValidatePrice(price); err != nil {
+			return nil, fmt.Errorf("invalid limit price: %w", err)
+		}
+	}
+	if size != oldSize {
+		if err := rules.ValidateBaseQuantity(size); err != nil {
+			return nil, err
+		}
+	}
+	if timestamp <= 0 {
+		timestamp = o.Timestamp
+	}
+
+	oldBid := o.Bid
+	oldUserID := o.UserID
+	spec := OrderSpec{
+		ID:           id,
+		UserID:       oldUserID,
+		Size:         size,
+		Bid:          oldBid,
+		Timestamp:    timestamp,
+		Type:         OrderTypeLimit,
+		QuantityUnit: QuantityUnitBase,
+		TimeInForce:  TimeInForceGTC,
+	}
+
+	if price == oldPrice {
+		ob.addVolume(oldBid, -oldSize)
+		oldLimit.TotalVolume -= oldSize
+		oldLimit.unlink(o)
+
+		o.Status = OrderStatusCanceled
+		o.TerminationReason = TerminationReasonUserCanceled
+		ob.emitOrderState(o, oldPrice, o.Status, timestamp)
+
+		applyOrderSpec(o, spec)
+		ob.emitOrderState(o, price, OrderStatusAccepted, timestamp)
+
+		oldLimit.add(o)
+		oldLimit.TotalVolume += size
+		ob.addVolume(oldBid, size)
+		o.Status = OrderStatusOpen
+		ob.emitOrderState(o, price, o.Status, timestamp)
+		return nil, nil
+	}
+
+	ob.addVolume(oldBid, -oldSize)
+	oldLimit.TotalVolume -= oldSize
+	oldLimit.unlink(o)
+	o.Limit = nil
+
+	var reusableLimit *Limit
+	if oldLimit.size == 0 {
+		if oldBid {
+			delete(ob.bidLimits, oldPrice)
+			ob.bids.remove(oldPrice)
+		} else {
+			delete(ob.askLimits, oldPrice)
+			ob.asks.remove(oldPrice)
+		}
+		reusableLimit = oldLimit
+	}
+
+	o.Status = OrderStatusCanceled
+	o.TerminationReason = TerminationReasonUserCanceled
+	ob.emitOrderState(o, oldPrice, o.Status, timestamp)
+	applyOrderSpec(o, spec)
+	return ob.placeLimitOrderLocked(price, o, reusableLimit, true, true)
 }
 
 func (ob *Orderbook) canFillLimit(incoming *Order, limitPrice float64) bool {
@@ -1089,6 +1249,7 @@ func (ob *Orderbook) removeFilledMaker(o *Order) {
 			delete(ob.askLimits, limit.Price)
 			ob.asks.remove(limit.Price)
 		}
+		ob.releaseLimit(limit)
 	}
 	ob.releaseOrder(o)
 }
@@ -1147,6 +1308,7 @@ func (ob *Orderbook) cancelLocked(o *Order, timestamp int64) error {
 			delete(ob.askLimits, limit.Price)
 			ob.asks.remove(limit.Price)
 		}
+		ob.releaseLimit(limit)
 	}
 	if timestamp <= 0 {
 		timestamp = o.Timestamp
@@ -1168,6 +1330,27 @@ func (ob *Orderbook) limit(bid bool, price float64) *Limit {
 		return ob.bidLimits[price]
 	}
 	return ob.askLimits[price]
+}
+
+func (ob *Orderbook) acquireLimit(price float64) *Limit {
+	limit := ob.freeLimits
+	if limit == nil {
+		return NewLimit(price)
+	}
+	ob.freeLimits = limit.left
+	ob.freeLimitCount--
+	limit.reset(price)
+	return limit
+}
+
+func (ob *Orderbook) releaseLimit(limit *Limit) {
+	if ob.limitPoolCap == 0 || limit == nil || ob.freeLimitCount >= ob.limitPoolCap {
+		return
+	}
+	limit.reset(0)
+	limit.left = ob.freeLimits
+	ob.freeLimits = limit
+	ob.freeLimitCount++
 }
 
 func snapshotOrderWithStatus(o *Order, price float64, status OrderStatus) OrderSnapshot {

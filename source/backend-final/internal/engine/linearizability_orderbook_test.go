@@ -21,6 +21,7 @@ const (
 	linearBookPlaceLimit  linearBookOpKind = "place-limit"
 	linearBookPlaceMarket linearBookOpKind = "place-market"
 	linearBookCancel      linearBookOpKind = "cancel"
+	linearBookMove        linearBookOpKind = "move"
 	linearBookRead        linearBookOpKind = "read"
 )
 
@@ -166,10 +167,17 @@ func runLinearBookHistory(
 		case draw < 76:
 			input = newLinearMarketInput(rng, &nextID)
 			placementIDs = append(placementIDs, input.ID)
-		case draw < 92 && len(placementIDs) > 0:
+		case draw < 84 && len(placementIDs) > 0:
 			input = linearBookInput{
 				Kind: linearBookCancel,
 				ID:   placementIDs[rng.Intn(len(placementIDs))],
+			}
+		case draw < 92 && len(placementIDs) > 0:
+			input = linearBookInput{
+				Kind:  linearBookMove,
+				ID:    placementIDs[rng.Intn(len(placementIDs))],
+				Price: float64(95 + rng.Intn(11)),
+				Size:  float64(1 + rng.Intn(3)),
 			}
 		default:
 			input = linearBookInput{Kind: linearBookRead}
@@ -260,6 +268,15 @@ func runLinearBookOperation(
 	case linearBookCancel:
 		err := book.CancelOrderByIDAt(input.ID, call+1)
 		output.Success = err == nil
+	case linearBookMove:
+		trades, err := book.MoveOrderByIDAt(
+			input.ID,
+			input.Price,
+			input.Size,
+			call+1,
+		)
+		output.Success = err == nil
+		output.Trades = normalizeLinearBookTrades(trades)
 	case linearBookRead:
 		snapshot := normalizeLinearBookSnapshot(book.Snapshot())
 		output.Snapshot = &snapshot
@@ -473,6 +490,25 @@ func applyLinearBookOperation(state *linearBookState, input linearBookInput) lin
 		}
 		delete(state.Orders, input.ID)
 		return linearBookOutput{Success: true}
+	case linearBookMove:
+		existing, exists := state.Orders[input.ID]
+		if !exists {
+			return linearBookOutput{Success: false}
+		}
+		input.Bid = existing.Bid
+		delete(state.Orders, input.ID)
+		trades, remaining := linearBookMatch(state, input)
+		if remaining > 1e-9 {
+			state.Orders[input.ID] = linearBookOrder{
+				ID:       input.ID,
+				Bid:      input.Bid,
+				Price:    input.Price,
+				Size:     remaining,
+				Sequence: state.NextSequence,
+			}
+			state.NextSequence++
+		}
+		return linearBookOutput{Success: true, Trades: trades}
 	case linearBookRead:
 		snapshot := linearBookSnapshotFromState(*state)
 		return linearBookOutput{Success: true, Snapshot: &snapshot}

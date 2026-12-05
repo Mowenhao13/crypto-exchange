@@ -27,9 +27,9 @@ The default output is `bin/mebenchadapter.so`. Pass a path to override it:
 - `NEW`: `PlaceLimitOrderSpec`, with `ioc` mapped to `TimeInForceIOC`.
 - `CANCEL`: `OpenOrder` for the authoritative resting state, then
   `CancelOrderByIDAt`.
-- `MODIFY`: cancel the resting order and reinsert it through
-  `PlaceLimitOrderSpec` at the new price and quantity, preserving the benchmark
-  order ID and losing queue priority.
+- `MODIFY`: execute the native `MoveOrderByIDAt` path at the new price and
+  quantity, preserving the benchmark order ID and losing queue priority in one
+  orderbook critical section.
 - `TRADE`: generated from the engine's returned `TradeEvent` values.
 - Audit queries: forwarded to `BestBidPrice`, `BestAskPrice`, and
   `DepthAtPrice`, which read the engine's actual price treap and level index.

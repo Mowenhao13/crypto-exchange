@@ -687,6 +687,9 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if ex.runtime == nil || ex.runtime.sequencer == nil {
 		return 0, fmt.Errorf("gateway: matching sequencer unavailable")
 	}
+	if cmd.Kind == command.KindMove {
+		return 0, fmt.Errorf("gateway: move ingress requires balance amendment support")
+	}
 
 	if cmd.Kind == command.KindCancel {
 		return ex.appendCancel(ctx, cmd)

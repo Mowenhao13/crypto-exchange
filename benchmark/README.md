@@ -91,8 +91,9 @@ Go 映射：
 - 约 82% move
 - 少量 reduce 和 FOK-budget 流量
 
-多品种使用 Pareto 权重分布，热门 symbol 获得更多消息。所有 move/reduce 都按当前
-引擎能力实现为 cancel + reinsert。
+多品种使用 Pareto 权重分布，热门 symbol 获得更多消息。move/reduce 使用
+`Orderbook.MoveOrderByIDAt` 单锁原地路径，状态语义等价于 cancel + reinsert，
+但不再拆分订单池、订单索引和撮合匹配步骤。
 
 稳定流动性订单位于 BBO，生命周期订单位于远离 BBO 的价位，保证 cancel/move/reduce
 引用稳定；IOC 和 avalanche 场景负责制造成交与多档扫盘。
@@ -198,6 +199,25 @@ make test-race
 make list
 ```
 
+### Move 专项基准
+
+`BenchmarkMoveCommand` 使用纯 move workload，分别测量：
+
+- `executor_command_move`：`CommandMove` 直接执行路径的成本。
+- `engine_submit_sync`：额外包含 worker 队列、goroutine 调度和同步响应。
+- 对应的 `_throughput` 子基准：不插入逐操作计时器，用于准确的 `ns/op` 和
+  allocation/profile 对比。
+
+运行：
+
+```sh
+make bench-move
+```
+
+基准同时输出 `ns/op`、p50/p99/p99.9、allocation、GC 次数、GC 后 heap in-use
+和 heap sys。需要 CPU、heap profile 时，可直接向 `go test` 传入
+`-cpuprofile` 和 `-memprofile`。
+
 全部 44 场景 smoke：
 
 ```sh
@@ -259,5 +279,5 @@ results/<scenario>.json
 
 - 当前 Go 引擎没有独立账户/风险校验层，因此 risk engine 的摊销成本未包含。
 - FOK-budget 使用 Go 引擎已有的 base-quantity FOK 近似。
-- move/reduce 没有原生 amend，按 cancel + reinsert 实现。
+- move/reduce 使用原生单锁 move，并保持丢队列优先级、同 ID 重挂的等价语义。
 - 当前价格/数量仍为 `float64`，生产定点化不在本 benchmark migration 范围内。

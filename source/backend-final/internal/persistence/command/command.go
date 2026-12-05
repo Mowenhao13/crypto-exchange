@@ -39,6 +39,7 @@ const (
 	KindPlaceLimit Kind = iota + 1
 	KindPlaceMarket
 	KindCancel
+	KindMove
 )
 
 func (k Kind) String() string {
@@ -49,6 +50,8 @@ func (k Kind) String() string {
 		return "PLACE_MARKET"
 	case KindCancel:
 		return "CANCEL"
+	case KindMove:
+		return "MOVE"
 	default:
 		return "UNKNOWN"
 	}
@@ -165,6 +168,8 @@ func (j *Journal) ReplayOrderbooksFrom(start uint64, books map[string]*engine.Or
 			_, err = book.PlaceMarketOrderSpec(cmd.OrderSpec())
 		case KindCancel:
 			err = book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
+		case KindMove:
+			_, err = book.MoveOrderByIDAt(cmd.OrderID, cmd.Price, cmd.Size, cmd.Timestamp)
 		default:
 			err = fmt.Errorf("unknown command kind %d", cmd.Kind)
 		}
@@ -199,6 +204,8 @@ func (j *Journal) ReplayMarketFrom(
 			_, applyErr = book.PlaceMarketOrderSpec(cmd.OrderSpec())
 		case KindCancel:
 			applyErr = book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
+		case KindMove:
+			_, applyErr = book.MoveOrderByIDAt(cmd.OrderID, cmd.Price, cmd.Size, cmd.Timestamp)
 		default:
 			applyErr = fmt.Errorf("unknown command kind %d", cmd.Kind)
 		}
@@ -493,7 +500,7 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 	}
 
 	switch c.Kind {
-	case KindPlaceLimit, KindPlaceMarket:
+	case KindPlaceLimit, KindPlaceMarket, KindMove:
 		if c.Size <= 0 || math.IsNaN(c.Size) || math.IsInf(c.Size, 0) {
 			return fmt.Errorf("%w: size must be finite and positive", ErrInvalidCommand)
 		}
@@ -505,7 +512,8 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 		return fmt.Errorf("%w: unknown kind %d", ErrInvalidCommand, c.Kind)
 	}
 
-	if c.Kind == KindPlaceLimit && (c.Price <= 0 || math.IsNaN(c.Price) || math.IsInf(c.Price, 0)) {
+	if (c.Kind == KindPlaceLimit || c.Kind == KindMove) &&
+		(c.Price <= 0 || math.IsNaN(c.Price) || math.IsInf(c.Price, 0)) {
 		return fmt.Errorf("%w: limit price must be finite and positive", ErrInvalidCommand)
 	}
 	if c.QuantityUnit != 0 && c.QuantityUnit != engine.QuantityUnitBase && c.QuantityUnit != engine.QuantityUnitQuote {
@@ -513,6 +521,9 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 	}
 	if c.QuantityUnit == engine.QuantityUnitQuote && (c.Kind != KindPlaceMarket || !c.Bid) {
 		return fmt.Errorf("%w: quote quantity is only supported for market buys", ErrInvalidCommand)
+	}
+	if c.Kind == KindMove && c.QuantityUnit != 0 && c.QuantityUnit != engine.QuantityUnitBase {
+		return fmt.Errorf("%w: move requires base quantity", ErrInvalidCommand)
 	}
 	if c.TimeInForce != 0 &&
 		c.TimeInForce != engine.TimeInForceGTC &&
@@ -525,6 +536,12 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 	}
 	if c.Kind == KindPlaceMarket && c.TimeInForce != 0 && c.TimeInForce != engine.TimeInForceIOC {
 		return fmt.Errorf("%w: market orders require IOC", ErrInvalidCommand)
+	}
+	if c.Kind == KindMove && c.TimeInForce != 0 && c.TimeInForce != engine.TimeInForceGTC {
+		return fmt.Errorf("%w: move orders require GTC", ErrInvalidCommand)
+	}
+	if c.Kind == KindMove && c.ProtectionPrice != 0 {
+		return fmt.Errorf("%w: move cannot carry a protection price", ErrInvalidCommand)
 	}
 	if c.ProtectionPrice < 0 || math.IsNaN(c.ProtectionPrice) || math.IsInf(c.ProtectionPrice, 0) {
 		return fmt.Errorf("%w: protection price must be finite and non-negative", ErrInvalidCommand)

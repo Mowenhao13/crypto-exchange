@@ -41,6 +41,18 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 			UserID:    7,
 			Timestamp: 125,
 		},
+		{
+			Kind:         KindMove,
+			Market:       "ETH-USDT",
+			OrderID:      engine.OrderID(101),
+			UserID:       8,
+			Size:         1.5,
+			Price:        10_100,
+			Bid:          true,
+			Timestamp:    126,
+			QuantityUnit: engine.QuantityUnitBase,
+			TimeInForce:  engine.TimeInForceGTC,
+		},
 	}
 
 	for _, command := range commands {
@@ -144,6 +156,44 @@ func TestIngressCommandMayDeferTimestampAssignment(t *testing.T) {
 	}
 	if _, err := Decode(payload); !errors.Is(err, ErrInvalidEncoding) {
 		t.Fatalf("durable decoding should reject an unassigned timestamp, got %v", err)
+	}
+}
+
+func TestMoveCommandValidation(t *testing.T) {
+	valid := Command{
+		Kind:         KindMove,
+		Market:       "ETH-USDT",
+		OrderID:      1,
+		UserID:       7,
+		Size:         2,
+		Price:        10_100,
+		Bid:          true,
+		Timestamp:    123,
+		QuantityUnit: engine.QuantityUnitBase,
+		TimeInForce:  engine.TimeInForceGTC,
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid move rejected: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*Command)
+	}{
+		{name: "zero-size", mutate: func(cmd *Command) { cmd.Size = 0 }},
+		{name: "zero-price", mutate: func(cmd *Command) { cmd.Price = 0 }},
+		{name: "quote-unit", mutate: func(cmd *Command) { cmd.QuantityUnit = engine.QuantityUnitQuote }},
+		{name: "ioc", mutate: func(cmd *Command) { cmd.TimeInForce = engine.TimeInForceIOC }},
+		{name: "protection-price", mutate: func(cmd *Command) { cmd.ProtectionPrice = 1 }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cmd := valid
+			test.mutate(&cmd)
+			if err := cmd.Validate(); !errors.Is(err, ErrInvalidCommand) {
+				t.Fatalf("validation error = %v, want ErrInvalidCommand", err)
+			}
+		})
 	}
 }
 
@@ -284,11 +334,23 @@ func TestJournalReplaysOrderbookState(t *testing.T) {
 			Timestamp: 103,
 		},
 		{
+			Kind:         KindMove,
+			Market:       "ETH-USDT",
+			OrderID:      engine.OrderID(3),
+			UserID:       3,
+			Size:         4,
+			Price:        9_800,
+			Bid:          true,
+			Timestamp:    104,
+			QuantityUnit: engine.QuantityUnitBase,
+			TimeInForce:  engine.TimeInForceGTC,
+		},
+		{
 			Kind:      KindCancel,
 			Market:    "ETH-USDT",
 			OrderID:   engine.OrderID(3),
 			UserID:    3,
-			Timestamp: 104,
+			Timestamp: 105,
 		},
 	}
 	for _, command := range commands {
@@ -405,11 +467,35 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Timestamp: 105,
 		},
 		{
+			Kind:         KindMove,
+			Market:       "ETH-USDT",
+			OrderID:      6,
+			UserID:       30,
+			Size:         2,
+			Price:        121,
+			Bid:          false,
+			Timestamp:    106,
+			QuantityUnit: engine.QuantityUnitBase,
+			TimeInForce:  engine.TimeInForceGTC,
+		},
+		{
+			Kind:         KindMove,
+			Market:       "ETH-USDT",
+			OrderID:      6,
+			UserID:       30,
+			Size:         2,
+			Price:        121,
+			Bid:          false,
+			Timestamp:    107,
+			QuantityUnit: engine.QuantityUnitBase,
+			TimeInForce:  engine.TimeInForceGTC,
+		},
+		{
 			Kind:      KindCancel,
 			Market:    "ETH-USDT",
 			OrderID:   6,
 			UserID:    30,
-			Timestamp: 106,
+			Timestamp: 108,
 		},
 	}
 	for _, cmd := range commands {
@@ -768,6 +854,13 @@ func applyCommand(t *testing.T, book *engine.Orderbook, command Command) {
 		_, err = book.PlaceMarketOrder(command.Order())
 	case KindCancel:
 		err = book.CancelOrderByIDAt(command.OrderID, command.Timestamp)
+	case KindMove:
+		_, err = book.MoveOrderByIDAt(
+			command.OrderID,
+			command.Price,
+			command.Size,
+			command.Timestamp,
+		)
 	default:
 		t.Fatalf("unknown command kind %d", command.Kind)
 	}

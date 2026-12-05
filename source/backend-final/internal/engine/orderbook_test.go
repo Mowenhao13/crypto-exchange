@@ -531,6 +531,181 @@ func TestOrderbookRandomizedInvariants(t *testing.T) {
 	}
 }
 
+func TestMoveOrderByIDAtLosesPriorityAndMovesLevels(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 100, NewOrderWithID(1, 1, 5, false, 1))
+	placeLimit(t, ob, 100, NewOrderWithID(2, 2, 7, false, 2))
+
+	if _, err := ob.MoveOrderByIDAt(1, 100, 5, 10); err != nil {
+		t.Fatal(err)
+	}
+	asks := ob.Asks()
+	if len(asks) != 1 {
+		t.Fatalf("same-price move levels=%d, want 1", len(asks))
+	}
+	assert(t, asks[0].Orders[0].ID, OrderID(2))
+	assert(t, asks[0].Orders[1].ID, OrderID(1))
+	assert(t, asks[0].TotalVolume, 12.0)
+
+	if _, err := ob.MoveOrderByIDAt(2, 101, 7, 11); err != nil {
+		t.Fatal(err)
+	}
+	asks = ob.Asks()
+	if len(asks) != 2 {
+		t.Fatalf("cross-price move levels=%d, want 2", len(asks))
+	}
+	assert(t, asks[0].Price, 100.0)
+	assert(t, asks[0].TotalVolume, 5.0)
+	assert(t, asks[1].Price, 101.0)
+	assert(t, asks[1].TotalVolume, 7.0)
+	assert(t, ob.AskTotalVolume(), 12.0)
+	verifyOrderbookInvariants(t, ob)
+}
+
+func TestMoveOrderByIDAtRejectedInputLeavesOrderUntouched(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 100, NewOrderWithID(1, 1, 3, true, 10))
+
+	if _, err := ob.MoveOrderByIDAt(1, 0, 2, 20); err == nil {
+		t.Fatal("expected invalid price rejection")
+	}
+	if _, err := ob.MoveOrderByIDAt(1, 101, 0, 20); err == nil {
+		t.Fatal("expected invalid size rejection")
+	}
+
+	order, ok := ob.OpenOrder(1)
+	if !ok {
+		t.Fatal("original order was removed after rejected move")
+	}
+	assert(t, order.Price, 100.0)
+	assert(t, order.Size, 3.0)
+	assert(t, order.Timestamp, int64(10))
+	assert(t, ob.BidTotalVolume(), 3.0)
+	verifyOrderbookInvariants(t, ob)
+}
+
+func TestMoveOrderByIDAtMatchesCancelReinsertEquivalentState(t *testing.T) {
+	build := func() (*Orderbook, *EventQueue) {
+		queue := NewEventQueue(16)
+		book := NewOrderbookWithEventQueue("ETH-USDT", queue)
+		placeLimit(t, book, 9_000, NewOrderWithID(1, 7, 3, true, 100))
+		mustNextEvent(t, queue)
+		mustNextEvent(t, queue)
+		return book, queue
+	}
+
+	cancelReinsert, cancelQueue := build()
+	if err := cancelReinsert.CancelOrderByIDAt(1, 200); err != nil {
+		t.Fatal(err)
+	}
+	_, err := cancelReinsert.PlaceLimitOrderSpec(9_100, OrderSpec{
+		ID:           1,
+		UserID:       7,
+		Size:         3,
+		Bid:          true,
+		Timestamp:    200,
+		Type:         OrderTypeLimit,
+		QuantityUnit: QuantityUnitBase,
+		TimeInForce:  TimeInForceGTC,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nativeMove, moveQueue := build()
+	if _, err := nativeMove.MoveOrderByIDAt(1, 9_100, 3, 200); err != nil {
+		t.Fatal(err)
+	}
+
+	assert(t, nativeMove.Snapshot(), cancelReinsert.Snapshot())
+	for i := 0; i < 3; i++ {
+		assert(t, mustNextEvent(t, moveQueue), mustNextEvent(t, cancelQueue))
+	}
+	verifyOrderbookInvariants(t, nativeMove)
+}
+
+func TestMoveOrderByIDAtCrossingMatchesAndRestsResidual(t *testing.T) {
+	ob := NewOrderbook()
+	placeLimit(t, ob, 105, NewOrderWithID(1, 1, 3, false, 1))
+	placeLimit(t, ob, 100, NewOrderWithID(2, 2, 4, true, 2))
+
+	trades, err := ob.MoveOrderByIDAt(2, 105, 8, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, len(trades), 1)
+	assert(t, trades[0].Size, 3.0)
+	assert(t, trades[0].Price, 105.0)
+	assert(t, trades[0].BidOrder.ID, OrderID(2))
+	assert(t, trades[0].AskOrder.ID, OrderID(1))
+
+	moved, ok := ob.OpenOrder(2)
+	if !ok {
+		t.Fatal("moved order did not rest its residual")
+	}
+	assert(t, moved.Price, 105.0)
+	assert(t, moved.Size, 5.0)
+	assert(t, moved.OriginalSize, 8.0)
+	assert(t, moved.FilledSize, 3.0)
+	assert(t, moved.Status, OrderStatusPartiallyFilled)
+	assert(t, ob.ActiveOrderCount(), 1)
+	assert(t, ob.BidTotalVolume(), 5.0)
+	assert(t, ob.AskTotalVolume(), 0.0)
+	verifyOrderbookInvariants(t, ob)
+}
+
+func TestMoveOrderByIDAtSteadyStateDoesNotAllocate(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		price func(int) float64
+	}{
+		{name: "different-price", price: func(i int) float64 { return float64(9_000 + i%2) }},
+		{name: "same-price", price: func(int) float64 { return 9_000 }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ob := NewOrderbook()
+			placeLimit(t, ob, 9_000, NewOrderWithID(1, 1, 3, true, 1))
+			for i := 0; i < 10; i++ {
+				if _, err := ob.MoveOrderByIDAt(1, test.price(i), 3, int64(i+2)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			iteration := 0
+			allocs := testing.AllocsPerRun(1_000, func() {
+				if _, err := ob.MoveOrderByIDAt(1, test.price(iteration), 3, 20); err != nil {
+					panic(err)
+				}
+				iteration++
+			})
+			if allocs != 0 {
+				t.Fatalf("steady-state move allocations = %v, want 0", allocs)
+			}
+		})
+	}
+}
+
+func TestLimitPoolIsBoundedAndReusable(t *testing.T) {
+	ob := NewOrderbookWithOptions(OrderbookOptions{LimitPoolCapacity: 2})
+	for price := 100.0; price < 103; price++ {
+		placeLimit(t, ob, price, NewOrderWithID(OrderID(price+1), 1, 1, true, int64(price)))
+	}
+	for id := OrderID(101); id <= 103; id++ {
+		if err := ob.CancelOrderByID(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assert(t, ob.freeLimitCount, 2)
+	assert(t, len(ob.bidLimits), 0)
+
+	for price := 200.0; price < 203; price++ {
+		placeLimit(t, ob, price, NewOrderWithID(OrderID(price+1), 1, 1, true, int64(price)))
+	}
+	assert(t, ob.freeLimitCount, 0)
+	assert(t, len(ob.bidLimits), 3)
+	verifyOrderbookInvariants(t, ob)
+}
+
 func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 	t.Helper()
 

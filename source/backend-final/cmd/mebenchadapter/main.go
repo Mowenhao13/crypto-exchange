@@ -300,33 +300,16 @@ func handleModify(input *C.modify_t) {
 	orderID := uint64(input.order_id)
 	newPrice := int64(input.new_price_ticks)
 	newQuantity := uint32(input.new_quantity)
-	open, ok := gBook.OpenOrder(engine.OrderID(orderID))
-	if !ok {
-		appendAck(modifyReject, sequence, orderID, 0, 0, 0)
-		return
-	}
-	bid := open.Bid
-	if err := gBook.CancelOrderByIDAt(
+	bid := uint8(input.side) == 0
+	trades, err := gBook.MoveOrderByIDAt(
 		engine.OrderID(orderID),
+		float64(newPrice),
+		float64(newQuantity),
 		eventTimestamp(sequence),
-	); err != nil {
+	)
+	if err != nil {
 		appendAck(modifyReject, sequence, orderID, 0, 0, 0)
 		return
-	}
-
-	orderSpec := engine.OrderSpec{
-		ID:           engine.OrderID(orderID),
-		UserID:       1,
-		Size:         float64(newQuantity),
-		Bid:          bid,
-		Timestamp:    eventTimestamp(sequence),
-		Type:         engine.OrderTypeLimit,
-		QuantityUnit: engine.QuantityUnitBase,
-		TimeInForce:  engine.TimeInForceGTC,
-	}
-	trades, err := gBook.PlaceLimitOrderSpec(float64(newPrice), orderSpec)
-	if err != nil {
-		failOperation("modify reinsert", orderID, sequence, err)
 	}
 
 	appendAck(modifyAck, sequence, orderID, sideValue(bid), newPrice, newQuantity)

@@ -123,6 +123,8 @@ func applyCommand(book *engine.Orderbook, cmd command.Command) ([]engine.TradeEv
 		return book.PlaceMarketOrderSpec(cmd.OrderSpec())
 	case command.KindCancel:
 		return nil, book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
+	case command.KindMove:
+		return book.MoveOrderByIDAt(cmd.OrderID, cmd.Price, cmd.Size, cmd.Timestamp)
 	default:
 		return nil, fmt.Errorf("sequencer: unknown command kind %d", cmd.Kind)
 	}

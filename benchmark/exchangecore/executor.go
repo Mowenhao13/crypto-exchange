@@ -18,24 +18,24 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 )
 
-type trackedOrder struct {
-	id        engine.OrderID
-	symbol    int
-	bid       bool
-	price     float64
-	remaining float64
+var syncResponsePool = sync.Pool{
+	New: func() any {
+		return make(chan error, 1)
+	},
 }
 
+const benchmarkLimitPoolCapacity = 256
+
 type bookExecutor struct {
-	workerID        int
-	books           map[int]*engine.Orderbook
-	booksByMarket   map[string]*engine.Orderbook
-	symbolsByMarket map[string]int
-	active          map[engine.OrderID]trackedOrder
-	journal         *persistencecommand.Journal
-	journalPath     string
-	encodeShards    int
-	journalMode     wal.WriteMode
+	workerID      int
+	books         map[int]*engine.Orderbook
+	booksBySymbol []*engine.Orderbook
+	booksByMarket map[string]*engine.Orderbook
+	marketNames   []string
+	journal       *persistencecommand.Journal
+	journalPath   string
+	encodeShards  int
+	journalMode   wal.WriteMode
 }
 
 func newBookExecutor(
@@ -46,13 +46,17 @@ func newBookExecutor(
 	journalMode wal.WriteMode,
 ) *bookExecutor {
 	books := make(map[int]*engine.Orderbook)
+	booksBySymbol := make([]*engine.Orderbook, symbols)
+	marketNames := make([]string, symbols)
 	booksByMarket := make(map[string]*engine.Orderbook, symbols/workers+1)
-	symbolsByMarket := make(map[string]int, symbols/workers+1)
 	for symbol := 0; symbol < symbols; symbol++ {
 		if symbol%workers != workerID {
 			continue
 		}
-		options := engine.OrderbookOptions{KeepTrades: false}
+		options := engine.OrderbookOptions{
+			KeepTrades:        false,
+			LimitPoolCapacity: benchmarkLimitPoolCapacity,
+		}
 		if symbol < len(orderPoolCapacities) {
 			options.OrderPoolCapacity = orderPoolCapacities[symbol]
 		}
@@ -64,18 +68,20 @@ func newBookExecutor(
 		}); err != nil {
 			panic(fmt.Sprintf("benchmark: configure orderbook: %v", err))
 		}
+		market := marketName(symbol)
 		books[symbol] = book
-		booksByMarket[marketName(symbol)] = book
-		symbolsByMarket[marketName(symbol)] = symbol
+		booksBySymbol[symbol] = book
+		marketNames[symbol] = market
+		booksByMarket[market] = book
 	}
 	return &bookExecutor{
-		workerID:        workerID,
-		books:           books,
-		booksByMarket:   booksByMarket,
-		symbolsByMarket: symbolsByMarket,
-		active:          make(map[engine.OrderID]trackedOrder),
-		encodeShards:    encodeShards,
-		journalMode:     journalMode,
+		workerID:      workerID,
+		books:         books,
+		booksBySymbol: booksBySymbol,
+		booksByMarket: booksByMarket,
+		marketNames:   marketNames,
+		encodeShards:  encodeShards,
+		journalMode:   journalMode,
 	}
 }
 
@@ -97,6 +103,19 @@ func (e *bookExecutor) enableJournaling(root string) error {
 }
 
 func (e *bookExecutor) execute(benchmarkCommand Command) error {
+	if e.journal == nil {
+		if err := e.executeInMemory(benchmarkCommand); err != nil {
+			return fmt.Errorf(
+				"benchmark: command seq=%d kind=%s order=%d: %w",
+				benchmarkCommand.Seq,
+				benchmarkCommand.Kind,
+				benchmarkCommand.OrderID,
+				err,
+			)
+		}
+		return nil
+	}
+
 	primitives, err := e.prepareBatch([]Command{benchmarkCommand})
 	if err != nil {
 		return err
@@ -122,21 +141,65 @@ func (e *bookExecutor) execute(benchmarkCommand Command) error {
 	return nil
 }
 
-func (e *bookExecutor) prepareBatch(commands []Command) ([]persistencecommand.Command, error) {
-	primitives := make([]persistencecommand.Command, 0, len(commands)*2)
-	for _, benchmarkCommand := range commands {
-		if e.books[benchmarkCommand.Symbol] == nil {
-			return nil, fmt.Errorf(
-				"benchmark: symbol %d is not assigned to worker %d",
-				benchmarkCommand.Symbol,
-				e.workerID,
-			)
+func (e *bookExecutor) executeInMemory(benchmarkCommand Command) error {
+	book, err := e.bookForSymbol(benchmarkCommand.Symbol)
+	if err != nil {
+		return err
+	}
+	timestamp := benchmarkCommand.Timestamp
+	if timestamp <= 0 {
+		timestamp = int64(benchmarkCommand.Seq) + 1
+	}
+
+	switch benchmarkCommand.Kind {
+	case CommandPlace:
+		spec, err := benchmarkOrderSpec(benchmarkCommand, benchmarkCommand.Size, timestamp)
+		if err != nil {
+			return err
 		}
-		compiled, err := compileCommand(benchmarkCommand)
+		_, err = book.PlaceLimitOrderSpec(benchmarkCommand.Price, spec)
+		return err
+	case CommandCancel:
+		return book.CancelOrderByIDAt(benchmarkCommand.OrderID, timestamp)
+	case CommandMove, CommandReduce:
+		_, err := book.MoveOrderByIDAt(
+			benchmarkCommand.OrderID,
+			benchmarkCommand.Price,
+			benchmarkCommand.NewSize,
+			timestamp,
+		)
+		return err
+	default:
+		return fmt.Errorf("benchmark: unsupported command kind %d", benchmarkCommand.Kind)
+	}
+}
+
+func (e *bookExecutor) bookForSymbol(symbol int) (*engine.Orderbook, error) {
+	if symbol < 0 || symbol >= len(e.booksBySymbol) || e.booksBySymbol[symbol] == nil {
+		return nil, fmt.Errorf(
+			"benchmark: symbol %d is not assigned to worker %d",
+			symbol,
+			e.workerID,
+		)
+	}
+	return e.booksBySymbol[symbol], nil
+}
+
+func (e *bookExecutor) prepareBatch(commands []Command) ([]persistencecommand.Command, error) {
+	primitives := make([]persistencecommand.Command, 0, len(commands))
+	for _, benchmarkCommand := range commands {
+		if _, err := e.bookForSymbol(benchmarkCommand.Symbol); err != nil {
+			return nil, err
+		}
+		var err error
+		primitives, err = appendCompiledCommand(
+			primitives,
+			benchmarkCommand,
+			e.marketNames[benchmarkCommand.Symbol],
+		)
 		if err != nil {
 			return nil, err
 		}
-		primitives = append(primitives, compiled...)
 	}
 	return primitives, nil
 }
@@ -153,6 +216,14 @@ func (e *bookExecutor) submitJournaled(
 }
 
 func (e *bookExecutor) executeBatch(commands []Command) error {
+	if e.journal == nil {
+		for _, benchmarkCommand := range commands {
+			if err := e.execute(benchmarkCommand); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	primitives, err := e.prepareBatch(commands)
 	if err != nil {
 		return err
@@ -244,76 +315,83 @@ func (e *bookExecutor) applyPrimitive(command persistencecommand.Command) error 
 	if book == nil {
 		return fmt.Errorf("benchmark: missing book for market %s", command.Market)
 	}
-	symbol := e.symbolsByMarket[command.Market]
 	switch command.Kind {
 	case persistencecommand.KindPlaceLimit:
-		trades, err := book.PlaceLimitOrderSpec(command.Price, command.OrderSpec())
+		_, err := book.PlaceLimitOrderSpec(command.Price, command.OrderSpec())
 		if err != nil {
 			return fmt.Errorf("benchmark: place %d: %w", command.OrderID, err)
-		}
-		e.applyMakerFills(trades)
-		remaining := command.Size
-		for _, trade := range trades {
-			remaining -= trade.Size
-		}
-		if command.TimeInForce == engine.TimeInForceGTC && remaining > 0 {
-			e.active[command.OrderID] = trackedOrder{
-				id:        command.OrderID,
-				symbol:    symbol,
-				bid:       command.Bid,
-				price:     command.Price,
-				remaining: remaining,
-			}
 		}
 		return nil
 	case persistencecommand.KindCancel:
 		if err := book.CancelOrderByIDAt(command.OrderID, command.Timestamp); err != nil {
 			return fmt.Errorf("benchmark: cancel %d: %w", command.OrderID, err)
 		}
-		delete(e.active, command.OrderID)
+		return nil
+	case persistencecommand.KindMove:
+		if _, err := book.MoveOrderByIDAt(
+			command.OrderID,
+			command.Price,
+			command.Size,
+			command.Timestamp,
+		); err != nil {
+			return fmt.Errorf("benchmark: move %d: %w", command.OrderID, err)
+		}
 		return nil
 	default:
 		return fmt.Errorf("benchmark: unsupported primitive kind %d", command.Kind)
 	}
 }
 
-func compileCommand(benchmarkCommand Command) ([]persistencecommand.Command, error) {
+func appendCompiledCommand(
+	dst []persistencecommand.Command,
+	benchmarkCommand Command,
+	market string,
+) ([]persistencecommand.Command, error) {
 	timestamp := benchmarkCommand.Timestamp
 	if timestamp <= 0 {
 		timestamp = int64(benchmarkCommand.Seq) + 1
 	}
-	market := marketName(benchmarkCommand.Symbol)
 
 	switch benchmarkCommand.Kind {
 	case CommandPlace:
-		place, err := compilePlace(benchmarkCommand, timestamp, benchmarkCommand.Size)
+		place, err := compilePlace(
+			benchmarkCommand,
+			market,
+			timestamp,
+			benchmarkCommand.Size,
+		)
 		if err != nil {
 			return nil, err
 		}
-		return []persistencecommand.Command{place}, nil
+		return append(dst, place), nil
 	case CommandCancel:
-		return []persistencecommand.Command{{
+		return append(dst, persistencecommand.Command{
 			Kind:      persistencecommand.KindCancel,
 			Market:    market,
 			OrderID:   benchmarkCommand.OrderID,
 			UserID:    benchmarkCommand.UserID,
 			Timestamp: timestamp,
-		}}, nil
+		}), nil
 	case CommandMove, CommandReduce:
-		place, err := compilePlace(benchmarkCommand, timestamp, benchmarkCommand.NewSize)
-		if err != nil {
-			return nil, err
+		if benchmarkCommand.NewSize <= 0 {
+			return nil, fmt.Errorf(
+				"benchmark: order %d has non-positive new size %v",
+				benchmarkCommand.OrderID,
+				benchmarkCommand.NewSize,
+			)
 		}
-		return []persistencecommand.Command{
-			{
-				Kind:      persistencecommand.KindCancel,
-				Market:    market,
-				OrderID:   benchmarkCommand.OrderID,
-				UserID:    benchmarkCommand.UserID,
-				Timestamp: timestamp,
-			},
-			place,
-		}, nil
+		return append(dst, persistencecommand.Command{
+			Kind:         persistencecommand.KindMove,
+			Market:       market,
+			OrderID:      benchmarkCommand.OrderID,
+			UserID:       benchmarkCommand.UserID,
+			Size:         benchmarkCommand.NewSize,
+			Price:        benchmarkCommand.Price,
+			Bid:          benchmarkCommand.Bid,
+			Timestamp:    timestamp,
+			QuantityUnit: engine.QuantityUnitBase,
+			TimeInForce:  engine.TimeInForceGTC,
+		}), nil
 	default:
 		return nil, fmt.Errorf("benchmark: unsupported command kind %d", benchmarkCommand.Kind)
 	}
@@ -321,6 +399,7 @@ func compileCommand(benchmarkCommand Command) ([]persistencecommand.Command, err
 
 func compilePlace(
 	benchmarkCommand Command,
+	market string,
 	timestamp int64,
 	size float64,
 ) (persistencecommand.Command, error) {
@@ -348,7 +427,7 @@ func compilePlace(
 	}
 	return persistencecommand.Command{
 		Kind:         persistencecommand.KindPlaceLimit,
-		Market:       marketName(benchmarkCommand.Symbol),
+		Market:       market,
 		OrderID:      benchmarkCommand.OrderID,
 		UserID:       benchmarkCommand.UserID,
 		Size:         size,
@@ -360,32 +439,45 @@ func compilePlace(
 	}, nil
 }
 
-func marketName(symbol int) string {
-	return "S" + strconv.Itoa(symbol)
+func benchmarkOrderSpec(
+	benchmarkCommand Command,
+	size float64,
+	timestamp int64,
+) (engine.OrderSpec, error) {
+	timeInForce := engine.TimeInForceGTC
+	switch benchmarkCommand.OrderType {
+	case BenchmarkGTC, 0:
+	case BenchmarkIOC:
+		timeInForce = engine.TimeInForceIOC
+	case BenchmarkFOKBudget:
+		timeInForce = engine.TimeInForceFOK
+	default:
+		return engine.OrderSpec{}, fmt.Errorf(
+			"benchmark: unsupported order type %d",
+			benchmarkCommand.OrderType,
+		)
+	}
+	if size <= 0 {
+		return engine.OrderSpec{}, fmt.Errorf(
+			"benchmark: order %d has non-positive size %v",
+			benchmarkCommand.OrderID,
+			size,
+		)
+	}
+	return engine.OrderSpec{
+		ID:           benchmarkCommand.OrderID,
+		UserID:       benchmarkCommand.UserID,
+		Size:         size,
+		Bid:          benchmarkCommand.Bid,
+		Timestamp:    timestamp,
+		Type:         engine.OrderTypeLimit,
+		QuantityUnit: engine.QuantityUnitBase,
+		TimeInForce:  timeInForce,
+	}, nil
 }
 
-func (e *bookExecutor) applyMakerFills(trades []engine.TradeEvent) {
-	for _, trade := range trades {
-		var makerID engine.OrderID
-		var makerRemaining float64
-		if trade.AggressorBid {
-			makerID = trade.AskOrder.ID
-			makerRemaining = trade.AskOrder.Size
-		} else {
-			makerID = trade.BidOrder.ID
-			makerRemaining = trade.BidOrder.Size
-		}
-		order, ok := e.active[makerID]
-		if !ok {
-			continue
-		}
-		if makerRemaining <= 0 {
-			delete(e.active, makerID)
-			continue
-		}
-		order.remaining = makerRemaining
-		e.active[makerID] = order
-	}
+func marketName(symbol int) string {
+	return "S" + strconv.Itoa(symbol)
 }
 
 func (e *bookExecutor) hash() (uint64, error) {
@@ -805,12 +897,19 @@ func (e *Engine) ExecuteJournaled(
 }
 
 func (e *Engine) SubmitSync(ctx context.Context, command Command) error {
-	response := make(chan error, 1)
+	response := syncResponsePool.Get().(chan error)
 	if err := e.SubmitMeasured(ctx, command, 0, nil, response); err != nil {
+		syncResponsePool.Put(response)
+		return err
+	}
+	if ctx.Done() == nil {
+		err := <-response
+		syncResponsePool.Put(response)
 		return err
 	}
 	select {
 	case err := <-response:
+		syncResponsePool.Put(response)
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
@@ -829,13 +928,18 @@ func (e *Engine) SubmitMeasured(
 	response chan<- error,
 ) error {
 	worker := e.workers[command.Symbol%len(e.workers)]
-	select {
-	case worker.taskCh <- taskRequest{
+	request := taskRequest{
 		command:     command,
 		scheduledNS: scheduledNS,
 		latencySink: latencySink,
 		response:    response,
-	}:
+	}
+	if ctx.Done() == nil {
+		worker.taskCh <- request
+		return nil
+	}
+	select {
+	case worker.taskCh <- request:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -903,36 +1007,8 @@ func (e *Engine) Restore(snapshot EngineSnapshot) error {
 				return fmt.Errorf("benchmark: restore symbol %d: %w", symbol, err)
 			}
 		}
-		worker.executor.rebuildActiveIndex()
 	}
 	return nil
-}
-
-func (e *bookExecutor) rebuildActiveIndex() {
-	e.active = make(map[engine.OrderID]trackedOrder)
-	for symbol, book := range e.books {
-		asks := book.Asks()
-		bids := book.Bids()
-		indexLevels := func(levels []engine.BookLevel, bid bool) {
-			for _, level := range levels {
-				for _, order := range level.Orders {
-					if order.Status != engine.OrderStatusOpen &&
-						order.Status != engine.OrderStatusPartiallyFilled {
-						continue
-					}
-					e.active[order.ID] = trackedOrder{
-						id:        order.ID,
-						symbol:    symbol,
-						bid:       bid,
-						price:     level.Price,
-						remaining: order.Size,
-					}
-				}
-			}
-		}
-		indexLevels(asks, false)
-		indexLevels(bids, true)
-	}
 }
 
 func (e *Engine) JournalPaths() []string {
@@ -990,7 +1066,6 @@ func (e *Engine) ReplayJournalsFrom(paths []string, indexes []uint64) error {
 		if err := journal.Close(); err != nil {
 			return fmt.Errorf("benchmark: close replay journal worker=%d: %w", i, err)
 		}
-		worker.executor.rebuildActiveIndex()
 	}
 	return nil
 }
