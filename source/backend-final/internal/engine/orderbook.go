@@ -725,7 +725,10 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 	if err := rules.ValidateBaseQuantity(o.OriginalSize); err != nil {
 		return nil, err
 	}
+	return ob.placeLimitOrderLocked(price, o)
+}
 
+func (ob *Orderbook) placeLimitOrderLocked(price float64, o *Order) ([]TradeEvent, error) {
 	if _, exists := ob.orders[o.ID]; exists {
 		return nil, fmt.Errorf("order %d already exists", o.ID)
 	}
@@ -868,9 +871,16 @@ func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]TradeEvent, error) {
 			return nil, fmt.Errorf("invalid market protection price: %w", err)
 		}
 	}
+	return ob.placeMarketOrderLocked(o)
+}
 
+func (ob *Orderbook) placeMarketOrderLocked(o *Order) ([]TradeEvent, error) {
 	if _, exists := ob.orders[o.ID]; exists {
 		return nil, fmt.Errorf("order %d already exists", o.ID)
+	}
+	quantityUnit := o.QuantityUnit
+	if quantityUnit == 0 {
+		quantityUnit = QuantityUnitBase
 	}
 
 	o.Type = OrderTypeMarket

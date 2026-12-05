@@ -27,7 +27,10 @@ func encodeSnapshot(snapshot Snapshot) ([]byte, error) {
 	if err := validateSnapshot(snapshot); err != nil {
 		return nil, err
 	}
+	return encodeSnapshotValidated(snapshot)
+}
 
+func encodeSnapshotValidated(snapshot Snapshot) ([]byte, error) {
 	levelCount := len(snapshot.Book.Asks) + len(snapshot.Book.Bids)
 	orderCount := countOrders(snapshot.Book)
 	payloadSize := 6 + len(snapshot.Market) + levelCount*levelHeaderSize + orderCount*orderSnapshotSizeV2

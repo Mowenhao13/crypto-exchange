@@ -25,12 +25,11 @@ func TestPersistenceWorkloadLifecycleRemainsExecutable(t *testing.T) {
 	for _, command := range workload.Benchmark {
 		if err := executor.execute(command); err != nil {
 			t.Fatalf(
-				"execute failed seq=%d kind=%s id=%d symbol=%d active=%v order=%v err=%v",
+				"execute failed seq=%d kind=%s id=%d symbol=%d order=%v err=%v",
 				command.Seq,
 				command.Kind,
 				command.OrderID,
 				command.Symbol,
-				executor.active[command.OrderID],
 				func() bool {
 					_, ok := executor.books[command.Symbol].OpenOrder(command.OrderID)
 					return ok
