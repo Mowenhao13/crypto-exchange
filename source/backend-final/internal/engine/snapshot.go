@@ -49,8 +49,6 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 
 	asks := priceTree{}
 	bids := priceTree{bid: true}
-	askLimits := make(map[float64]*Limit)
-	bidLimits := make(map[float64]*Limit)
 	orders := make(map[OrderID]*Order)
 	restored := false
 	defer func() {
@@ -60,17 +58,33 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 		for _, order := range orders {
 			ob.releaseOrder(order)
 		}
+		asks.releaseAll(&ob.priceNodes)
+		bids.releaseAll(&ob.priceNodes)
 	}()
 
 	restoreSide := restoreLevels
 	if !validate {
 		restoreSide = restoreLevelsValidated
 	}
-	askVolume, err := restoreSide(snapshot.Asks, false, &asks, askLimits, orders, ob.orderPool)
+	askVolume, err := restoreSide(
+		snapshot.Asks,
+		false,
+		&asks,
+		&ob.priceNodes,
+		orders,
+		ob.orderPool,
+	)
 	if err != nil {
 		return err
 	}
-	bidVolume, err := restoreSide(snapshot.Bids, true, &bids, bidLimits, orders, ob.orderPool)
+	bidVolume, err := restoreSide(
+		snapshot.Bids,
+		true,
+		&bids,
+		&ob.priceNodes,
+		orders,
+		ob.orderPool,
+	)
 	if err != nil {
 		return err
 	}
@@ -83,8 +97,6 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 
 	ob.asks = asks
 	ob.bids = bids
-	ob.askLimits = askLimits
-	ob.bidLimits = bidLimits
 	ob.orders = orders
 	ob.askVolume = askVolume
 	ob.bidVolume = bidVolume
@@ -96,7 +108,7 @@ func restoreLevelsValidated(
 	levels []BookLevel,
 	bid bool,
 	tree *priceTree,
-	limits map[float64]*Limit,
+	pricePool *priceNodePool,
 	orders map[OrderID]*Order,
 	pool *OrderPool,
 ) (float64, error) {
@@ -118,13 +130,12 @@ func restoreLevelsValidated(
 		if len(level.Orders) == 0 {
 			return 0, fmt.Errorf("%w: empty level at %v", ErrInvalidSnapshot, level.Price)
 		}
-		if _, exists := limits[level.Price]; exists {
+		if tree.find(level.Price) != nil {
 			return 0, fmt.Errorf("%w: duplicate level at %v", ErrInvalidSnapshot, level.Price)
 		}
 
 		limit := NewLimit(level.Price)
-		limits[level.Price] = limit
-		tree.insert(limit)
+		tree.insert(pricePool, limit)
 
 		var levelVolume float64
 		for _, snapshot := range level.Orders {
@@ -158,7 +169,7 @@ func restoreLevels(
 	levels []BookLevel,
 	bid bool,
 	tree *priceTree,
-	limits map[float64]*Limit,
+	pricePool *priceNodePool,
 	orders map[OrderID]*Order,
 	pool *OrderPool,
 ) (float64, error) {
@@ -182,13 +193,12 @@ func restoreLevels(
 		if len(level.Orders) == 0 {
 			return 0, fmt.Errorf("%w: empty level at %v", ErrInvalidSnapshot, level.Price)
 		}
-		if _, exists := limits[level.Price]; exists {
+		if tree.find(level.Price) != nil {
 			return 0, fmt.Errorf("%w: duplicate level at %v", ErrInvalidSnapshot, level.Price)
 		}
 
 		limit := NewLimit(level.Price)
-		limits[level.Price] = limit
-		tree.insert(limit)
+		tree.insert(pricePool, limit)
 
 		var levelVolume float64
 		for _, snapshot := range level.Orders {

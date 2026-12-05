@@ -120,8 +120,10 @@ func engine_init(capacity C.uint64_t, transport *C.me_transport_t, reportSink un
 	gSink = reportSink
 	gReports = make([]C.me_report_t, 0, reportBufferCapacity)
 	gBook = engine.NewOrderbookWithOptions(engine.OrderbookOptions{
-		KeepTrades:        false,
-		OrderPoolCapacity: poolCapacity,
+		KeepTrades:            false,
+		OrderPoolCapacity:     poolCapacity,
+		LimitPoolCapacity:     256,
+		PriceNodePoolCapacity: 128,
 	})
 	if err := gBook.SetMarketRules(engine.MarketRules{
 		PriceTick:   1,

@@ -9,43 +9,63 @@ import (
 
 const moveBenchmarkWarmupCommands = 512
 
+type moveBenchmarkScale struct {
+	name          string
+	prefillOrders int
+	commands      int
+	priceRange    int
+}
+
+var moveBenchmarkScales = []moveBenchmarkScale{
+	{name: "orders_1k", prefillOrders: 1_000, commands: 4_096, priceRange: 1_000},
+	{name: "orders_10k", prefillOrders: 10_000, commands: 8_192, priceRange: 10_000},
+	{name: "orders_50k", prefillOrders: 50_000, commands: 16_384, priceRange: 50_000},
+	{name: "orders_100k", prefillOrders: 100_000, commands: 32_768, priceRange: 100_000},
+	{name: "orders_300k", prefillOrders: 300_000, commands: 65_536, priceRange: 300_000},
+}
+
 func BenchmarkMoveCommand(b *testing.B) {
-	workload := newMoveBenchmarkWorkload(b)
+	for _, scale := range moveBenchmarkScales {
+		scale := scale
+		b.Run(scale.name, func(b *testing.B) {
+			workload := newMoveBenchmarkWorkload(b, scale)
 
-	b.Run("executor_command_move", func(b *testing.B) {
-		engine := newMoveBenchmarkEngine(b, workload)
-		executor := engine.workers[0].executor
-		runMoveBenchmarkWarmup(b, workload, executor.execute)
-		measureMoveLatency(b, workload, executor.execute)
-	})
-	b.Run("executor_command_move_throughput", func(b *testing.B) {
-		engine := newMoveBenchmarkEngine(b, workload)
-		executor := engine.workers[0].executor
-		runMoveBenchmarkWarmup(b, workload, executor.execute)
-		measureMoveThroughput(b, workload, executor.execute)
-	})
+			b.Run("executor_command_move", func(b *testing.B) {
+				engine := newMoveBenchmarkEngine(b, workload)
+				executor := engine.workers[0].executor
+				runMoveBenchmarkWarmup(b, workload, executor.execute)
+				measureMoveLatency(b, workload, executor.execute)
+			})
+			b.Run("executor_command_move_throughput", func(b *testing.B) {
+				engine := newMoveBenchmarkEngine(b, workload)
+				executor := engine.workers[0].executor
+				runMoveBenchmarkWarmup(b, workload, executor.execute)
+				measureMoveThroughput(b, workload, executor.execute)
+			})
 
-	b.Run("engine_submit_sync", func(b *testing.B) {
-		engine := newMoveBenchmarkEngine(b, workload)
-		runMoveBenchmarkWarmup(b, workload, func(command Command) error {
-			return engine.SubmitSync(context.Background(), command)
+			b.Run("engine_submit_sync", func(b *testing.B) {
+				engine := newMoveBenchmarkEngine(b, workload)
+				runMoveBenchmarkWarmup(b, workload, func(command Command) error {
+					return engine.SubmitSync(context.Background(), command)
+				})
+				measureMoveLatency(b, workload, func(command Command) error {
+					return engine.SubmitSync(context.Background(), command)
+				})
+			})
+			b.Run("engine_submit_sync_throughput", func(b *testing.B) {
+				engine := newMoveBenchmarkEngine(b, workload)
+				execute := func(command Command) error {
+					return engine.SubmitSync(context.Background(), command)
+				}
+				runMoveBenchmarkWarmup(b, workload, execute)
+				measureMoveThroughput(b, workload, execute)
+			})
 		})
-		measureMoveLatency(b, workload, func(command Command) error {
-			return engine.SubmitSync(context.Background(), command)
-		})
-	})
-	b.Run("engine_submit_sync_throughput", func(b *testing.B) {
-		engine := newMoveBenchmarkEngine(b, workload)
-		execute := func(command Command) error {
-			return engine.SubmitSync(context.Background(), command)
-		}
-		runMoveBenchmarkWarmup(b, workload, execute)
-		measureMoveThroughput(b, workload, execute)
-	})
+	}
 }
 
 func TestMoveBenchmarkWorkloadContainsOnlyMoveCommands(t *testing.T) {
-	workload := newMoveBenchmarkWorkload(t)
+	workload := newMoveBenchmarkWorkload(t, moveBenchmarkScales[0])
 	if workload.Stats.Move != len(workload.Benchmark) {
 		t.Fatalf(
 			"move benchmark generation mismatch: moves=%d commands=%d",
@@ -61,7 +81,7 @@ func TestMoveBenchmarkWorkloadContainsOnlyMoveCommands(t *testing.T) {
 }
 
 func TestNativeMoveMatchesLegacyCancelReinsertState(t *testing.T) {
-	workload := newMoveBenchmarkWorkload(t)
+	workload := newMoveBenchmarkWorkload(t, moveBenchmarkScales[0])
 
 	native := newMoveBenchmarkEngine(t, workload)
 	nativeHash, err := native.ExecuteBatch(context.Background(), workload.Benchmark)
@@ -96,15 +116,17 @@ func TestNativeMoveMatchesLegacyCancelReinsertState(t *testing.T) {
 	}
 }
 
-func newMoveBenchmarkWorkload(tb testing.TB) Workload {
+func newMoveBenchmarkWorkload(tb testing.TB, scale moveBenchmarkScale) Workload {
 	tb.Helper()
 
 	plan := SingleSpotPlan()
-	plan.Name = "move-command-benchmark"
-	plan.PrefillOrders = 1000
-	plan.BenchmarkCommands = 4096
+	plan.Name = "move-command-benchmark-" + scale.name
+	plan.PrefillOrders = scale.prefillOrders
+	plan.BenchmarkCommands = scale.commands
 
 	config := DefaultGeneratorConfig(plan, 23)
+	config.PriceStart = 1_000_000
+	config.PriceRange = float64(scale.priceRange)
 	config.Mix = CommandMix{Move: 1}
 	workload, err := GenerateWorkload(config)
 	if err != nil {

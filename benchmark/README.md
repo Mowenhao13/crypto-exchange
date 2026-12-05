@@ -215,6 +215,9 @@ make list
 - 对应的 `_throughput` 子基准：不插入逐操作计时器，用于准确的 `ns/op` 和
   allocation/profile 对比。
 
+基准按 `1k / 10k / 50k / 100k / 300k` prefill 订单分级，价格范围随订单量扩大，
+用于观察价格索引在数据量增长时的扩展性。
+
 运行：
 
 ```sh
@@ -224,6 +227,21 @@ make bench-move
 基准同时输出 `ns/op`、p50/p99/p99.9、allocation、GC 次数、GC 后 heap in-use
 和 heap sys。需要 CPU、heap profile 时，可直接向 `go test` 传入
 `-cpuprofile` 和 `-memprofile`。
+
+B-Tree 变体通过构建标签选择：
+
+```sh
+# B=16，节点较小时线性查找，否则二分查找
+go test -tags=btree_hybrid ...
+
+# B=32，纯二分查找
+go test -tags=btree_b32 ...
+
+# B=32，混合查找
+go test -tags='btree_b32 btree_hybrid' ...
+```
+
+默认构建为 `B=16`、纯二分查找。
 
 全部 44 场景 smoke：
 

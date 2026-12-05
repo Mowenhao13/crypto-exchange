@@ -346,19 +346,16 @@ func (o *Order) fill(size float64) {
 	o.FilledSize += size
 }
 
-// Limit is one price level. Orders are linked in FIFO order and the level is
-// embedded in a price treap. Empty levels can be reused through a bounded pool.
+// Limit is one price level. Orders are linked in FIFO order, while the price
+// index stores Limit pointers in a fixed-fanout B-tree.
 type Limit struct {
 	Price       float64
 	TotalVolume float64
 
-	head *Order
-	tail *Order
-	size int
-
-	left     *Limit
-	right    *Limit
-	priority uint64
+	head     *Order
+	tail     *Order
+	size     int
+	freeNext *Limit
 }
 
 func NewLimit(price float64) *Limit {
@@ -373,9 +370,7 @@ func (l *Limit) reset(price float64) {
 	l.head = nil
 	l.tail = nil
 	l.size = 0
-	l.left = nil
-	l.right = nil
-	l.priority = levelPriority(price)
+	l.freeNext = nil
 }
 
 func (l *Limit) Len() int {
@@ -467,146 +462,6 @@ func snapshotOrder(o *Order) OrderSnapshot {
 	}
 }
 
-type priceTree struct {
-	root     *Limit
-	bid      bool
-	bestNode *Limit
-}
-
-func (t *priceTree) insert(l *Limit) {
-	l.left = nil
-	l.right = nil
-	t.root = insertLevel(t.root, l, t.bid)
-	if t.bestNode == nil || priceBefore(l.Price, t.bestNode.Price, t.bid) {
-		t.bestNode = l
-	}
-}
-
-func insertLevel(root, node *Limit, bid bool) *Limit {
-	if root == nil {
-		return node
-	}
-	if priceBefore(node.Price, root.Price, bid) {
-		root.left = insertLevel(root.left, node, bid)
-		if root.left.priority > root.priority {
-			return rotateRight(root)
-		}
-		return root
-	}
-
-	root.right = insertLevel(root.right, node, bid)
-	if root.right.priority > root.priority {
-		return rotateLeft(root)
-	}
-	return root
-}
-
-func (t *priceTree) remove(price float64) bool {
-	wasBest := t.bestNode != nil && t.bestNode.Price == price
-	var removed bool
-	t.root, removed = removeLevel(t.root, price, t.bid)
-	if removed && wasBest {
-		t.bestNode = leftmostLevel(t.root)
-	}
-	return removed
-}
-
-func removeLevel(root *Limit, price float64, bid bool) (*Limit, bool) {
-	if root == nil {
-		return nil, false
-	}
-	if price == root.Price {
-		return mergeLevels(root.left, root.right, bid), true
-	}
-
-	var removed bool
-	if priceBefore(price, root.Price, bid) {
-		root.left, removed = removeLevel(root.left, price, bid)
-	} else {
-		root.right, removed = removeLevel(root.right, price, bid)
-	}
-	return root, removed
-}
-
-func mergeLevels(left, right *Limit, bid bool) *Limit {
-	if left == nil {
-		return right
-	}
-	if right == nil {
-		return left
-	}
-	if left.priority > right.priority {
-		left.right = mergeLevels(left.right, right, bid)
-		return left
-	}
-	right.left = mergeLevels(left, right.left, bid)
-	return right
-}
-
-func (t *priceTree) best() *Limit {
-	return t.bestNode
-}
-
-func leftmostLevel(node *Limit) *Limit {
-	if node == nil {
-		return nil
-	}
-	for node.left != nil {
-		node = node.left
-	}
-	return node
-}
-
-func (t *priceTree) levels() []BookLevel {
-	levels := make([]BookLevel, 0)
-	var walk func(*Limit)
-	walk = func(node *Limit) {
-		if node == nil {
-			return
-		}
-		walk(node.left)
-		levels = append(levels, BookLevel{
-			Price:       node.Price,
-			TotalVolume: node.TotalVolume,
-			Orders:      node.Orders(),
-		})
-		walk(node.right)
-	}
-	walk(t.root)
-	return levels
-}
-
-func priceBefore(a, b float64, bid bool) bool {
-	if bid {
-		return a > b
-	}
-	return a < b
-}
-
-func rotateLeft(root *Limit) *Limit {
-	next := root.right
-	root.right = next.left
-	next.left = root
-	return next
-}
-
-func rotateRight(root *Limit) *Limit {
-	next := root.left
-	root.left = next.right
-	next.right = root
-	return next
-}
-
-func levelPriority(price float64) uint64 {
-	x := math.Float64bits(price)
-	x ^= x >> 30
-	x *= 0xbf58476d1ce4e5b9
-	x ^= x >> 27
-	x *= 0x94d049bb133111eb
-	x ^= x >> 31
-	return x
-}
-
 // Orderbook is the in-memory matching core for one market. The mutex is a
 // transitional compatibility boundary for the current HTTP demo; the target
 // deployment owns one Orderbook per single-writer sequencer goroutine.
@@ -617,8 +472,6 @@ type Orderbook struct {
 	bids  priceTree
 	rules MarketRules
 
-	askLimits  map[float64]*Limit
-	bidLimits  map[float64]*Limit
 	orders     map[OrderID]*Order
 	trades     []TradeEvent
 	keepTrades bool
@@ -633,14 +486,16 @@ type Orderbook struct {
 	freeLimits     *Limit
 	freeLimitCount int
 	limitPoolCap   int
+	priceNodes     priceNodePool
 }
 
 // OrderbookOptions controls optional trade retention and bounded order/level
 // reuse. Zero pool capacities keep direct allocation for tests and tools.
 type OrderbookOptions struct {
-	KeepTrades        bool
-	OrderPoolCapacity int
-	LimitPoolCapacity int
+	KeepTrades            bool
+	OrderPoolCapacity     int
+	LimitPoolCapacity     int
+	PriceNodePoolCapacity int
 }
 
 func NewOrderbook() *Orderbook {
@@ -662,6 +517,9 @@ func NewOrderbookWithOptions(options OrderbookOptions) *Orderbook {
 	if options.LimitPoolCapacity < 0 {
 		panic("engine: limit pool capacity must not be negative")
 	}
+	if options.PriceNodePoolCapacity < 0 {
+		panic("engine: price node pool capacity must not be negative")
+	}
 	if options.OrderPoolCapacity > 0 {
 		pool = NewOrderPool(options.OrderPoolCapacity, 1)
 	}
@@ -669,12 +527,11 @@ func NewOrderbookWithOptions(options OrderbookOptions) *Orderbook {
 		asks:         priceTree{},
 		bids:         priceTree{bid: true},
 		rules:        DefaultMarketRules(),
-		askLimits:    make(map[float64]*Limit),
-		bidLimits:    make(map[float64]*Limit),
 		orders:       make(map[OrderID]*Order),
 		keepTrades:   options.KeepTrades,
 		orderPool:    pool,
 		limitPoolCap: options.LimitPoolCapacity,
+		priceNodes:   priceNodePool{capacity: options.PriceNodePoolCapacity},
 	}
 }
 
@@ -813,11 +670,9 @@ func (ob *Orderbook) placeLimitOrderLocked(
 				limit = ob.acquireLimit(price)
 			}
 			if o.Bid {
-				ob.bidLimits[price] = limit
-				ob.bids.insert(limit)
+				ob.bids.insert(&ob.priceNodes, limit)
 			} else {
-				ob.askLimits[price] = limit
-				ob.asks.insert(limit)
+				ob.asks.insert(&ob.priceNodes, limit)
 			}
 		} else if reusableLimit != nil {
 			ob.releaseLimit(reusableLimit)
@@ -955,11 +810,9 @@ func (ob *Orderbook) moveOrderLocked(
 	var reusableLimit *Limit
 	if oldLimit.size == 0 {
 		if oldBid {
-			delete(ob.bidLimits, oldPrice)
-			ob.bids.remove(oldPrice)
+			ob.bids.remove(&ob.priceNodes, oldPrice)
 		} else {
-			delete(ob.askLimits, oldPrice)
-			ob.asks.remove(oldPrice)
+			ob.asks.remove(&ob.priceNodes, oldPrice)
 		}
 		reusableLimit = oldLimit
 	}
@@ -973,32 +826,23 @@ func (ob *Orderbook) moveOrderLocked(
 
 func (ob *Orderbook) canFillLimit(incoming *Order, limitPrice float64) bool {
 	remaining := incoming.Size
-	pastBoundary := false
-	var walk func(*Limit) bool
-	walk = func(level *Limit) bool {
-		if level == nil || pastBoundary {
-			return false
-		}
-		if walk(level.left) {
-			return true
-		}
-		if pastBoundary {
-			return false
-		}
+	fillable := false
+	tree := &ob.bids
+	if incoming.Bid {
+		tree = &ob.asks
+	}
+	tree.walkUntil(func(level *Limit) bool {
 		if !crosses(incoming.Bid, level.Price, limitPrice) {
-			pastBoundary = true
 			return false
 		}
 		if level.TotalVolume >= remaining {
-			return true
+			fillable = true
+			return false
 		}
 		remaining -= level.TotalVolume
-		return walk(level.right)
-	}
-	if incoming.Bid {
-		return walk(ob.asks.root)
-	}
-	return walk(ob.bids.root)
+		return true
+	})
+	return fillable
 }
 
 func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]TradeEvent, error) {
@@ -1258,11 +1102,9 @@ func (ob *Orderbook) removeFilledMaker(o *Order) {
 
 	if limit.size == 0 {
 		if bid {
-			delete(ob.bidLimits, limit.Price)
-			ob.bids.remove(limit.Price)
+			ob.bids.remove(&ob.priceNodes, limit.Price)
 		} else {
-			delete(ob.askLimits, limit.Price)
-			ob.asks.remove(limit.Price)
+			ob.asks.remove(&ob.priceNodes, limit.Price)
 		}
 		ob.releaseLimit(limit)
 	}
@@ -1317,11 +1159,9 @@ func (ob *Orderbook) cancelLocked(o *Order, timestamp int64) error {
 
 	if limit.size == 0 {
 		if o.Bid {
-			delete(ob.bidLimits, limit.Price)
-			ob.bids.remove(limit.Price)
+			ob.bids.remove(&ob.priceNodes, limit.Price)
 		} else {
-			delete(ob.askLimits, limit.Price)
-			ob.asks.remove(limit.Price)
+			ob.asks.remove(&ob.priceNodes, limit.Price)
 		}
 		ob.releaseLimit(limit)
 	}
@@ -1342,9 +1182,9 @@ func (ob *Orderbook) addVolume(bid bool, delta float64) {
 
 func (ob *Orderbook) limit(bid bool, price float64) *Limit {
 	if bid {
-		return ob.bidLimits[price]
+		return ob.bids.find(price)
 	}
-	return ob.askLimits[price]
+	return ob.asks.find(price)
 }
 
 func (ob *Orderbook) acquireLimit(price float64) *Limit {
@@ -1352,7 +1192,7 @@ func (ob *Orderbook) acquireLimit(price float64) *Limit {
 	if limit == nil {
 		return NewLimit(price)
 	}
-	ob.freeLimits = limit.left
+	ob.freeLimits = limit.freeNext
 	ob.freeLimitCount--
 	limit.reset(price)
 	return limit
@@ -1363,7 +1203,7 @@ func (ob *Orderbook) releaseLimit(limit *Limit) {
 		return
 	}
 	limit.reset(0)
-	limit.left = ob.freeLimits
+	limit.freeNext = ob.freeLimits
 	ob.freeLimits = limit
 	ob.freeLimitCount++
 }
@@ -1531,19 +1371,4 @@ func (ob *Orderbook) BidLevelCount() int {
 	ob.mu.RLock()
 	defer ob.mu.RUnlock()
 	return ob.bids.levelCount()
-}
-
-func (t *priceTree) levelCount() int {
-	var count int
-	var walk func(*Limit)
-	walk = func(node *Limit) {
-		if node == nil {
-			return
-		}
-		count++
-		walk(node.left)
-		walk(node.right)
-	}
-	walk(t.root)
-	return count
 }

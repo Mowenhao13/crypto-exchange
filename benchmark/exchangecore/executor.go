@@ -24,7 +24,10 @@ var syncResponsePool = sync.Pool{
 	},
 }
 
-const benchmarkLimitPoolCapacity = 256
+const (
+	benchmarkLimitPoolCapacity     = 256
+	benchmarkPriceNodePoolCapacity = 128
+)
 
 type bookExecutor struct {
 	workerID      int
@@ -54,8 +57,9 @@ func newBookExecutor(
 			continue
 		}
 		options := engine.OrderbookOptions{
-			KeepTrades:        false,
-			LimitPoolCapacity: benchmarkLimitPoolCapacity,
+			KeepTrades:            false,
+			LimitPoolCapacity:     benchmarkLimitPoolCapacity,
+			PriceNodePoolCapacity: benchmarkPriceNodePoolCapacity,
 		}
 		if symbol < len(orderPoolCapacities) {
 			options.OrderPoolCapacity = orderPoolCapacities[symbol]

@@ -663,7 +663,7 @@ func TestMoveOrderByIDAtSteadyStateDoesNotAllocate(t *testing.T) {
 		{name: "same-price", price: func(int) float64 { return 9_000 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ob := NewOrderbook()
+			ob := NewOrderbookWithOptions(OrderbookOptions{PriceNodePoolCapacity: 8})
 			placeLimit(t, ob, 9_000, NewOrderWithID(1, 1, 3, true, 1))
 			for i := 0; i < 10; i++ {
 				if _, err := ob.MoveOrderByIDAt(1, test.price(i), 3, int64(i+2)); err != nil {
@@ -696,54 +696,21 @@ func TestLimitPoolIsBoundedAndReusable(t *testing.T) {
 		}
 	}
 	assert(t, ob.freeLimitCount, 2)
-	assert(t, len(ob.bidLimits), 0)
+	assert(t, ob.bids.levelCount(), 0)
 
 	for price := 200.0; price < 203; price++ {
 		placeLimit(t, ob, price, NewOrderWithID(OrderID(price+1), 1, 1, true, int64(price)))
 	}
 	assert(t, ob.freeLimitCount, 0)
-	assert(t, len(ob.bidLimits), 3)
+	assert(t, ob.bids.levelCount(), 3)
 	verifyOrderbookInvariants(t, ob)
 }
 
 func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 	t.Helper()
 
-	var askVolume, bidVolume float64
-	var askCount, bidCount int
-	var previous float64
-	var walkAsks func(*Limit)
-	walkAsks = func(limit *Limit) {
-		if limit == nil {
-			return
-		}
-		walkAsks(limit.left)
-		if askCount > 0 && limit.Price <= previous {
-			t.Fatalf("ask treap is not ascending: previous=%v current=%v", previous, limit.Price)
-		}
-		previous = limit.Price
-		askCount++
-		askVolume += verifyLimit(t, limit)
-		walkAsks(limit.right)
-	}
-	walkAsks(ob.asks.root)
-
-	previous = 0
-	var walkBids func(*Limit)
-	walkBids = func(limit *Limit) {
-		if limit == nil {
-			return
-		}
-		walkBids(limit.left)
-		if bidCount > 0 && limit.Price >= previous {
-			t.Fatalf("bid treap is not descending: previous=%v current=%v", previous, limit.Price)
-		}
-		previous = limit.Price
-		bidCount++
-		bidVolume += verifyLimit(t, limit)
-		walkBids(limit.right)
-	}
-	walkBids(ob.bids.root)
+	askVolume, askCount, askOrders := verifyPriceTree(t, ob, &ob.asks)
+	bidVolume, bidCount, bidOrders := verifyPriceTree(t, ob, &ob.bids)
 
 	if askVolume != ob.askVolume {
 		t.Fatalf("ask volume invariant: tree=%v cached=%v", askVolume, ob.askVolume)
@@ -751,9 +718,14 @@ func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 	if bidVolume != ob.bidVolume {
 		t.Fatalf("bid volume invariant: tree=%v cached=%v", bidVolume, ob.bidVolume)
 	}
-	if len(ob.askLimits) != askCount || len(ob.bidLimits) != bidCount {
-		t.Fatalf("level index count mismatch: ask map=%d tree=%d bid map=%d tree=%d",
-			len(ob.askLimits), askCount, len(ob.bidLimits), bidCount)
+	if ob.asks.levelCount() != askCount || ob.bids.levelCount() != bidCount {
+		t.Fatalf(
+			"level count mismatch: ask=%d/%d bid=%d/%d",
+			ob.asks.levelCount(),
+			askCount,
+			ob.bids.levelCount(),
+			bidCount,
+		)
 	}
 
 	activeOrders := 0
@@ -763,7 +735,7 @@ func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 			t.Fatalf("invalid active order %d: %+v", id, order)
 		}
 	}
-	if activeOrders != askCountOrders(ob.asks.root)+askCountOrders(ob.bids.root) {
+	if activeOrders != askOrders+bidOrders {
 		t.Fatalf("active order count mismatch")
 	}
 
@@ -772,6 +744,109 @@ func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 	if bestAsk != nil && bestBid != nil && bestBid.Price >= bestAsk.Price {
 		t.Fatalf("crossed book: bid=%v ask=%v", bestBid.Price, bestAsk.Price)
 	}
+}
+
+func verifyPriceTree(t *testing.T, ob *Orderbook, tree *priceTree) (float64, int, int) {
+	t.Helper()
+
+	var (
+		previous float64
+		volume   float64
+		count    int
+		orders   int
+		best     *Limit
+	)
+	tree.walkUntil(func(limit *Limit) bool {
+		if best == nil {
+			best = limit
+		}
+		if count > 0 && !priceBefore(previous, limit.Price, tree.bid) {
+			t.Fatalf(
+				"price tree order invalid: previous=%v current=%v bid=%v",
+				previous,
+				limit.Price,
+				tree.bid,
+			)
+		}
+		if tree.find(limit.Price) != limit {
+			t.Fatalf("price tree lookup failed for %v", limit.Price)
+		}
+		previous = limit.Price
+		count++
+		volume += verifyLimit(t, limit)
+		for order := limit.head; order != nil; order = order.next {
+			orders++
+		}
+		return true
+	})
+	if tree.best() != best {
+		t.Fatalf("best price cache mismatch: got=%v want=%v", tree.best(), best)
+	}
+
+	var leafDepth int
+	nodes := 0
+	keys := verifyPriceNode(t, tree.root, tree.bid, true, 0, &leafDepth, &nodes)
+	if keys != count {
+		t.Fatalf("price node key count=%d traversal count=%d", keys, count)
+	}
+	if nodes == 0 && count != 0 {
+		t.Fatal("non-empty traversal has no price nodes")
+	}
+	return volume, count, orders
+}
+
+func verifyPriceNode(
+	t *testing.T,
+	node *priceNode,
+	bid bool,
+	root bool,
+	depth int,
+	leafDepth *int,
+	nodes *int,
+) int {
+	t.Helper()
+	if node == nil {
+		return 0
+	}
+	(*nodes)++
+	if node.count > priceBTreeMaxKeys {
+		t.Fatalf("price node count=%d exceeds max=%d", node.count, priceBTreeMaxKeys)
+	}
+	minCount := priceBTreeDegree - 1
+	if root {
+		minCount = 1
+	}
+	if node.count < minCount {
+		t.Fatalf("price node count=%d below min=%d", node.count, minCount)
+	}
+	for i := 1; i < node.count; i++ {
+		if !priceBefore(node.prices[i-1], node.prices[i], bid) {
+			t.Fatalf("price node keys are not ordered: %v then %v", node.prices[i-1], node.prices[i])
+		}
+	}
+
+	if node.leaf() {
+		if *leafDepth == 0 {
+			*leafDepth = depth
+		} else if *leafDepth != depth {
+			t.Fatalf("price tree leaves have different depths: %d and %d", *leafDepth, depth)
+		}
+		for i := 0; i <= node.count; i++ {
+			if node.children[i] != nil {
+				t.Fatal("leaf price node has a child")
+			}
+		}
+		return node.count
+	}
+
+	keys := node.count
+	for i := 0; i <= node.count; i++ {
+		if node.children[i] == nil {
+			t.Fatalf("internal price node missing child %d", i)
+		}
+		keys += verifyPriceNode(t, node.children[i], bid, false, depth+1, leafDepth, nodes)
+	}
+	return keys
 }
 
 func verifyLimit(t *testing.T, limit *Limit) float64 {
@@ -798,11 +873,4 @@ func verifyLimit(t *testing.T, limit *Limit) float64 {
 		t.Fatal("FIFO list boundary is invalid")
 	}
 	return volume
-}
-
-func askCountOrders(limit *Limit) int {
-	if limit == nil {
-		return 0
-	}
-	return limit.size + askCountOrders(limit.left) + askCountOrders(limit.right)
 }
