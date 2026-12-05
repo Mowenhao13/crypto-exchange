@@ -45,6 +45,14 @@ func TestOrderbookSnapshotRestoresAtomicState(t *testing.T) {
 	assert(t, restored.ActiveOrderCount(), book.ActiveOrderCount())
 	assert(t, restored.AskTotalVolume(), book.AskTotalVolume())
 	assert(t, restored.BidTotalVolume(), book.BidTotalVolume())
+
+	validated := NewOrderbook()
+	if err := validated.RestoreValidated(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if got := validated.Snapshot(); !reflect.DeepEqual(got, snapshot) {
+		t.Fatalf("validated restore snapshot %+v, want %+v", got, snapshot)
+	}
 }
 
 func TestOrderbookSnapshotIsDetached(t *testing.T) {

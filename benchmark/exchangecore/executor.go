@@ -18,24 +18,14 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 )
 
-type trackedOrder struct {
-	id        engine.OrderID
-	symbol    int
-	bid       bool
-	price     float64
-	remaining float64
-}
-
 type bookExecutor struct {
-	workerID        int
-	books           map[int]*engine.Orderbook
-	booksByMarket   map[string]*engine.Orderbook
-	symbolsByMarket map[string]int
-	active          map[engine.OrderID]trackedOrder
-	journal         *persistencecommand.Journal
-	journalPath     string
-	encodeShards    int
-	journalMode     wal.WriteMode
+	workerID      int
+	books         map[int]*engine.Orderbook
+	booksByMarket map[string]*engine.Orderbook
+	journal       *persistencecommand.Journal
+	journalPath   string
+	encodeShards  int
+	journalMode   wal.WriteMode
 }
 
 func newBookExecutor(
@@ -47,7 +37,6 @@ func newBookExecutor(
 ) *bookExecutor {
 	books := make(map[int]*engine.Orderbook)
 	booksByMarket := make(map[string]*engine.Orderbook, symbols/workers+1)
-	symbolsByMarket := make(map[string]int, symbols/workers+1)
 	for symbol := 0; symbol < symbols; symbol++ {
 		if symbol%workers != workerID {
 			continue
@@ -66,16 +55,13 @@ func newBookExecutor(
 		}
 		books[symbol] = book
 		booksByMarket[marketName(symbol)] = book
-		symbolsByMarket[marketName(symbol)] = symbol
 	}
 	return &bookExecutor{
-		workerID:        workerID,
-		books:           books,
-		booksByMarket:   booksByMarket,
-		symbolsByMarket: symbolsByMarket,
-		active:          make(map[engine.OrderID]trackedOrder),
-		encodeShards:    encodeShards,
-		journalMode:     journalMode,
+		workerID:      workerID,
+		books:         books,
+		booksByMarket: booksByMarket,
+		encodeShards:  encodeShards,
+		journalMode:   journalMode,
 	}
 }
 
@@ -244,33 +230,17 @@ func (e *bookExecutor) applyPrimitive(command persistencecommand.Command) error 
 	if book == nil {
 		return fmt.Errorf("benchmark: missing book for market %s", command.Market)
 	}
-	symbol := e.symbolsByMarket[command.Market]
 	switch command.Kind {
 	case persistencecommand.KindPlaceLimit:
-		trades, err := book.PlaceLimitOrderSpec(command.Price, command.OrderSpec())
+		_, err := book.PlaceLimitOrderSpec(command.Price, command.OrderSpec())
 		if err != nil {
 			return fmt.Errorf("benchmark: place %d: %w", command.OrderID, err)
-		}
-		e.applyMakerFills(trades)
-		remaining := command.Size
-		for _, trade := range trades {
-			remaining -= trade.Size
-		}
-		if command.TimeInForce == engine.TimeInForceGTC && remaining > 0 {
-			e.active[command.OrderID] = trackedOrder{
-				id:        command.OrderID,
-				symbol:    symbol,
-				bid:       command.Bid,
-				price:     command.Price,
-				remaining: remaining,
-			}
 		}
 		return nil
 	case persistencecommand.KindCancel:
 		if err := book.CancelOrderByIDAt(command.OrderID, command.Timestamp); err != nil {
 			return fmt.Errorf("benchmark: cancel %d: %w", command.OrderID, err)
 		}
-		delete(e.active, command.OrderID)
 		return nil
 	default:
 		return fmt.Errorf("benchmark: unsupported primitive kind %d", command.Kind)
@@ -362,30 +332,6 @@ func compilePlace(
 
 func marketName(symbol int) string {
 	return "S" + strconv.Itoa(symbol)
-}
-
-func (e *bookExecutor) applyMakerFills(trades []engine.TradeEvent) {
-	for _, trade := range trades {
-		var makerID engine.OrderID
-		var makerRemaining float64
-		if trade.AggressorBid {
-			makerID = trade.AskOrder.ID
-			makerRemaining = trade.AskOrder.Size
-		} else {
-			makerID = trade.BidOrder.ID
-			makerRemaining = trade.BidOrder.Size
-		}
-		order, ok := e.active[makerID]
-		if !ok {
-			continue
-		}
-		if makerRemaining <= 0 {
-			delete(e.active, makerID)
-			continue
-		}
-		order.remaining = makerRemaining
-		e.active[makerID] = order
-	}
 }
 
 func (e *bookExecutor) hash() (uint64, error) {
@@ -890,49 +836,62 @@ func (e *Engine) Snapshot() EngineSnapshot {
 }
 
 func (e *Engine) Restore(snapshot EngineSnapshot) error {
+	return e.restore(snapshot, false)
+}
+
+// RestoreValidated skips order-level validation already performed by the
+// snapshot codec while still rebuilding every orderbook index.
+func (e *Engine) RestoreValidated(snapshot EngineSnapshot) error {
+	return e.restore(snapshot, true)
+}
+
+func (e *Engine) restore(snapshot EngineSnapshot, validated bool) error {
 	if len(snapshot) != e.symbols {
 		return fmt.Errorf("benchmark: snapshot symbols=%d, expected=%d", len(snapshot), e.symbols)
 	}
-	for _, worker := range e.workers {
-		for symbol, book := range worker.executor.books {
-			bookSnapshot, ok := snapshot[symbol]
-			if !ok {
-				return fmt.Errorf("benchmark: snapshot missing symbol %d", symbol)
-			}
-			if err := book.Restore(bookSnapshot); err != nil {
-				return fmt.Errorf("benchmark: restore symbol %d: %w", symbol, err)
-			}
-		}
-		worker.executor.rebuildActiveIndex()
-	}
-	return nil
-}
 
-func (e *bookExecutor) rebuildActiveIndex() {
-	e.active = make(map[engine.OrderID]trackedOrder)
-	for symbol, book := range e.books {
-		asks := book.Asks()
-		bids := book.Bids()
-		indexLevels := func(levels []engine.BookLevel, bid bool) {
-			for _, level := range levels {
-				for _, order := range level.Orders {
-					if order.Status != engine.OrderStatusOpen &&
-						order.Status != engine.OrderStatusPartiallyFilled {
-						continue
+	type restoreResult struct {
+		err error
+	}
+	results := make(chan restoreResult, len(e.workers))
+	var wait sync.WaitGroup
+	wait.Add(len(e.workers))
+	for _, worker := range e.workers {
+		worker := worker
+		go func() {
+			defer wait.Done()
+			for symbol, book := range worker.executor.books {
+				bookSnapshot, ok := snapshot[symbol]
+				if !ok {
+					results <- restoreResult{
+						err: fmt.Errorf("benchmark: snapshot missing symbol %d", symbol),
 					}
-					e.active[order.ID] = trackedOrder{
-						id:        order.ID,
-						symbol:    symbol,
-						bid:       bid,
-						price:     level.Price,
-						remaining: order.Size,
+					return
+				}
+				var err error
+				if validated {
+					err = book.RestoreValidated(bookSnapshot)
+				} else {
+					err = book.Restore(bookSnapshot)
+				}
+				if err != nil {
+					results <- restoreResult{
+						err: fmt.Errorf("benchmark: restore symbol %d: %w", symbol, err),
 					}
+					return
 				}
 			}
-		}
-		indexLevels(asks, false)
-		indexLevels(bids, true)
+			results <- restoreResult{}
+		}()
 	}
+	wait.Wait()
+	close(results)
+	for result := range results {
+		if result.err != nil {
+			return result.err
+		}
+	}
+	return nil
 }
 
 func (e *Engine) JournalPaths() []string {
@@ -970,27 +929,58 @@ func (e *Engine) ReplayJournalsFrom(paths []string, indexes []uint64) error {
 			len(e.workers),
 		)
 	}
+
+	type replayResult struct {
+		worker int
+		err    error
+	}
+	results := make(chan replayResult, len(e.workers))
+	var wait sync.WaitGroup
+	wait.Add(len(e.workers))
 	for i, worker := range e.workers {
-		journal, err := persistencecommand.Open(paths[i], wal.Options{MaxSegmentBytes: 256 << 20})
-		if err != nil {
-			return fmt.Errorf("benchmark: open journal worker=%d: %w", i, err)
+		i, worker := i, worker
+		go func() {
+			defer wait.Done()
+			results <- replayResult{
+				worker: i,
+				err:    replayWorkerJournal(paths[i], indexes[i], worker),
+			}
+		}()
+	}
+	wait.Wait()
+	close(results)
+
+	var firstErr error
+	for result := range results {
+		if result.err != nil && firstErr == nil {
+			firstErr = result.err
 		}
-		books := make(map[string]*engine.Orderbook, len(worker.executor.books))
-		for symbol, book := range worker.executor.books {
-			books[marketName(symbol)] = book
-		}
-		start := indexes[i]
-		if start != math.MaxUint64 {
-			start++
-		}
-		if err := journal.ReplayOrderbooksFrom(start, books); err != nil {
-			_ = journal.Close()
-			return fmt.Errorf("benchmark: replay journal worker=%d: %w", i, err)
-		}
-		if err := journal.Close(); err != nil {
-			return fmt.Errorf("benchmark: close replay journal worker=%d: %w", i, err)
-		}
-		worker.executor.rebuildActiveIndex()
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	return nil
+}
+
+func replayWorkerJournal(path string, index uint64, worker *engineWorker) error {
+	journal, err := persistencecommand.Open(path, wal.Options{MaxSegmentBytes: 256 << 20})
+	if err != nil {
+		return fmt.Errorf("benchmark: open journal worker=%d: %w", worker.id, err)
+	}
+	books := make(map[string]*engine.Orderbook, len(worker.executor.books))
+	for symbol, book := range worker.executor.books {
+		books[marketName(symbol)] = book
+	}
+	start := index
+	if start != math.MaxUint64 {
+		start++
+	}
+	if err := journal.ReplayOrderbooksFastFrom(start, books, 4_096); err != nil {
+		_ = journal.Close()
+		return fmt.Errorf("benchmark: replay journal worker=%d: %w", worker.id, err)
+	}
+	if err := journal.Close(); err != nil {
+		return fmt.Errorf("benchmark: close replay journal worker=%d: %w", worker.id, err)
 	}
 	return nil
 }

@@ -30,6 +30,16 @@ func (ob *Orderbook) Snapshot() BookSnapshot {
 
 // Restore replaces an empty orderbook with a detached snapshot.
 func (ob *Orderbook) Restore(snapshot BookSnapshot) error {
+	return ob.restore(snapshot, true)
+}
+
+// RestoreValidated restores a snapshot whose order-level invariants were
+// already checked by the snapshot decoder. Structural index checks still run.
+func (ob *Orderbook) RestoreValidated(snapshot BookSnapshot) error {
+	return ob.restore(snapshot, false)
+}
+
+func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 	ob.mu.Lock()
 	defer ob.mu.Unlock()
 
@@ -52,11 +62,15 @@ func (ob *Orderbook) Restore(snapshot BookSnapshot) error {
 		}
 	}()
 
-	askVolume, err := restoreLevels(snapshot.Asks, false, &asks, askLimits, orders, ob.orderPool)
+	restoreSide := restoreLevels
+	if !validate {
+		restoreSide = restoreLevelsValidated
+	}
+	askVolume, err := restoreSide(snapshot.Asks, false, &asks, askLimits, orders, ob.orderPool)
 	if err != nil {
 		return err
 	}
-	bidVolume, err := restoreLevels(snapshot.Bids, true, &bids, bidLimits, orders, ob.orderPool)
+	bidVolume, err := restoreSide(snapshot.Bids, true, &bids, bidLimits, orders, ob.orderPool)
 	if err != nil {
 		return err
 	}
@@ -76,6 +90,68 @@ func (ob *Orderbook) Restore(snapshot BookSnapshot) error {
 	ob.bidVolume = bidVolume
 	restored = true
 	return nil
+}
+
+func restoreLevelsValidated(
+	levels []BookLevel,
+	bid bool,
+	tree *priceTree,
+	limits map[float64]*Limit,
+	orders map[OrderID]*Order,
+	pool *OrderPool,
+) (float64, error) {
+	var totalVolume float64
+	var previous float64
+	for i, level := range levels {
+		if level.Price <= 0 || math.IsNaN(level.Price) || math.IsInf(level.Price, 0) {
+			return 0, fmt.Errorf("%w: invalid price %v", ErrInvalidSnapshot, level.Price)
+		}
+		if i > 0 {
+			if bid && previous <= level.Price {
+				return 0, fmt.Errorf("%w: bids are not descending", ErrInvalidSnapshot)
+			}
+			if !bid && previous >= level.Price {
+				return 0, fmt.Errorf("%w: asks are not ascending", ErrInvalidSnapshot)
+			}
+		}
+		previous = level.Price
+		if len(level.Orders) == 0 {
+			return 0, fmt.Errorf("%w: empty level at %v", ErrInvalidSnapshot, level.Price)
+		}
+		if _, exists := limits[level.Price]; exists {
+			return 0, fmt.Errorf("%w: duplicate level at %v", ErrInvalidSnapshot, level.Price)
+		}
+
+		limit := NewLimit(level.Price)
+		limits[level.Price] = limit
+		tree.insert(limit)
+
+		var levelVolume float64
+		for _, snapshot := range level.Orders {
+			if _, exists := orders[snapshot.ID]; exists {
+				return 0, fmt.Errorf("%w: duplicate order ID %d", ErrInvalidSnapshot, snapshot.ID)
+			}
+			order, err := restoreOrder(snapshot, pool)
+			if err != nil {
+				return 0, err
+			}
+			limit.add(order)
+			orders[order.ID] = order
+			levelVolume += order.Size
+		}
+		if level.TotalVolume != levelVolume {
+			return 0, fmt.Errorf(
+				"%w: level %v volume=%v orders=%v",
+				ErrInvalidSnapshot,
+				level.Price,
+				level.TotalVolume,
+				levelVolume,
+			)
+		}
+		limit.TotalVolume = levelVolume
+		totalVolume += levelVolume
+	}
+	return totalVolume, nil
 }
 
 func restoreLevels(

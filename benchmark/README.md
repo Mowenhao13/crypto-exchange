@@ -155,8 +155,11 @@ coordinated-omission 特性。
 ### Persistence
 
 - 在 benchmark 前捕获 prefill snapshot。
-- snapshot 逐 market 写盘并 fsync。
-- 读取并 Restore 到新引擎。
+- snapshot 编码为单个 bundle，一次文件 fsync、一次 rename、一次目录 sync。
+- bundle 读取逐帧流式解码，不把整个文件副本和全部 frame 同时保留在内存。
+- 各 worker 的 symbol 集合独立，Restore 与新 orderbook index 重建并行执行。
+- 已由 snapshot codec 校验的 order 级不变量使用 validated restore 快速路径，
+  仍保留索引结构、level volume 和 crossed-book 检查。
 - 校验 prefill state hash。
 - 原始和恢复后的工作负载分别测量 M/s。
 - 校验最终 state hash 相同。
@@ -171,6 +174,10 @@ coordinated-omission 特性。
   2 个 in-flight batch，使下一批编码与当前批 `fdatasync` 重叠。
 - `latency-journaling` 使用相同的 Future API 和 group batch，但采用 inline
   durable 路径，避免低队列深度下 writer goroutine 的 park/wake 长尾。
+- snapshot 使用单 bundle I/O；恢复时各 worker 的独立 WAL 并行 replay。
+- WAL record 在 durable sequencing 前已经验证，因此 recovery 使用 trusted decode；
+  每个 market 按 batch 应用，一次 orderbook 写锁处理整批，避免逐命令 public API
+  重复校验、加锁和事件路径。
 - 恢复时 Restore snapshot，再从 snapshot 后 WAL index replay。
 - 校验 replay state hash。
 

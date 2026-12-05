@@ -1,0 +1,77 @@
+package engine
+
+import "fmt"
+
+type ReplayOperationKind uint8
+
+const (
+	ReplayPlaceLimit ReplayOperationKind = iota + 1
+	ReplayPlaceMarket
+	ReplayCancel
+)
+
+// ReplayOperation is a command already validated and authorized by the WAL
+// sequencer. ReplayBatch applies a group under one orderbook write lock.
+type ReplayOperation struct {
+	Kind      ReplayOperationKind
+	Price     float64
+	Spec      OrderSpec
+	Timestamp int64
+}
+
+func (ob *Orderbook) ReplayBatch(operations []ReplayOperation) error {
+	ob.mu.Lock()
+	defer ob.mu.Unlock()
+
+	for i, operation := range operations {
+		var err error
+		switch operation.Kind {
+		case ReplayPlaceLimit:
+			err = ob.replayPlaceLimit(operation)
+		case ReplayPlaceMarket:
+			_, err = ob.placeMarketOrderLocked(NewOrderWithSpec(operation.Spec))
+		case ReplayCancel:
+			err = ob.replayCancel(operation)
+		default:
+			err = fmt.Errorf("unknown replay operation kind %d", operation.Kind)
+		}
+		if err != nil {
+			return fmt.Errorf("replay operation %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (ob *Orderbook) replayPlaceLimit(operation ReplayOperation) error {
+	spec := operation.Spec
+	pooled := ob.poolLimitOrder(spec)
+	var (
+		order *Order
+		err   error
+	)
+	if pooled {
+		order, err = ob.orderPool.acquireSpec(0, spec)
+		if err != nil {
+			return err
+		}
+	} else {
+		order = NewOrderWithSpec(spec)
+	}
+	_, err = ob.placeLimitOrderLocked(operation.Price, order)
+	if pooled && (err != nil || order.Limit == nil) {
+		ob.releaseOrder(order)
+	}
+	return err
+}
+
+func (ob *Orderbook) replayCancel(operation ReplayOperation) error {
+	order := ob.orders[operation.Spec.ID]
+	if order == nil {
+		return fmt.Errorf("order %d not found", operation.Spec.ID)
+	}
+	if err := ob.cancelLocked(order, operation.Timestamp); err != nil {
+		return err
+	}
+	ob.releaseOrder(order)
+	return nil
+}
