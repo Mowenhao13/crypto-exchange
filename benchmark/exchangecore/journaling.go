@@ -39,6 +39,7 @@ func runJournaling(
 			GroupCommitSize:           scenario.Performance.MessagesInGroupLimit,
 			Journaling:                true,
 			JournalRoot:               journalRoot,
+			JournalWriteMode:          journalWriteModeForFamily(scenario.Family),
 			OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 		})
 		if err != nil {

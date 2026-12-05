@@ -477,7 +477,12 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 		s.payloads = append(s.payloads, s.encodeBuf[start:])
 	}
 
-	indexes, err := s.journal.AppendEncodedBatch(s.payloads)
+	future, err := s.journal.AppendEncodedBatch(context.Background(), s.payloads)
+	if err != nil {
+		finishBatch(batch, err)
+		return err
+	}
+	indexes, err := future.Wait(context.Background())
 	if err != nil {
 		finishBatch(batch, err)
 		return err

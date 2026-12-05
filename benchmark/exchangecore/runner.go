@@ -536,6 +536,7 @@ func newPreparedEngine(
 		GroupCommitSize:           scenario.Performance.MessagesInGroupLimit,
 		Journaling:                scenario.Plan.Journaling,
 		JournalRoot:               journalRoot,
+		JournalWriteMode:          journalWriteModeForFamily(scenario.Family),
 		OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 	})
 	if err != nil {
@@ -564,6 +565,12 @@ func executeInGroups(
 	commands []Command,
 	groupSize int,
 ) (uint64, error) {
+	if engine.options.Journaling {
+		if err := engine.ExecuteJournaled(ctx, commands, groupSize); err != nil {
+			return 0, err
+		}
+		return engine.Hash()
+	}
 	if groupSize < 1 {
 		groupSize = len(commands)
 	}

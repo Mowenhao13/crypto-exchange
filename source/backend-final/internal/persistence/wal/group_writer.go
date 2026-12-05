@@ -132,7 +132,6 @@ func (w *GroupWriter) run() {
 		closeAfterBatch := w.collect(&batch)
 		w.commit(batch)
 		if closeAfterBatch {
-			w.closeErr = w.log.Sync()
 			return
 		}
 	}
@@ -171,15 +170,17 @@ func (w *GroupWriter) commit(batch []appendRequest) {
 		return
 	}
 
-	indexes, err := w.log.AppendBatch(payloads)
-	if err != nil {
-		for _, request := range active {
-			request.response <- appendResult{err: err}
+	var indexes []uint64
+	future, err := w.log.AppendBatch(context.Background(), Batch{Payloads: payloads})
+	if err == nil {
+		indexes, err = future.Wait(context.Background())
+		if err == nil {
+			if len(indexes) != len(active) {
+				err = errors.New("wal: group writer index count mismatch")
+			}
 		}
-		return
 	}
-	if len(indexes) != len(active) {
-		err = errors.New("wal: group writer index count mismatch")
+	if err != nil {
 		for _, request := range active {
 			request.response <- appendResult{err: err}
 		}

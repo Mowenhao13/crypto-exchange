@@ -120,12 +120,16 @@ func (o *Outbox) Append(event engine.Event) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	index, err := o.log.Append(payload)
+	future, err := o.log.Append(context.Background(), payload)
+	if err != nil {
+		return 0, err
+	}
+	indexes, err := future.Wait(context.Background())
 	if err != nil {
 		return 0, err
 	}
 	o.signal()
-	return index, nil
+	return indexes[0], nil
 }
 
 func (o *Outbox) AppendBatch(events []engine.Event) ([]uint64, error) {
@@ -137,7 +141,11 @@ func (o *Outbox) AppendBatch(events []engine.Event) ([]uint64, error) {
 		}
 		payloads[i] = payload
 	}
-	indexes, err := o.log.AppendBatch(payloads)
+	future, err := o.log.AppendBatch(context.Background(), wal.Batch{Payloads: payloads})
+	if err != nil {
+		return nil, err
+	}
+	indexes, err := future.Wait(context.Background())
 	if err != nil {
 		return nil, err
 	}

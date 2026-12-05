@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -88,35 +89,45 @@ func Open(dir string, options wal.Options) (*Journal, error) {
 	return &Journal{log: log}, nil
 }
 
-func (j *Journal) Append(cmd Command) (uint64, error) {
+func (j *Journal) Append(ctx context.Context, cmd Command) (*wal.AppendFuture, error) {
 	payload, err := Encode(cmd)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return j.log.Append(payload)
+	return j.log.Append(ctx, payload)
 }
 
-func (j *Journal) AppendBatch(commands []Command) ([]uint64, error) {
-	return j.AppendBatchWithOptions(commands, BatchOptions{})
-}
-
-// AppendBatchWithOptions encodes commands, then writes the payloads in input
-// order. Encoding shards write disjoint slices of payloads and WAL order is not
-// affected by shard completion order.
-func (j *Journal) AppendBatchWithOptions(commands []Command, options BatchOptions) ([]uint64, error) {
+// AppendBatch encodes commands, submits ownership to the asynchronous WAL, and
+// returns a future that completes after fdatasync.
+func (j *Journal) AppendBatch(
+	ctx context.Context,
+	commands []Command,
+	options BatchOptions,
+) (*wal.AppendFuture, error) {
 	payloads, buffers, err := encodeCommandBatch(commands, options.EncodeShards)
 	if err != nil {
 		return nil, err
 	}
-	defer releaseEncodeBuffers(buffers)
-	return j.log.AppendBatch(payloads)
+	future, err := j.log.AppendBatch(ctx, wal.Batch{
+		Payloads: payloads,
+		Release: func(error) {
+			releaseEncodeBuffers(buffers)
+		},
+	})
+	if err != nil {
+		releaseEncodeBuffers(buffers)
+		return nil, err
+	}
+	return future, nil
 }
 
-// AppendEncodedBatch appends already validated command payloads in order. The
-// caller may reuse the payload buffer after this method returns because the WAL
-// copies each payload into its frame buffer synchronously.
-func (j *Journal) AppendEncodedBatch(payloads [][]byte) ([]uint64, error) {
-	return j.log.AppendBatch(payloads)
+// AppendEncodedBatch submits already validated command payloads in order. The
+// caller owns the payload buffer until the returned future completes.
+func (j *Journal) AppendEncodedBatch(
+	ctx context.Context,
+	payloads [][]byte,
+) (*wal.AppendFuture, error) {
+	return j.log.AppendBatch(ctx, wal.Batch{Payloads: payloads})
 }
 
 func (j *Journal) Replay(fn func(index uint64, cmd Command) error) error {

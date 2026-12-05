@@ -309,23 +309,27 @@ func limitCommand(id engine.OrderID, userID int64, size, price float64, bid bool
 
 func applyJournaledCommand(t *testing.T, journal *command.Journal, book *engine.Orderbook, cmd command.Command) {
 	t.Helper()
-	if _, err := journal.Append(cmd); err != nil {
+	future, err := journal.Append(context.Background(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := future.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	order := engine.NewOrderWithID(cmd.OrderID, cmd.UserID, cmd.Size, cmd.Bid, cmd.Timestamp)
-	var err error
+	var applyErr error
 	switch cmd.Kind {
 	case command.KindPlaceLimit:
-		_, err = book.PlaceLimitOrder(cmd.Price, order)
+		_, applyErr = book.PlaceLimitOrder(cmd.Price, order)
 	case command.KindPlaceMarket:
-		_, err = book.PlaceMarketOrder(order)
+		_, applyErr = book.PlaceMarketOrder(order)
 	case command.KindCancel:
-		err = book.CancelOrderByID(cmd.OrderID)
+		applyErr = book.CancelOrderByID(cmd.OrderID)
 	default:
 		t.Fatalf("unknown command kind %d", cmd.Kind)
 	}
-	if err != nil {
-		t.Fatal(err)
+	if applyErr != nil {
+		t.Fatal(applyErr)
 	}
 }
 

@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -200,7 +201,12 @@ func TestJournalDurableReplay(t *testing.T) {
 			Timestamp: 102,
 		},
 	}
-	indexes, err := journal.AppendBatch(commands)
+	indexes, err := appendCommandBatch(
+		context.Background(),
+		journal,
+		commands,
+		BatchOptions{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +292,7 @@ func TestJournalReplaysOrderbookState(t *testing.T) {
 		},
 	}
 	for _, command := range commands {
-		if _, err := journal.Append(command); err != nil {
+		if _, err := appendCommand(context.Background(), journal, command); err != nil {
 			t.Fatal(err)
 		}
 		applyCommand(t, book, command)
@@ -407,7 +413,7 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 		},
 	}
 	for _, cmd := range commands {
-		if _, err := journal.Append(cmd); err != nil {
+		if _, err := appendCommand(context.Background(), journal, cmd); err != nil {
 			t.Fatal(err)
 		}
 		applyCommand(t, original, cmd)
@@ -447,7 +453,7 @@ func TestJournalRejectsInvalidCommandBeforeWrite(t *testing.T) {
 	}
 	defer journal.Close()
 
-	_, err = journal.Append(Command{
+	_, err = appendCommand(context.Background(), journal, Command{
 		Kind:    KindPlaceLimit,
 		Market:  "ETH-USDT",
 		OrderID: engine.OrderID(1),
@@ -535,7 +541,7 @@ func TestJournalBatchValidationWritesNothing(t *testing.T) {
 	}
 	defer journal.Close()
 
-	_, err = journal.AppendBatch([]Command{
+	_, err = appendCommandBatch(context.Background(), journal, []Command{
 		{
 			Kind:    KindPlaceMarket,
 			Market:  "ETH-USDT",
@@ -548,7 +554,7 @@ func TestJournalBatchValidationWritesNothing(t *testing.T) {
 			OrderID: engine.OrderID(2),
 			Size:    1,
 		},
-	})
+	}, BatchOptions{})
 	if !errors.Is(err, ErrInvalidCommand) {
 		t.Fatalf("expected invalid command error, got %v", err)
 	}
@@ -581,7 +587,12 @@ func TestJournalParallelEncodingPreservesBatchOrder(t *testing.T) {
 			Timestamp: int64(i + 1),
 		}
 	}
-	indexes, err := journal.AppendBatchWithOptions(commands, BatchOptions{EncodeShards: 4})
+	indexes, err := appendCommandBatch(
+		context.Background(),
+		journal,
+		commands,
+		BatchOptions{EncodeShards: 4},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +640,12 @@ func TestJournalParallelEncodingValidationWritesNothing(t *testing.T) {
 		}
 	}
 	commands[97].Timestamp = 0
-	if _, err := journal.AppendBatchWithOptions(commands, BatchOptions{EncodeShards: 4}); !errors.Is(err, ErrInvalidCommand) {
+	if _, err := appendCommandBatch(
+		context.Background(),
+		journal,
+		commands,
+		BatchOptions{EncodeShards: 4},
+	); !errors.Is(err, ErrInvalidCommand) {
 		t.Fatalf("expected invalid command error, got %v", err)
 	}
 	last, err := journal.LastIndex()
@@ -715,6 +731,31 @@ func TestCommandDecodeRejectsMalformedPayload(t *testing.T) {
 			t.Fatalf("expected invalid encoding for %x, got %v", malformed, err)
 		}
 	}
+}
+
+func appendCommand(ctx context.Context, journal *Journal, command Command) (uint64, error) {
+	future, err := journal.Append(ctx, command)
+	if err != nil {
+		return 0, err
+	}
+	indexes, err := future.Wait(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return indexes[0], nil
+}
+
+func appendCommandBatch(
+	ctx context.Context,
+	journal *Journal,
+	commands []Command,
+	options BatchOptions,
+) ([]uint64, error) {
+	future, err := journal.AppendBatch(ctx, commands, options)
+	if err != nil {
+		return nil, err
+	}
+	return future.Wait(ctx)
 }
 
 func applyCommand(t *testing.T, book *engine.Orderbook, command Command) {

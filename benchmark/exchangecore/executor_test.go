@@ -71,3 +71,60 @@ func TestDefaultJournalEncodeShardsRespectsSchedulerBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestJournaledPipelineProducesSameStateAsInMemoryExecution(t *testing.T) {
+	plan := DataPlan{
+		Name:                   "journal-pipeline-test",
+		Symbols:                32,
+		Users:                  512,
+		Accounts:               1024,
+		PrefillOrders:          500,
+		BenchmarkCommands:      5_000,
+		SymbolMode:             SymbolMixed,
+		PreFillMode:            PreFillOrders,
+		ExpectedOrderBookDepth: 50,
+	}
+	workload, err := GenerateWorkload(DefaultGeneratorConfig(plan, 23))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(journaling bool) uint64 {
+		options := EngineOptions{
+			MatchingEngines:           2,
+			RingBufferSize:            4096,
+			GroupCommitSize:           128,
+			Journaling:                journaling,
+			OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
+		}
+		if journaling {
+			options.JournalRoot = t.TempDir()
+		}
+		engine, err := NewEngine(plan, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer engine.Close()
+		if _, err := engine.ExecuteBatch(context.Background(), workload.Fill); err != nil {
+			t.Fatal(err)
+		}
+		if journaling {
+			if err := engine.ExecuteJournaled(context.Background(), workload.Benchmark, 128); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := engine.ExecuteBatch(context.Background(), workload.Benchmark); err != nil {
+			t.Fatal(err)
+		}
+		hash, err := engine.Hash()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+
+	inMemoryHash := run(false)
+	journaledHash := run(true)
+	if journaledHash != inMemoryHash {
+		t.Fatalf("journaled hash=%d in-memory hash=%d", journaledHash, inMemoryHash)
+	}
+}
