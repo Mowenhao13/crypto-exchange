@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -38,6 +39,56 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(loaded, snapshot) {
 		t.Fatalf("loaded %+v, want %+v", loaded, snapshot)
+	}
+}
+
+func TestBundleRoundTripAndValidation(t *testing.T) {
+	book := newSnapshotTestBook(t)
+	input := []Snapshot{
+		{
+			Market:    "ETH-USDT",
+			WALIndex:  42,
+			Timestamp: 123,
+			Book:      book.Snapshot(),
+		},
+		{
+			Market:    "BTC-USDT",
+			WALIndex:  43,
+			Timestamp: 124,
+			Book:      book.Snapshot(),
+		},
+	}
+	path := filepath.Join(t.TempDir(), "snapshot.bundle")
+	written, err := WriteBundle(path, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, read, err := ReadBundle(path, len(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written != read {
+		t.Fatalf("bundle bytes written=%d read=%d", written, read)
+	}
+	if !reflect.DeepEqual(loaded, input) {
+		t.Fatal("bundle round trip changed snapshots")
+	}
+	if _, _, err := ReadBundle(path, len(input)+1); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected count error, got %v", err)
+	}
+
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte{0xff}); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadBundle(path, len(input)); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected trailing data error, got %v", err)
 	}
 }
 

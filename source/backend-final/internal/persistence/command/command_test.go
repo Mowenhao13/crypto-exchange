@@ -391,6 +391,18 @@ func TestJournalReplaysOrderbookState(t *testing.T) {
 	if recovered.ActiveOrderCount() != book.ActiveOrderCount() {
 		t.Fatalf("active orders after replay = %d, want %d", recovered.ActiveOrderCount(), book.ActiveOrderCount())
 	}
+
+	fastRecovered := engine.NewOrderbook()
+	if err := reopened.ReplayOrderbooksFastFrom(
+		0,
+		map[string]*engine.Orderbook{"ETH-USDT": fastRecovered},
+		2,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fastRecovered.Snapshot(), recovered.Snapshot()) {
+		t.Fatal("fast replay produced a different orderbook")
+	}
 }
 
 func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
@@ -529,6 +541,22 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 	}
 	if !reflect.DeepEqual(replayedEvents, originalEvents) {
 		t.Fatalf("replayed events mismatch")
+	}
+
+	fastQueue := engine.NewEventQueue(256)
+	fastReplayed := engine.NewOrderbookWithEventQueue("ETH-USDT", fastQueue)
+	if err := reopened.ReplayOrderbooksFastFrom(
+		1,
+		map[string]*engine.Orderbook{"ETH-USDT": fastReplayed},
+		2,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fastReplayed.Snapshot(), original.Snapshot()) {
+		t.Fatal("fast replay snapshot mismatch")
+	}
+	if fastEvents := drainEngineEvents(fastQueue); !reflect.DeepEqual(fastEvents, originalEvents) {
+		t.Fatal("fast replay events mismatch")
 	}
 }
 

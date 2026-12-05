@@ -147,6 +147,18 @@ func (j *Journal) ReplayFrom(start uint64, fn func(index uint64, cmd Command) er
 	})
 }
 
+// ReplayTrustedFrom skips command semantic validation. It is intended for WAL
+// records that were validated before durable sequencing.
+func (j *Journal) ReplayTrustedFrom(start uint64, fn func(index uint64, cmd Command) error) error {
+	return j.log.IterateFrom(start, func(record wal.Record) error {
+		cmd, err := decode(record.Data, false, false)
+		if err != nil {
+			return fmt.Errorf("command: decode WAL index %d: %w", record.Index, err)
+		}
+		return fn(record.Index, cmd)
+	})
+}
+
 // ReplayOrderbooks applies commands to the matching orderbook for each market.
 // Callers must provide empty orderbooks when recovering from an empty snapshot.
 func (j *Journal) ReplayOrderbooks(books map[string]*engine.Orderbook) error {
@@ -178,6 +190,82 @@ func (j *Journal) ReplayOrderbooksFrom(start uint64, books map[string]*engine.Or
 		}
 		return nil
 	})
+}
+
+// ReplayOrderbooksFastFrom batches already-durable commands per market and
+// applies each batch under one orderbook write lock.
+func (j *Journal) ReplayOrderbooksFastFrom(
+	start uint64,
+	books map[string]*engine.Orderbook,
+	batchSize int,
+) error {
+	if batchSize < 1 {
+		batchSize = 1_024
+	}
+	pending := make(map[string][]engine.ReplayOperation, len(books))
+	total := 0
+	flushMarket := func(market string, operations []engine.ReplayOperation) error {
+		book := books[market]
+		if book == nil {
+			return fmt.Errorf("command: no orderbook for market %q", market)
+		}
+		if err := book.ReplayBatch(operations); err != nil {
+			return fmt.Errorf("command: replay market %q: %w", market, err)
+		}
+		return nil
+	}
+	flush := func() error {
+		for market, operations := range pending {
+			if err := flushMarket(market, operations); err != nil {
+				return err
+			}
+			pending[market] = operations[:0]
+		}
+		total = 0
+		return nil
+	}
+
+	err := j.ReplayTrustedFrom(start, func(index uint64, cmd Command) error {
+		if books[cmd.Market] == nil {
+			return fmt.Errorf("command: no orderbook for market %q at WAL index %d", cmd.Market, index)
+		}
+		var kind engine.ReplayOperationKind
+		switch cmd.Kind {
+		case KindPlaceLimit:
+			kind = engine.ReplayPlaceLimit
+		case KindPlaceMarket:
+			kind = engine.ReplayPlaceMarket
+		case KindCancel:
+			kind = engine.ReplayCancel
+		case KindMove:
+			kind = engine.ReplayMove
+		default:
+			return fmt.Errorf("command: unknown command kind %d", cmd.Kind)
+		}
+		pending[cmd.Market] = append(pending[cmd.Market], engine.ReplayOperation{
+			Kind:      kind,
+			Price:     cmd.Price,
+			Spec:      cmd.OrderSpec(),
+			Timestamp: cmd.Timestamp,
+		})
+		total++
+		if len(pending[cmd.Market]) >= batchSize {
+			operations := pending[cmd.Market]
+			if err := flushMarket(cmd.Market, operations); err != nil {
+				return err
+			}
+			pending[cmd.Market] = operations[:0]
+			total -= len(operations)
+		}
+		if total >= batchSize*16 {
+			return flush()
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return flush()
 }
 
 // ReplayMarketFrom applies one market's commands and reports deterministic
@@ -414,16 +502,16 @@ func encodedSize(cmd Command) int {
 }
 
 func Decode(payload []byte) (Command, error) {
-	return decode(payload, false)
+	return decode(payload, false, true)
 }
 
 // DecodeIngress accepts commands whose timestamp will be assigned by the
 // sequencer. Journal replay must use Decode so stored timestamps are mandatory.
 func DecodeIngress(payload []byte) (Command, error) {
-	return decode(payload, true)
+	return decode(payload, true, true)
 }
 
-func decode(payload []byte, allowUnassignedTimestamp bool) (Command, error) {
+func decode(payload []byte, allowUnassignedTimestamp, validate bool) (Command, error) {
 	if len(payload) < commandFixedSizeV1 {
 		return Command{}, ErrInvalidEncoding
 	}
@@ -463,14 +551,16 @@ func decode(payload []byte, allowUnassignedTimestamp bool) (Command, error) {
 	if payload[36] > 1 {
 		return Command{}, ErrInvalidEncoding
 	}
-	var err error
-	if allowUnassignedTimestamp {
-		err = cmd.ValidateIngress()
-	} else {
-		err = cmd.Validate()
-	}
-	if err != nil {
-		return Command{}, fmt.Errorf("%w: %v", ErrInvalidEncoding, err)
+	if validate {
+		var err error
+		if allowUnassignedTimestamp {
+			err = cmd.ValidateIngress()
+		} else {
+			err = cmd.Validate()
+		}
+		if err != nil {
+			return Command{}, fmt.Errorf("%w: %v", ErrInvalidEncoding, err)
+		}
 	}
 	return cmd, nil
 }

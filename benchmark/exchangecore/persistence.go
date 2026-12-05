@@ -164,7 +164,7 @@ func newRestoredEngine(
 		return nil, 0, err
 	}
 	started := time.Now()
-	if err := engine.Restore(snapshot); err != nil {
+	if err := engine.RestoreValidated(snapshot); err != nil {
 		engine.Close()
 		return nil, 0, err
 	}
@@ -178,59 +178,36 @@ func writeSnapshots(root string, snapshot EngineSnapshot) (int64, error) {
 	}
 	sort.Ints(symbols)
 
-	var total int64
+	now := time.Now().UnixNano()
+	bundle := make([]persistencesnapshot.Snapshot, 0, len(symbols))
 	for _, symbol := range symbols {
-		dir := filepath.Join(root, marketName(symbol))
-		store, err := persistencesnapshot.NewStore(dir)
-		if err != nil {
-			return total, err
-		}
-		err = store.Write(persistencesnapshot.Snapshot{
+		bundle = append(bundle, persistencesnapshot.Snapshot{
 			Market:    marketName(symbol),
 			WALIndex:  1,
-			Timestamp: time.Now().UnixNano(),
+			Timestamp: now,
 			Book:      snapshot[symbol],
 		})
-		if closeErr := store.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return total, fmt.Errorf("benchmark: write snapshot symbol=%d: %w", symbol, err)
-		}
-		info, err := os.Stat(store.Path())
-		if err != nil {
-			return total, err
-		}
-		total += info.Size()
 	}
-	return total, nil
+	written, err := persistencesnapshot.WriteBundleValidated(snapshotBundlePath(root), bundle)
+	if err != nil {
+		return 0, fmt.Errorf("benchmark: write snapshot bundle: %w", err)
+	}
+	return written, nil
 }
 
 func readSnapshots(root string, expectedSymbols int) (EngineSnapshot, error) {
-	result := make(EngineSnapshot, expectedSymbols)
-	entries, err := os.ReadDir(root)
+	snapshots, _, err := persistencesnapshot.ReadBundle(snapshotBundlePath(root), expectedSymbols)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("benchmark: read snapshot bundle: %w", err)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		store, err := persistencesnapshot.NewStore(filepath.Join(root, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		snapshot, loadErr := store.Load()
-		closeErr := store.Close()
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		if closeErr != nil {
-			return nil, closeErr
-		}
+	result := make(EngineSnapshot, expectedSymbols)
+	for _, snapshot := range snapshots {
 		var symbol int
-		if _, err := fmt.Sscanf(entry.Name(), "S%d", &symbol); err != nil {
-			return nil, fmt.Errorf("benchmark: parse snapshot market %q: %w", entry.Name(), err)
+		if _, err := fmt.Sscanf(snapshot.Market, "S%d", &symbol); err != nil {
+			return nil, fmt.Errorf("benchmark: parse snapshot market %q: %w", snapshot.Market, err)
+		}
+		if _, exists := result[symbol]; exists {
+			return nil, fmt.Errorf("benchmark: duplicate snapshot symbol %d", symbol)
 		}
 		result[symbol] = snapshot.Book
 	}
@@ -242,4 +219,8 @@ func readSnapshots(root string, expectedSymbols int) (EngineSnapshot, error) {
 		)
 	}
 	return result, nil
+}
+
+func snapshotBundlePath(root string) string {
+	return filepath.Join(root, "snapshots.bundle")
 }

@@ -880,7 +880,15 @@ func (ob *Orderbook) MoveOrderByIDAt(
 ) ([]TradeEvent, error) {
 	ob.mu.Lock()
 	defer ob.mu.Unlock()
+	return ob.moveOrderLocked(id, price, size, timestamp)
+}
 
+func (ob *Orderbook) moveOrderLocked(
+	id OrderID,
+	price float64,
+	size float64,
+	timestamp int64,
+) ([]TradeEvent, error) {
 	o, ok := ob.orders[id]
 	if !ok {
 		return nil, fmt.Errorf("order %d not found", id)
@@ -1028,9 +1036,16 @@ func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]TradeEvent, error) {
 			return nil, fmt.Errorf("invalid market protection price: %w", err)
 		}
 	}
+	return ob.placeMarketOrderLocked(o)
+}
 
+func (ob *Orderbook) placeMarketOrderLocked(o *Order) ([]TradeEvent, error) {
 	if _, exists := ob.orders[o.ID]; exists {
 		return nil, fmt.Errorf("order %d already exists", o.ID)
+	}
+	quantityUnit := o.QuantityUnit
+	if quantityUnit == 0 {
+		quantityUnit = QuantityUnitBase
 	}
 
 	o.Type = OrderTypeMarket

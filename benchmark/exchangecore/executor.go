@@ -994,18 +994,59 @@ func (e *Engine) Snapshot() EngineSnapshot {
 }
 
 func (e *Engine) Restore(snapshot EngineSnapshot) error {
+	return e.restore(snapshot, false)
+}
+
+// RestoreValidated skips order-level validation already performed by the
+// snapshot codec while still rebuilding every orderbook index.
+func (e *Engine) RestoreValidated(snapshot EngineSnapshot) error {
+	return e.restore(snapshot, true)
+}
+
+func (e *Engine) restore(snapshot EngineSnapshot, validated bool) error {
 	if len(snapshot) != e.symbols {
 		return fmt.Errorf("benchmark: snapshot symbols=%d, expected=%d", len(snapshot), e.symbols)
 	}
+
+	type restoreResult struct {
+		err error
+	}
+	results := make(chan restoreResult, len(e.workers))
+	var wait sync.WaitGroup
+	wait.Add(len(e.workers))
 	for _, worker := range e.workers {
-		for symbol, book := range worker.executor.books {
-			bookSnapshot, ok := snapshot[symbol]
-			if !ok {
-				return fmt.Errorf("benchmark: snapshot missing symbol %d", symbol)
+		worker := worker
+		go func() {
+			defer wait.Done()
+			for symbol, book := range worker.executor.books {
+				bookSnapshot, ok := snapshot[symbol]
+				if !ok {
+					results <- restoreResult{
+						err: fmt.Errorf("benchmark: snapshot missing symbol %d", symbol),
+					}
+					return
+				}
+				var err error
+				if validated {
+					err = book.RestoreValidated(bookSnapshot)
+				} else {
+					err = book.Restore(bookSnapshot)
+				}
+				if err != nil {
+					results <- restoreResult{
+						err: fmt.Errorf("benchmark: restore symbol %d: %w", symbol, err),
+					}
+					return
+				}
 			}
-			if err := book.Restore(bookSnapshot); err != nil {
-				return fmt.Errorf("benchmark: restore symbol %d: %w", symbol, err)
-			}
+			results <- restoreResult{}
+		}()
+	}
+	wait.Wait()
+	close(results)
+	for result := range results {
+		if result.err != nil {
+			return result.err
 		}
 	}
 	return nil
@@ -1046,26 +1087,58 @@ func (e *Engine) ReplayJournalsFrom(paths []string, indexes []uint64) error {
 			len(e.workers),
 		)
 	}
+
+	type replayResult struct {
+		worker int
+		err    error
+	}
+	results := make(chan replayResult, len(e.workers))
+	var wait sync.WaitGroup
+	wait.Add(len(e.workers))
 	for i, worker := range e.workers {
-		journal, err := persistencecommand.Open(paths[i], wal.Options{MaxSegmentBytes: 256 << 20})
-		if err != nil {
-			return fmt.Errorf("benchmark: open journal worker=%d: %w", i, err)
+		i, worker := i, worker
+		go func() {
+			defer wait.Done()
+			results <- replayResult{
+				worker: i,
+				err:    replayWorkerJournal(paths[i], indexes[i], worker),
+			}
+		}()
+	}
+	wait.Wait()
+	close(results)
+
+	var firstErr error
+	for result := range results {
+		if result.err != nil && firstErr == nil {
+			firstErr = result.err
 		}
-		books := make(map[string]*engine.Orderbook, len(worker.executor.books))
-		for symbol, book := range worker.executor.books {
-			books[marketName(symbol)] = book
-		}
-		start := indexes[i]
-		if start != math.MaxUint64 {
-			start++
-		}
-		if err := journal.ReplayOrderbooksFrom(start, books); err != nil {
-			_ = journal.Close()
-			return fmt.Errorf("benchmark: replay journal worker=%d: %w", i, err)
-		}
-		if err := journal.Close(); err != nil {
-			return fmt.Errorf("benchmark: close replay journal worker=%d: %w", i, err)
-		}
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	return nil
+}
+
+func replayWorkerJournal(path string, index uint64, worker *engineWorker) error {
+	journal, err := persistencecommand.Open(path, wal.Options{MaxSegmentBytes: 256 << 20})
+	if err != nil {
+		return fmt.Errorf("benchmark: open journal worker=%d: %w", worker.id, err)
+	}
+	books := make(map[string]*engine.Orderbook, len(worker.executor.books))
+	for symbol, book := range worker.executor.books {
+		books[marketName(symbol)] = book
+	}
+	start := index
+	if start != math.MaxUint64 {
+		start++
+	}
+	if err := journal.ReplayOrderbooksFastFrom(start, books, 4_096); err != nil {
+		_ = journal.Close()
+		return fmt.Errorf("benchmark: replay journal worker=%d: %w", worker.id, err)
+	}
+	if err := journal.Close(); err != nil {
+		return fmt.Errorf("benchmark: close replay journal worker=%d: %w", worker.id, err)
 	}
 	return nil
 }
