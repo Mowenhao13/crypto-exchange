@@ -2,7 +2,6 @@ package engine
 
 import (
 	"errors"
-	"fmt"
 	"sync"
 )
 
@@ -18,9 +17,7 @@ type OrderPool struct {
 type orderPoolShard struct {
 	_ [64]byte
 
-	orders []Order
-	free   []uint32
-	top    int
+	arena orderArena
 
 	_ [64]byte
 }
@@ -34,17 +31,13 @@ func NewOrderPool(capacity, shards int) *OrderPool {
 	}
 
 	perShard := (capacity + shards - 1) / shards
+	if uint64(perShard) > uint64(invalidIdx) {
+		panic("engine: order pool shard capacity exceeds uint32 index range")
+	}
 	p := &OrderPool{shards: make([]orderPoolShard, shards)}
 	for shard := range p.shards {
 		s := &p.shards[shard]
-		s.orders = make([]Order, perShard)
-		s.free = make([]uint32, perShard)
-		for slot := 0; slot < perShard; slot++ {
-			s.free[slot] = uint32(slot)
-			s.orders[slot].poolShard = uint32(shard)
-			s.orders[slot].poolSlot = uint32(slot)
-		}
-		s.top = perShard
+		s.arena = newFixedOrderArena(uint32(perShard))
 	}
 	return p
 }
@@ -56,7 +49,7 @@ func (p *OrderPool) Capacity() int {
 	}
 	var capacity int
 	for i := range p.shards {
-		capacity += len(p.shards[i].orders)
+		capacity += int(p.shards[i].arena.capacity)
 	}
 	return capacity
 }
@@ -73,31 +66,20 @@ func (p *OrderPool) Acquire(shard int, id OrderID, userID int64, size float64, b
 }
 
 func (p *OrderPool) acquire(shard int) *Order {
+	_, o, ok := p.acquireIndexed(shard)
+	if !ok {
+		return nil
+	}
+	return o
+}
+
+func (p *OrderPool) acquireIndexed(shard int) (uint32, *Order, bool) {
 	if len(p.shards) == 1 {
 		shard = 0
 	} else if shard < 0 || shard >= len(p.shards) {
 		shard = normalizeShard(shard, len(p.shards))
 	}
-	s := &p.shards[shard]
-	if s.top == 0 {
-		return nil
-	}
-
-	s.top--
-	slot := s.free[s.top]
-	o := &s.orders[slot]
-	o.poolShard = uint32(shard)
-	o.poolSlot = slot
-	return o
-}
-
-func (p *OrderPool) acquireSpec(shard int, spec OrderSpec) (*Order, error) {
-	o := p.acquire(shard)
-	if o == nil {
-		return nil, fmt.Errorf("%w: capacity=%d", ErrOrderPoolExhausted, p.Capacity())
-	}
-	applyOrderSpec(o, spec)
-	return o, nil
+	return p.shards[shard].arena.acquire(shard)
 }
 
 // Release returns an object to its owning shard. It reports false for objects
@@ -106,23 +88,16 @@ func (p *OrderPool) Release(o *Order) bool {
 	if o == nil || o.pooled || int(o.poolShard) >= len(p.shards) {
 		return false
 	}
+	return p.shards[o.poolShard].arena.releaseObject(o)
+}
 
-	s := &p.shards[o.poolShard]
-	if int(o.poolSlot) >= len(s.orders) || &s.orders[o.poolSlot] != o {
-		return false
+func (p *OrderPool) arena(shard int) *orderArena {
+	if len(p.shards) == 1 {
+		shard = 0
+	} else {
+		shard = normalizeShard(shard, len(p.shards))
 	}
-	if s.top == len(s.free) {
-		return false
-	}
-
-	shard, slot := o.poolShard, o.poolSlot
-	o.reset()
-	o.poolShard = shard
-	o.poolSlot = slot
-	o.pooled = true
-	s.free[s.top] = slot
-	s.top++
-	return true
+	return &p.shards[shard].arena
 }
 
 func normalizeShard(shard, shardCount int) int {

@@ -11,7 +11,7 @@ const (
 type priceNode struct {
 	count    int
 	prices   [priceBTreeMaxKeys]float64
-	limits   [priceBTreeMaxKeys]*Limit
+	limits   [priceBTreeMaxKeys]uint32
 	children [priceBTreeMaxChildren]*priceNode
 }
 
@@ -47,13 +47,13 @@ func (p *priceNodePool) release(node *priceNode) {
 }
 
 type priceTree struct {
-	root     *priceNode
-	bid      bool
-	bestNode *Limit
-	count    int
+	root    *priceNode
+	bid     bool
+	bestIdx uint32
+	count   int
 }
 
-func (t *priceTree) find(price float64) *Limit {
+func (t *priceTree) find(price float64) uint32 {
 	node := t.root
 	for node != nil {
 		index := lowerBoundPrice(node, price, t.bid)
@@ -61,19 +61,23 @@ func (t *priceTree) find(price float64) *Limit {
 			return node.limits[index]
 		}
 		if node.leaf() {
-			return nil
+			return invalidIdx
 		}
 		node = node.children[index]
 	}
-	return nil
+	return invalidIdx
 }
 
-func (t *priceTree) insert(pool *priceNodePool, limit *Limit) {
+func (t *priceTree) insert(pool *priceNodePool, limits *limitArena, limitIdx uint32) {
+	limit := limits.slot(limitIdx)
+	if limit == nil {
+		panic("engine: insert invalid limit index")
+	}
 	if t.root == nil {
 		t.root = pool.acquire()
-		insertNodeEntry(t.root, 0, limit.Price, limit)
+		insertNodeEntry(t.root, 0, limit.Price, limitIdx)
 		t.count++
-		t.updateBest(limit)
+		t.updateBest(limits, limitIdx)
 		return
 	}
 	if t.root.count == priceBTreeMaxKeys {
@@ -87,14 +91,14 @@ func (t *priceTree) insert(pool *priceNodePool, limit *Limit) {
 	for {
 		index := lowerBoundPrice(node, limit.Price, t.bid)
 		if index < node.count && node.prices[index] == limit.Price {
-			node.limits[index] = limit
-			t.updateBest(limit)
+			node.limits[index] = limitIdx
+			t.updateBest(limits, limitIdx)
 			return
 		}
 		if node.leaf() {
-			insertNodeEntry(node, index, limit.Price, limit)
+			insertNodeEntry(node, index, limit.Price, limitIdx)
 			t.count++
-			t.updateBest(limit)
+			t.updateBest(limits, limitIdx)
 			return
 		}
 
@@ -102,8 +106,8 @@ func (t *priceTree) insert(pool *priceNodePool, limit *Limit) {
 		if child.count == priceBTreeMaxKeys {
 			t.splitChild(pool, node, index, child)
 			if node.prices[index] == limit.Price {
-				node.limits[index] = limit
-				t.updateBest(limit)
+				node.limits[index] = limitIdx
+				t.updateBest(limits, limitIdx)
 				return
 			}
 			if priceBefore(limit.Price, node.prices[index], t.bid) {
@@ -136,7 +140,7 @@ func (t *priceTree) splitChild(
 	}
 
 	medianPrice := child.prices[medianIndex]
-	medianLimit := child.limits[medianIndex]
+	medianLimitIdx := child.limits[medianIndex]
 	child.count = medianIndex
 	clearPriceNodeRange(child, child.count, priceBTreeMaxKeys)
 
@@ -146,14 +150,14 @@ func (t *priceTree) splitChild(
 		parent.children[i+1] = parent.children[i]
 	}
 	parent.prices[index] = medianPrice
-	parent.limits[index] = medianLimit
+	parent.limits[index] = medianLimitIdx
 	parent.children[index+1] = right
 	parent.count++
 }
 
-func (t *priceTree) remove(pool *priceNodePool, price float64) (*Limit, bool) {
+func (t *priceTree) remove(pool *priceNodePool, limits *limitArena, price float64) (uint32, bool) {
 	if t.root == nil {
-		return nil, false
+		return invalidIdx, false
 	}
 
 	var parents [priceBTreeMaxDepth]*priceNode
@@ -168,10 +172,10 @@ func (t *priceTree) remove(pool *priceNodePool, price float64) (*Limit, bool) {
 			break
 		}
 		if node.leaf() {
-			return nil, false
+			return invalidIdx, false
 		}
 		if depth >= priceBTreeMaxDepth {
-			return nil, false
+			return invalidIdx, false
 		}
 		parents[depth] = node
 		childIndexes[depth] = index
@@ -179,7 +183,7 @@ func (t *priceTree) remove(pool *priceNodePool, price float64) (*Limit, bool) {
 		depth++
 	}
 
-	removedLimit := node.limits[foundIndex]
+	removedLimitIdx := node.limits[foundIndex]
 	leaf := node
 	if !node.leaf() {
 		parents[depth] = node
@@ -188,7 +192,7 @@ func (t *priceTree) remove(pool *priceNodePool, price float64) (*Limit, bool) {
 		predecessor := node.children[foundIndex]
 		for !predecessor.leaf() {
 			if depth >= priceBTreeMaxDepth {
-				return nil, false
+				return invalidIdx, false
 			}
 			parents[depth] = predecessor
 			childIndexes[depth] = predecessor.count
@@ -210,12 +214,12 @@ func (t *priceTree) remove(pool *priceNodePool, price float64) (*Limit, bool) {
 			t.root = nil
 			pool.release(leaf)
 		}
-		t.refreshBestAfterRemove(price)
-		return removedLimit, true
+		t.refreshBestAfterRemove(limits, price)
+		return removedLimitIdx, true
 	}
 	if leaf.count >= priceBTreeDegree {
-		t.refreshBestAfterRemove(price)
-		return removedLimit, true
+		t.refreshBestAfterRemove(limits, price)
+		return removedLimitIdx, true
 	}
 
 	for d := depth - 1; d >= 0; d-- {
@@ -261,8 +265,8 @@ func (t *priceTree) remove(pool *priceNodePool, price float64) (*Limit, bool) {
 		}
 	}
 
-	t.refreshBestAfterRemove(price)
-	return removedLimit, true
+	t.refreshBestAfterRemove(limits, price)
+	return removedLimitIdx, true
 }
 
 func (t *priceTree) borrowFromLeft(parent *priceNode, index int) {
@@ -307,10 +311,10 @@ func (t *priceTree) borrowFromRight(parent *priceNode, index int) {
 	removeNodeEntry(right, 0)
 }
 
-func mergePriceNodes(left, right *priceNode, separatorPrice float64, separatorLimit *Limit) {
+func mergePriceNodes(left, right *priceNode, separatorPrice float64, separatorLimitIdx uint32) {
 	leftIndex := left.count
 	left.prices[leftIndex] = separatorPrice
-	left.limits[leftIndex] = separatorLimit
+	left.limits[leftIndex] = separatorLimitIdx
 	copy(left.prices[leftIndex+1:], right.prices[:right.count])
 	copy(left.limits[leftIndex+1:], right.limits[:right.count])
 	if !left.leaf() {
@@ -327,17 +331,17 @@ func removeChildEntry(node *priceNode, index int) {
 	}
 	node.count--
 	node.prices[node.count] = 0
-	node.limits[node.count] = nil
+	node.limits[node.count] = invalidIdx
 	node.children[node.count+1] = nil
 }
 
-func insertNodeEntry(node *priceNode, index int, price float64, limit *Limit) {
+func insertNodeEntry(node *priceNode, index int, price float64, limitIdx uint32) {
 	for i := node.count; i > index; i-- {
 		node.prices[i] = node.prices[i-1]
 		node.limits[i] = node.limits[i-1]
 	}
 	node.prices[index] = price
-	node.limits[index] = limit
+	node.limits[index] = limitIdx
 	node.count++
 }
 
@@ -348,13 +352,13 @@ func removeNodeEntry(node *priceNode, index int) {
 	}
 	node.count--
 	node.prices[node.count] = 0
-	node.limits[node.count] = nil
+	node.limits[node.count] = invalidIdx
 }
 
 func clearPriceNodeRange(node *priceNode, start, end int) {
 	for i := start; i < end; i++ {
 		node.prices[i] = 0
-		node.limits[i] = nil
+		node.limits[i] = invalidIdx
 	}
 	for i := start + 1; i < len(node.children); i++ {
 		node.children[i] = nil
@@ -390,42 +394,50 @@ func priceBefore(a, b float64, bid bool) bool {
 	return a < b
 }
 
-func (t *priceTree) updateBest(limit *Limit) {
+func (t *priceTree) updateBest(limits *limitArena, limitIdx uint32) {
+	limit := limits.slot(limitIdx)
 	if limit == nil {
 		return
 	}
-	if t.bestNode == nil ||
-		limit.Price == t.bestNode.Price ||
-		priceBefore(limit.Price, t.bestNode.Price, t.bid) {
-		t.bestNode = limit
+	best := limits.slot(t.bestIdx)
+	if t.count == 1 ||
+		t.bestIdx == invalidIdx ||
+		best == nil ||
+		limit.Price == best.Price ||
+		priceBefore(limit.Price, best.Price, t.bid) {
+		t.bestIdx = limitIdx
 	}
 }
 
-func (t *priceTree) refreshBestAfterRemove(price float64) {
-	if t.bestNode != nil && t.bestNode.Price == price {
-		t.bestNode = t.leftmost()
+func (t *priceTree) refreshBestAfterRemove(limits *limitArena, price float64) {
+	best := limits.slot(t.bestIdx)
+	if best != nil && best.Price == price {
+		t.bestIdx = t.leftmost()
 	}
 }
 
-func (t *priceTree) best() *Limit {
-	return t.bestNode
+func (t *priceTree) best() uint32 {
+	if t.count == 0 {
+		return invalidIdx
+	}
+	return t.bestIdx
 }
 
-func (t *priceTree) leftmost() *Limit {
+func (t *priceTree) leftmost() uint32 {
 	node := t.root
 	if node == nil {
-		return nil
+		return invalidIdx
 	}
 	for !node.leaf() {
 		node = node.children[0]
 	}
 	if node.count == 0 {
-		return nil
+		return invalidIdx
 	}
 	return node.limits[0]
 }
 
-func (t *priceTree) walkUntil(visit func(*Limit) bool) {
+func (t *priceTree) walkUntil(limits *limitArena, visit func(uint32, *Limit) bool) {
 	var nodes [priceBTreeMaxDepth]*priceNode
 	var indexes [priceBTreeMaxDepth]int
 	depth := 0
@@ -449,7 +461,9 @@ func (t *priceTree) walkUntil(visit func(*Limit) bool) {
 			depth--
 			continue
 		}
-		if !visit(node.limits[index]) {
+		limitIdx := node.limits[index]
+		limit := limits.slot(limitIdx)
+		if limit == nil || !visit(limitIdx, limit) {
 			return
 		}
 		indexes[top] = index + 1
@@ -457,13 +471,13 @@ func (t *priceTree) walkUntil(visit func(*Limit) bool) {
 	}
 }
 
-func (t *priceTree) levels() []BookLevel {
+func (t *priceTree) levels(limits *limitArena, orders *orderArena) []BookLevel {
 	levels := make([]BookLevel, 0)
-	t.walkUntil(func(limit *Limit) bool {
+	t.walkUntil(limits, func(_ uint32, limit *Limit) bool {
 		levels = append(levels, BookLevel{
 			Price:       limit.Price,
 			TotalVolume: limit.TotalVolume,
-			Orders:      limit.Orders(),
+			Orders:      limit.Orders(orders),
 		})
 		return true
 	})
@@ -478,7 +492,7 @@ func (t *priceTree) releaseAll(pool *priceNodePool) {
 	var nodes [priceBTreeMaxDepth]*priceNode
 	var indexes [priceBTreeMaxDepth]int
 	if t.root == nil {
-		t.bestNode = nil
+		t.bestIdx = invalidIdx
 		t.count = 0
 		return
 	}
@@ -505,6 +519,6 @@ func (t *priceTree) releaseAll(pool *priceNodePool) {
 		pool.release(node)
 	}
 	t.root = nil
-	t.bestNode = nil
+	t.bestIdx = invalidIdx
 	t.count = 0
 }

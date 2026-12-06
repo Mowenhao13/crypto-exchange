@@ -22,9 +22,10 @@ func (ob *Orderbook) Snapshot() BookSnapshot {
 	ob.lockRead()
 	defer ob.unlockRead()
 
+	orders := ob.orderArena()
 	return BookSnapshot{
-		Asks: ob.asks.levels(),
-		Bids: ob.bids.levels(),
+		Asks: ob.asks.levels(&ob.limits, orders),
+		Bids: ob.bids.levels(&ob.limits, orders),
 	}
 }
 
@@ -46,13 +47,19 @@ func (ob *Orderbook) VisitSide(
 	if onStart != nil {
 		onStart(tree.count)
 	}
-	tree.walkUntil(func(limit *Limit) bool {
+	orders := ob.orderArena()
+	tree.walkUntil(&ob.limits, func(_ uint32, limit *Limit) bool {
 		if onLevel != nil {
 			onLevel(limit.Price, limit.TotalVolume, limit.size)
 		}
 		if onOrder != nil {
-			for order := limit.head; order != nil; order = order.next {
-				onOrder(snapshotOrder(order))
+			for orderIdx := limit.headIdx; orderIdx != invalidIdx; {
+				order := orders.slot(orderIdx)
+				if order == nil {
+					break
+				}
+				onOrder(snapshotOrder(order, limit.Price))
+				orderIdx = order.nextIdx
 			}
 		}
 		return true
@@ -86,16 +93,18 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 		totalOrders += len(level.Orders)
 	}
 
-	asks := priceTree{}
-	bids := priceTree{bid: true}
-	orders := make(map[OrderID]*Order, totalOrders)
+	asks := priceTree{bestIdx: invalidIdx}
+	bids := priceTree{bid: true, bestIdx: invalidIdx}
+	limits := newLimitArena()
+	orders := make(map[OrderID]uint32, totalOrders)
+	orderArena := ob.orderArena()
 	restored := false
 	defer func() {
 		if restored {
 			return
 		}
-		for _, order := range orders {
-			ob.releaseOrder(order)
+		for _, orderIdx := range orders {
+			orderArena.release(orderIdx)
 		}
 		asks.releaseAll(&ob.priceNodes)
 		bids.releaseAll(&ob.priceNodes)
@@ -110,8 +119,9 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 		false,
 		&asks,
 		&ob.priceNodes,
+		&limits,
+		orderArena,
 		orders,
-		ob.orderPool,
 		ob.orderPoolShard,
 	)
 	if err != nil {
@@ -122,16 +132,17 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 		true,
 		&bids,
 		&ob.priceNodes,
+		&limits,
+		orderArena,
 		orders,
-		ob.orderPool,
 		ob.orderPoolShard,
 	)
 	if err != nil {
 		return err
 	}
 
-	bestAsk := asks.best()
-	bestBid := bids.best()
+	bestAsk := limits.slot(asks.best())
+	bestBid := limits.slot(bids.best())
 	if bestAsk != nil && bestBid != nil && bestBid.Price >= bestAsk.Price {
 		return fmt.Errorf("%w: crossed book bid=%v ask=%v", ErrInvalidSnapshot, bestBid.Price, bestAsk.Price)
 	}
@@ -139,6 +150,7 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 	ob.asks = asks
 	ob.bids = bids
 	ob.orders = orders
+	ob.limits = limits
 	ob.askVolume = askVolume
 	ob.bidVolume = bidVolume
 	restored = true
@@ -150,8 +162,9 @@ func restoreLevelsValidated(
 	bid bool,
 	tree *priceTree,
 	pricePool *priceNodePool,
-	orders map[OrderID]*Order,
-	pool *OrderPool,
+	limits *limitArena,
+	orderArena *orderArena,
+	orders map[OrderID]uint32,
 	poolShard int,
 ) (float64, error) {
 	var totalVolume float64
@@ -172,24 +185,25 @@ func restoreLevelsValidated(
 		if len(level.Orders) == 0 {
 			return 0, fmt.Errorf("%w: empty level at %v", ErrInvalidSnapshot, level.Price)
 		}
-		if tree.find(level.Price) != nil {
+		if tree.find(level.Price) != invalidIdx {
 			return 0, fmt.Errorf("%w: duplicate level at %v", ErrInvalidSnapshot, level.Price)
 		}
 
-		limit := NewLimit(level.Price)
-		tree.insert(pricePool, limit)
+		limitIdx := limits.acquire(level.Price)
+		limit := limits.slot(limitIdx)
+		tree.insert(pricePool, limits, limitIdx)
 
 		var levelVolume float64
 		for _, snapshot := range level.Orders {
 			if _, exists := orders[snapshot.ID]; exists {
 				return 0, fmt.Errorf("%w: duplicate order ID %d", ErrInvalidSnapshot, snapshot.ID)
 			}
-			order, err := restoreOrder(snapshot, pool, poolShard)
+			orderIdx, order, err := restoreOrder(snapshot, orderArena, poolShard)
 			if err != nil {
 				return 0, err
 			}
-			limit.add(order)
-			orders[order.ID] = order
+			limit.add(orderArena, limitIdx, order)
+			orders[order.ID] = orderIdx
 			levelVolume += order.Size
 		}
 		if level.TotalVolume != levelVolume {
@@ -212,8 +226,9 @@ func restoreLevels(
 	bid bool,
 	tree *priceTree,
 	pricePool *priceNodePool,
-	orders map[OrderID]*Order,
-	pool *OrderPool,
+	limits *limitArena,
+	orderArena *orderArena,
+	orders map[OrderID]uint32,
 	poolShard int,
 ) (float64, error) {
 	var (
@@ -236,12 +251,13 @@ func restoreLevels(
 		if len(level.Orders) == 0 {
 			return 0, fmt.Errorf("%w: empty level at %v", ErrInvalidSnapshot, level.Price)
 		}
-		if tree.find(level.Price) != nil {
+		if tree.find(level.Price) != invalidIdx {
 			return 0, fmt.Errorf("%w: duplicate level at %v", ErrInvalidSnapshot, level.Price)
 		}
 
-		limit := NewLimit(level.Price)
-		tree.insert(pricePool, limit)
+		limitIdx := limits.acquire(level.Price)
+		limit := limits.slot(limitIdx)
+		tree.insert(pricePool, limits, limitIdx)
 
 		var levelVolume float64
 		for _, snapshot := range level.Orders {
@@ -317,12 +333,12 @@ func restoreLevels(
 				return 0, fmt.Errorf("%w: order %d has status %s", ErrInvalidSnapshot, snapshot.ID, snapshot.Status)
 			}
 
-			order, err := restoreOrder(snapshot, pool, poolShard)
+			orderIdx, order, err := restoreOrder(snapshot, orderArena, poolShard)
 			if err != nil {
 				return 0, err
 			}
-			limit.add(order)
-			orders[order.ID] = order
+			limit.add(orderArena, limitIdx, order)
+			orders[order.ID] = orderIdx
 			levelVolume += order.Size
 		}
 		if level.TotalVolume != levelVolume {
@@ -340,7 +356,11 @@ func restoreLevels(
 	return totalVolume, nil
 }
 
-func restoreOrder(snapshot OrderSnapshot, pool *OrderPool, poolShard int) (*Order, error) {
+func restoreOrder(
+	snapshot OrderSnapshot,
+	arena *orderArena,
+	poolShard int,
+) (uint32, *Order, error) {
 	spec := OrderSpec{
 		ID:           snapshot.ID,
 		UserID:       snapshot.UserID,
@@ -351,17 +371,9 @@ func restoreOrder(snapshot OrderSnapshot, pool *OrderPool, poolShard int) (*Orde
 		QuantityUnit: snapshot.QuantityUnit,
 		TimeInForce:  snapshot.TimeInForce,
 	}
-	var (
-		order *Order
-		err   error
-	)
-	if pool == nil {
-		order = NewOrderWithSpec(spec)
-	} else {
-		order, err = pool.acquireSpec(poolShard, spec)
-		if err != nil {
-			return nil, err
-		}
+	orderIdx, order, ok := arena.acquireSpec(poolShard, spec)
+	if !ok {
+		return invalidIdx, nil, fmt.Errorf("%w: capacity=%d", ErrOrderPoolExhausted, arena.capacity)
 	}
 	order.OriginalSize = snapshot.OriginalSize
 	order.FilledSize = snapshot.FilledSize
@@ -372,7 +384,7 @@ func restoreOrder(snapshot OrderSnapshot, pool *OrderPool, poolShard int) (*Orde
 		order.TimeInForce = TimeInForceGTC
 	}
 	order.Status = snapshot.Status
-	return order, nil
+	return orderIdx, order, nil
 }
 
 func restorableStatus(status OrderStatus) bool {

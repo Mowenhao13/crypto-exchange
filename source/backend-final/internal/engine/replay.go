@@ -59,38 +59,49 @@ func (ob *Orderbook) replayPlaceLimit(operation ReplayOperation) error {
 	if spec.TimeInForce == TimeInForceIOC || spec.TimeInForce == TimeInForceFOK {
 		order := &ob.scratchOrder
 		applyOrderSpec(order, spec)
-		_, err := ob.placeLimitOrderLocked(operation.Price, order, nil, false, true, false)
+		_, err := ob.placeLimitOrderLocked(
+			operation.Price,
+			order,
+			invalidIdx,
+			invalidIdx,
+			false,
+			true,
+			false,
+		)
 		order.reset()
 		return err
 	}
-	pooled := ob.poolLimitOrder(spec)
-	var (
-		order *Order
-		err   error
-	)
-	if pooled {
-		order, err = ob.orderPool.acquireSpec(ob.orderPoolShard, spec)
-		if err != nil {
-			return err
-		}
-	} else {
-		order = NewOrderWithSpec(spec)
+	orderIdx, order, err := ob.acquireOrder(spec)
+	if err != nil {
+		return err
 	}
-	_, err = ob.placeLimitOrderLocked(operation.Price, order, nil, false, true, false)
-	if pooled && (err != nil || order.Limit == nil) {
-		ob.releaseOrder(order)
+	_, err = ob.placeLimitOrderLocked(
+		operation.Price,
+		order,
+		orderIdx,
+		invalidIdx,
+		false,
+		true,
+		false,
+	)
+	if err != nil || order.limitIdx == invalidIdx {
+		ob.releaseOrderIdx(orderIdx)
 	}
 	return err
 }
 
 func (ob *Orderbook) replayCancel(operation ReplayOperation) error {
-	order := ob.orders[operation.Spec.ID]
-	if order == nil {
+	orderIdx, ok := ob.orders[operation.Spec.ID]
+	if !ok {
 		return fmt.Errorf("order %d not found", operation.Spec.ID)
 	}
-	if err := ob.cancelLocked(order, operation.Timestamp); err != nil {
+	order := ob.orderAt(orderIdx)
+	if order == nil {
+		return fmt.Errorf("order %d has invalid arena slot", operation.Spec.ID)
+	}
+	if _, err := ob.cancelLocked(orderIdx, order, operation.Timestamp); err != nil {
 		return err
 	}
-	ob.releaseOrder(order)
+	ob.releaseOrderIdx(orderIdx)
 	return nil
 }

@@ -48,7 +48,7 @@ func TestLastMarketTrade(t *testing.T) {
 	assert(t, trades[0].AggressorBid, true)
 	assert(t, trades[0].Size, matches[0].Size)
 	assert(t, marketOrder.Status, OrderStatusFilled)
-	assert(t, sellOrder.Status, OrderStatusFilled)
+	assert(t, trades[0].AskOrder.Status, OrderStatusFilled)
 }
 
 func TestMarketAskTradeRecordsAggressorSide(t *testing.T) {
@@ -67,19 +67,29 @@ func TestMarketAskTradeRecordsAggressorSide(t *testing.T) {
 }
 
 func TestLimitAddsOrdersInFIFOOrder(t *testing.T) {
-	l := NewLimit(10_000)
-	orderA := NewOrderWithID(1, 1, 5, true, 1)
-	orderB := NewOrderWithID(2, 1, 8, true, 2)
-	orderC := NewOrderWithID(3, 1, 10, true, 3)
+	var (
+		arena  orderArena
+		limits limitArena
+	)
+	arena = newGrowableOrderArena()
+	limits = newLimitArena()
+	limitIdx := limits.acquire(10_000)
+	l := limits.slot(limitIdx)
 
-	l.add(orderA)
-	l.add(orderB)
-	l.add(orderC)
-	l.unlink(orderB)
+	orderAIdx, orderA, _ := arena.acquireSpec(0, OrderSpec{ID: 1, UserID: 1, Size: 5, Bid: true, Timestamp: 1})
+	orderBIdx, orderB, _ := arena.acquireSpec(0, OrderSpec{ID: 2, UserID: 1, Size: 8, Bid: true, Timestamp: 2})
+	orderCIdx, orderC, _ := arena.acquireSpec(0, OrderSpec{ID: 3, UserID: 1, Size: 10, Bid: true, Timestamp: 3})
+
+	l.add(&arena, limitIdx, orderA)
+	l.add(&arena, limitIdx, orderB)
+	l.add(&arena, limitIdx, orderC)
+	l.unlink(&arena, orderB)
 
 	assert(t, l.Len(), 2)
-	assert(t, l.Peek().ID, OrderID(1))
-	assert(t, l.Orders()[1].ID, OrderID(3))
+	assert(t, l.peekIdx(), orderAIdx)
+	assert(t, arena.slot(l.tailIdx), arena.slot(orderCIdx))
+	assert(t, l.Orders(&arena)[1].ID, OrderID(3))
+	assert(t, arena.slot(orderBIdx).pooled, false)
 }
 
 func TestPlaceLimitOrderIndexesWithoutSorting(t *testing.T) {
@@ -327,9 +337,13 @@ func TestFIFOWithinPriceLevel(t *testing.T) {
 	assert(t, len(matches), 2)
 	assert(t, matches[0].AskOrder.ID, askA.ID)
 	assert(t, matches[1].AskOrder.ID, askB.ID)
-	assert(t, askA.Status, OrderStatusFilled)
-	assert(t, askB.Status, OrderStatusPartiallyFilled)
-	assert(t, askB.Size, 1.0)
+	assert(t, matches[0].AskOrder.Status, OrderStatusFilled)
+	assert(t, matches[1].AskOrder.Status, OrderStatusPartiallyFilled)
+	remaining, ok := ob.OpenOrder(askB.ID)
+	if !ok {
+		t.Fatal("partially filled maker disappeared")
+	}
+	assert(t, remaining.Size, 1.0)
 }
 
 func TestPlaceMarketOrderPartialFillExpiresResidual(t *testing.T) {
@@ -350,7 +364,7 @@ func TestPlaceMarketOrderPartialFillExpiresResidual(t *testing.T) {
 	assert(t, buyOrder.Size, 1.0)
 	assert(t, buyOrder.Status, OrderStatusExpired)
 	assert(t, buyOrder.TerminationReason, TerminationReasonDepthExhausted)
-	assert(t, sellOrder.FilledSize, 1.0)
+	assert(t, matches[0].AskOrder.FilledSize, 1.0)
 }
 
 func TestPlaceMarketOrderOnEmptyBookExpiresWithoutMutation(t *testing.T) {
@@ -506,7 +520,8 @@ func TestOrderbookRandomizedInvariants(t *testing.T) {
 				t.Fatal(err)
 			}
 		case 6, 7:
-			for _, order := range ob.orders {
+			for _, orderIdx := range ob.orders {
+				order := ob.orderAt(orderIdx)
 				if err := ob.CancelOrder(order); err != nil {
 					t.Fatal(err)
 				}
@@ -685,7 +700,7 @@ func TestMoveOrderByIDAtSteadyStateDoesNotAllocate(t *testing.T) {
 	}
 }
 
-func TestLimitPoolIsBoundedAndReusable(t *testing.T) {
+func TestLimitArenaIsReusable(t *testing.T) {
 	ob := NewOrderbookWithOptions(OrderbookOptions{LimitPoolCapacity: 2})
 	for price := 100.0; price < 103; price++ {
 		placeLimit(t, ob, price, NewOrderWithID(OrderID(price+1), 1, 1, true, int64(price)))
@@ -695,13 +710,13 @@ func TestLimitPoolIsBoundedAndReusable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assert(t, ob.freeLimitCount, 2)
+	allocatedAfterCancel := ob.limits.allocated
 	assert(t, ob.bids.levelCount(), 0)
 
 	for price := 200.0; price < 203; price++ {
 		placeLimit(t, ob, price, NewOrderWithID(OrderID(price+1), 1, 1, true, int64(price)))
 	}
-	assert(t, ob.freeLimitCount, 0)
+	assert(t, ob.limits.allocated, allocatedAfterCancel)
 	assert(t, ob.bids.levelCount(), 3)
 	verifyOrderbookInvariants(t, ob)
 }
@@ -729,9 +744,10 @@ func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 	}
 
 	activeOrders := 0
-	for id, order := range ob.orders {
+	for id, orderIdx := range ob.orders {
 		activeOrders++
-		if order == nil || order.Limit == nil || order.Size <= 0 {
+		order := ob.orderAt(orderIdx)
+		if order == nil || order.limitIdx == invalidIdx || order.Size <= 0 {
 			t.Fatalf("invalid active order %d: %+v", id, order)
 		}
 	}
@@ -739,8 +755,8 @@ func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 		t.Fatalf("active order count mismatch")
 	}
 
-	bestAsk := ob.asks.best()
-	bestBid := ob.bids.best()
+	bestAsk := ob.limits.slot(ob.asks.best())
+	bestBid := ob.limits.slot(ob.bids.best())
 	if bestAsk != nil && bestBid != nil && bestBid.Price >= bestAsk.Price {
 		t.Fatalf("crossed book: bid=%v ask=%v", bestBid.Price, bestAsk.Price)
 	}
@@ -754,11 +770,12 @@ func verifyPriceTree(t *testing.T, ob *Orderbook, tree *priceTree) (float64, int
 		volume   float64
 		count    int
 		orders   int
-		best     *Limit
+		bestIdx  uint32 = invalidIdx
 	)
-	tree.walkUntil(func(limit *Limit) bool {
-		if best == nil {
-			best = limit
+	arena := ob.orderArena()
+	tree.walkUntil(&ob.limits, func(limitIdx uint32, limit *Limit) bool {
+		if bestIdx == invalidIdx {
+			bestIdx = limitIdx
 		}
 		if count > 0 && !priceBefore(previous, limit.Price, tree.bid) {
 			t.Fatalf(
@@ -768,19 +785,24 @@ func verifyPriceTree(t *testing.T, ob *Orderbook, tree *priceTree) (float64, int
 				tree.bid,
 			)
 		}
-		if tree.find(limit.Price) != limit {
+		if tree.find(limit.Price) != limitIdx {
 			t.Fatalf("price tree lookup failed for %v", limit.Price)
 		}
 		previous = limit.Price
 		count++
-		volume += verifyLimit(t, limit)
-		for order := limit.head; order != nil; order = order.next {
+		volume += verifyLimit(t, arena, limitIdx, limit)
+		for orderIdx := limit.headIdx; orderIdx != invalidIdx; {
+			order := arena.slot(orderIdx)
+			if order == nil {
+				t.Fatalf("invalid order index %d", orderIdx)
+			}
 			orders++
+			orderIdx = order.nextIdx
 		}
 		return true
 	})
-	if tree.best() != best {
-		t.Fatalf("best price cache mismatch: got=%v want=%v", tree.best(), best)
+	if tree.best() != bestIdx {
+		t.Fatalf("best price cache mismatch: got=%v want=%v", tree.best(), bestIdx)
 	}
 
 	var leafDepth int
@@ -849,12 +871,16 @@ func verifyPriceNode(
 	return keys
 }
 
-func verifyLimit(t *testing.T, limit *Limit) float64 {
+func verifyLimit(t *testing.T, arena *orderArena, limitIdx uint32, limit *Limit) float64 {
 	t.Helper()
 	var volume float64
 	count := 0
-	for order := limit.head; order != nil; order = order.next {
-		if order.Limit != limit {
+	for orderIdx := limit.headIdx; orderIdx != invalidIdx; {
+		order := arena.slot(orderIdx)
+		if order == nil {
+			t.Fatalf("limit %d has invalid order index %d", limitIdx, orderIdx)
+		}
+		if order.limitIdx != limitIdx {
 			t.Fatalf("order %d points to wrong limit", order.ID)
 		}
 		if order.Size <= 0 {
@@ -862,6 +888,7 @@ func verifyLimit(t *testing.T, limit *Limit) float64 {
 		}
 		volume += order.Size
 		count++
+		orderIdx = order.nextIdx
 	}
 	if count != limit.size || limit.size == 0 {
 		t.Fatalf("limit count invariant: linked=%d size=%d", count, limit.size)
@@ -869,7 +896,9 @@ func verifyLimit(t *testing.T, limit *Limit) float64 {
 	if volume != limit.TotalVolume {
 		t.Fatalf("limit volume invariant: orders=%v cached=%v", volume, limit.TotalVolume)
 	}
-	if limit.head.prev != nil || limit.tail.next != nil {
+	head := arena.slot(limit.headIdx)
+	tail := arena.slot(limit.tailIdx)
+	if head == nil || tail == nil || head.prevIdx != invalidIdx || tail.nextIdx != invalidIdx {
 		t.Fatal("FIFO list boundary is invalid")
 	}
 	return volume

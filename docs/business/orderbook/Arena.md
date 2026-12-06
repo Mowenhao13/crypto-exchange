@@ -110,3 +110,42 @@ func (p *OrderPool) Release(o *Order) {
 ```
 
 ---
+
+### 四、当前 Order/Limit noscan Arena 实现
+
+当前撮合核心已不再在 `Order`、`Limit` 和价格 B-tree 中保存对象指针：
+
+```go
+type Order struct {
+    // values only
+    limitIdx uint32
+    prevIdx  uint32
+    nextIdx  uint32
+}
+
+type Limit struct {
+    // values only
+    headIdx     uint32
+    tailIdx     uint32
+    freeNextIdx uint32
+}
+
+orders map[OrderID]uint32
+```
+
+关键规则：
+
+- `invalidIdx = ^uint32(0)`，0 是合法槽位。
+- 共享 worker OrderPool 使用固定容量 `[]Order`，启动后不再搬迁。
+- 单订单簿 growable Order Arena 使用固定大小小分块，扩容只追加 chunk。
+- Limit Arena 使用 chunk + `freeNextIdx` Free-List 回收价格档位。
+- Order Free-List 复用 `nextIdx`，避免额外的 `[]uint32` free 数组。
+- `priceNode.limits` 与 `priceTree.bestIdx` 都是 `uint32`，不保存 `*Limit`。
+- 对外只暴露 `OrderID`、`OrderSpec` 和值拷贝 `OrderSnapshot`；槽位下标不越出
+  `engine` 包。
+- 释放槽位时清空旧值并重新链接 Free-List；已释放槽位不得再次访问。
+
+这套布局让 `[]Order`、`[]Limit` 和 `map[OrderID]uint32` 的 payload 不包含指针，
+使 GC 不必逐个扫描活动订单和价格档位对象。代价是热路径增加一次
+`index -> arena slot` 间接寻址，小订单簿微基准会出现约 3%-25% 的局部吞吐回退；
+大活堆场景主要收益来自 GC 扫描下降、RSS 下降和长尾改善。

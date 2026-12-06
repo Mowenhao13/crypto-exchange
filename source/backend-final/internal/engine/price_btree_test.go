@@ -4,17 +4,18 @@ import "testing"
 
 func TestPriceBTreeInsertAndFind(t *testing.T) {
 	pool := priceNodePool{capacity: 8}
-	tree := priceTree{}
+	limits := newLimitArena()
+	tree := priceTree{bestIdx: invalidIdx}
 	for _, price := range []float64{10_000, 9_000, 11_000} {
-		limit := NewLimit(price)
-		tree.insert(&pool, limit)
-		if got := tree.find(price); got != limit {
-			t.Fatalf("find(%v)=%v, want %v", price, got, limit)
+		limitIdx := limits.acquire(price)
+		tree.insert(&pool, &limits, limitIdx)
+		if got := tree.find(price); got != limitIdx {
+			t.Fatalf("find(%v)=%v, want %v", price, got, limitIdx)
 		}
 	}
 
 	var prices []float64
-	tree.walkUntil(func(limit *Limit) bool {
+	tree.walkUntil(&limits, func(_ uint32, limit *Limit) bool {
 		prices = append(prices, limit.Price)
 		return true
 	})
@@ -34,59 +35,61 @@ func TestPriceBTreeLargeOrderedLifecycle(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			pool := priceNodePool{capacity: 256}
-			tree := priceTree{bid: bid}
+			limits := newLimitArena()
+			tree := priceTree{bid: bid, bestIdx: invalidIdx}
 			const keyCount = 4_096
 
 			for price := 1; price <= keyCount; price++ {
-				tree.insert(&pool, NewLimit(float64(price)))
+				tree.insert(&pool, &limits, limits.acquire(float64(price)))
 				if price%257 == 0 {
-					verifyStandalonePriceTree(t, &tree, price)
+					verifyStandalonePriceTree(t, &tree, &limits, price)
 				}
 			}
 			// Overwriting an existing price key must keep level count unchanged.
-			tree.insert(&pool, NewLimit(float64(128)))
-			verifyStandalonePriceTree(t, &tree, keyCount)
+			tree.insert(&pool, &limits, limits.acquire(float64(128)))
+			verifyStandalonePriceTree(t, &tree, &limits, keyCount)
 
 			for price := 1; price <= keyCount; price++ {
-				removed, ok := tree.remove(&pool, float64(price))
-				if !ok || removed == nil {
+				removed, ok := tree.remove(&pool, &limits, float64(price))
+				if !ok || removed == invalidIdx {
 					t.Fatalf("remove(%d) failed", price)
 				}
+				limits.release(removed)
 				if price%257 == 0 || price == keyCount {
-					verifyStandalonePriceTree(t, &tree, keyCount-price)
+					verifyStandalonePriceTree(t, &tree, &limits, keyCount-price)
 				}
 			}
-			if tree.root != nil || tree.bestNode != nil || tree.levelCount() != 0 {
-				t.Fatalf("tree is not empty: root=%v best=%v", tree.root, tree.bestNode)
+			if tree.root != nil || tree.bestIdx != invalidIdx || tree.levelCount() != 0 {
+				t.Fatalf("tree is not empty: root=%v best=%v", tree.root, tree.bestIdx)
 			}
 
 			// Verify releaseAll resets level count to 0.
 			for price := 1; price <= 64; price++ {
-				tree.insert(&pool, NewLimit(float64(price)))
+				tree.insert(&pool, &limits, limits.acquire(float64(price)))
 			}
-			verifyStandalonePriceTree(t, &tree, 64)
+			verifyStandalonePriceTree(t, &tree, &limits, 64)
 			tree.releaseAll(&pool)
-			if tree.root != nil || tree.bestNode != nil || tree.levelCount() != 0 {
-				t.Fatalf("tree after releaseAll is not empty: root=%v best=%v count=%d", tree.root, tree.bestNode, tree.levelCount())
+			if tree.root != nil || tree.bestIdx != invalidIdx || tree.levelCount() != 0 {
+				t.Fatalf("tree after releaseAll is not empty: root=%v best=%v count=%d", tree.root, tree.bestIdx, tree.levelCount())
 			}
 		})
 	}
 }
 
-func verifyStandalonePriceTree(t *testing.T, tree *priceTree, wantCount int) {
+func verifyStandalonePriceTree(t *testing.T, tree *priceTree, limits *limitArena, wantCount int) {
 	t.Helper()
 
 	count := 0
 	var previous float64
-	var best *Limit
-	tree.walkUntil(func(limit *Limit) bool {
-		if best == nil {
-			best = limit
+	var bestIdx uint32 = invalidIdx
+	tree.walkUntil(limits, func(limitIdx uint32, limit *Limit) bool {
+		if bestIdx == invalidIdx {
+			bestIdx = limitIdx
 		}
 		if count > 0 && !priceBefore(previous, limit.Price, tree.bid) {
 			t.Fatalf("unordered prices: previous=%v current=%v", previous, limit.Price)
 		}
-		if tree.find(limit.Price) != limit {
+		if tree.find(limit.Price) != limitIdx {
 			t.Fatalf("find(%v) returned wrong limit", limit.Price)
 		}
 		previous = limit.Price
@@ -99,7 +102,7 @@ func verifyStandalonePriceTree(t *testing.T, tree *priceTree, wantCount int) {
 	if tree.levelCount() != wantCount {
 		t.Fatalf("level count=%d, want %d", tree.levelCount(), wantCount)
 	}
-	if tree.best() != best {
-		t.Fatalf("best=%v, want %v", tree.best(), best)
+	if tree.best() != bestIdx {
+		t.Fatalf("best=%v, want %v", tree.best(), bestIdx)
 	}
 }
