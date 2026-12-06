@@ -483,19 +483,27 @@ type Orderbook struct {
 	events         *EventQueue
 	nextEventIndex uint64
 	orderPool      *OrderPool
+	orderPoolShard int
+	singleWriter   bool
 	freeLimits     *Limit
 	freeLimitCount int
 	limitPoolCap   int
 	priceNodes     priceNodePool
+	scratchOrder   Order
 }
 
-// OrderbookOptions controls optional trade retention and bounded order/level
-// reuse. Zero pool capacities keep direct allocation for tests and tools.
+// OrderbookOptions controls optional trade retention, single-writer lock
+// bypass, and bounded order/level reuse. Zero pool capacities keep direct
+// allocation for tests and tools.
 type OrderbookOptions struct {
-	KeepTrades            bool
-	OrderPoolCapacity     int
-	LimitPoolCapacity     int
-	PriceNodePoolCapacity int
+	KeepTrades              bool
+	SingleWriter            bool
+	OrderPool               *OrderPool
+	OrderPoolShard          int
+	OrderPoolCapacity       int
+	InitialOrderMapCapacity int
+	LimitPoolCapacity       int
+	PriceNodePoolCapacity   int
 }
 
 func NewOrderbook() *Orderbook {
@@ -514,24 +522,64 @@ func NewOrderbookWithOptions(options OrderbookOptions) *Orderbook {
 	if options.OrderPoolCapacity < 0 {
 		panic("engine: order pool capacity must not be negative")
 	}
+	if options.InitialOrderMapCapacity < 0 {
+		panic("engine: initial order map capacity must not be negative")
+	}
 	if options.LimitPoolCapacity < 0 {
 		panic("engine: limit pool capacity must not be negative")
 	}
 	if options.PriceNodePoolCapacity < 0 {
 		panic("engine: price node pool capacity must not be negative")
 	}
-	if options.OrderPoolCapacity > 0 {
+	shard := 0
+	if options.OrderPool != nil {
+		if options.OrderPoolShard < 0 || options.OrderPoolShard >= len(options.OrderPool.shards) {
+			panic("engine: order pool shard out of range")
+		}
+		pool = options.OrderPool
+		shard = options.OrderPoolShard
+	} else if options.OrderPoolCapacity > 0 {
 		pool = NewOrderPool(options.OrderPoolCapacity, 1)
 	}
+	mapCap := options.InitialOrderMapCapacity
+	if mapCap == 0 && options.OrderPoolCapacity > 0 {
+		mapCap = options.OrderPoolCapacity
+	}
 	return &Orderbook{
-		asks:         priceTree{},
-		bids:         priceTree{bid: true},
-		rules:        DefaultMarketRules(),
-		orders:       make(map[OrderID]*Order),
-		keepTrades:   options.KeepTrades,
-		orderPool:    pool,
-		limitPoolCap: options.LimitPoolCapacity,
-		priceNodes:   priceNodePool{capacity: options.PriceNodePoolCapacity},
+		asks:           priceTree{},
+		bids:           priceTree{bid: true},
+		rules:          DefaultMarketRules(),
+		orders:         make(map[OrderID]*Order, mapCap),
+		keepTrades:     options.KeepTrades,
+		singleWriter:   options.SingleWriter,
+		orderPool:      pool,
+		orderPoolShard: shard,
+		limitPoolCap:   options.LimitPoolCapacity,
+		priceNodes:     priceNodePool{capacity: options.PriceNodePoolCapacity},
+	}
+}
+
+func (ob *Orderbook) lockWrite() {
+	if !ob.singleWriter {
+		ob.mu.Lock()
+	}
+}
+
+func (ob *Orderbook) unlockWrite() {
+	if !ob.singleWriter {
+		ob.mu.Unlock()
+	}
+}
+
+func (ob *Orderbook) lockRead() {
+	if !ob.singleWriter {
+		ob.mu.RLock()
+	}
+}
+
+func (ob *Orderbook) unlockRead() {
+	if !ob.singleWriter {
+		ob.mu.RUnlock()
 	}
 }
 
@@ -539,8 +587,8 @@ func (ob *Orderbook) SetMarketRules(rules MarketRules) error {
 	if err := rules.Validate(); err != nil {
 		return err
 	}
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
+	ob.lockWrite()
+	defer ob.unlockWrite()
 	if len(ob.orders) != 0 || ob.asks.root != nil || ob.bids.root != nil {
 		return ErrBookNotEmpty
 	}
@@ -549,8 +597,8 @@ func (ob *Orderbook) SetMarketRules(rules MarketRules) error {
 }
 
 func (ob *Orderbook) MarketRules() MarketRules {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return ob.rules
 }
 
@@ -579,8 +627,8 @@ func (ob *Orderbook) SetEventQueue(market string, events *EventQueue) error {
 		return fmt.Errorf("engine: event queue must not be nil")
 	}
 
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
+	ob.lockWrite()
+	defer ob.unlockWrite()
 	if ob.events != nil {
 		return ErrEventQueueAlreadySet
 	}
@@ -605,9 +653,10 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 		return nil, fmt.Errorf("unsupported limit time in force %s", o.TimeInForce)
 	}
 
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
-	return ob.placeLimitOrderLocked(price, o, nil, false, false)
+	ob.lockWrite()
+	trades, err := ob.placeLimitOrderLocked(price, o, nil, false, false, true)
+	ob.unlockWrite()
+	return trades, err
 }
 
 func (ob *Orderbook) placeLimitOrderLocked(
@@ -616,6 +665,7 @@ func (ob *Orderbook) placeLimitOrderLocked(
 	reusableLimit *Limit,
 	existing bool,
 	prevalidated bool,
+	collectTrades bool,
 ) ([]TradeEvent, error) {
 	if !prevalidated {
 		rules := ob.rules
@@ -648,7 +698,7 @@ func (ob *Orderbook) placeLimitOrderLocked(
 		}
 		return nil, nil
 	}
-	trades := ob.match(o, price, timestamp)
+	trades, matchCount := ob.match(o, price, timestamp, collectTrades)
 
 	if !o.IsFilled() {
 		if o.TimeInForce == TimeInForceIOC {
@@ -683,7 +733,7 @@ func (ob *Orderbook) placeLimitOrderLocked(
 		if !existing {
 			ob.orders[o.ID] = o
 		}
-		if len(trades) > 0 {
+		if matchCount > 0 {
 			o.Status = OrderStatusPartiallyFilled
 		} else {
 			o.Status = OrderStatusOpen
@@ -700,25 +750,70 @@ func (ob *Orderbook) placeLimitOrderLocked(
 }
 
 // PlaceLimitOrderSpec uses the orderbook pool for orders that may rest on the
-// book and releases pooled objects that become terminal during the call.
+// book and runs terminal IOC/FOK orders on an in-place scratch slot with zero
+// heap allocations.
 func (ob *Orderbook) PlaceLimitOrderSpec(price float64, spec OrderSpec) ([]TradeEvent, error) {
-	pooled := ob.poolLimitOrder(spec)
+	return ob.placeLimitOrderSpec(price, spec, true)
+}
+
+// PlaceLimitOrderSpecNoTrades executes a limit order spec without allocating or
+// returning a TradeEvent slice. Published events and KeepTrades remain intact.
+func (ob *Orderbook) PlaceLimitOrderSpecNoTrades(price float64, spec OrderSpec) error {
+	_, err := ob.placeLimitOrderSpec(price, spec, false)
+	return err
+}
+
+func (ob *Orderbook) placeLimitOrderSpec(price float64, spec OrderSpec, collectTrades bool) ([]TradeEvent, error) {
+	if spec.QuantityUnit != 0 && spec.QuantityUnit != QuantityUnitBase {
+		return nil, fmt.Errorf("quote quantity limit orders are not implemented")
+	}
+	if spec.TimeInForce == 0 {
+		spec.TimeInForce = TimeInForceGTC
+	}
+	if spec.TimeInForce != TimeInForceGTC &&
+		spec.TimeInForce != TimeInForceIOC &&
+		spec.TimeInForce != TimeInForceFOK {
+		return nil, fmt.Errorf("unsupported limit time in force %s", spec.TimeInForce)
+	}
+	if spec.ID == 0 {
+		return nil, fmt.Errorf("order id must be positive")
+	}
+	if spec.Size <= 0 || math.IsNaN(spec.Size) || math.IsInf(spec.Size, 0) {
+		return nil, fmt.Errorf("order size must be finite and positive")
+	}
+	if spec.Timestamp <= 0 {
+		return nil, fmt.Errorf("order timestamp must be positive")
+	}
+
+	ob.lockWrite()
+	if spec.TimeInForce == TimeInForceIOC || spec.TimeInForce == TimeInForceFOK {
+		o := &ob.scratchOrder
+		applyOrderSpec(o, spec)
+		trades, err := ob.placeLimitOrderLocked(price, o, nil, false, false, collectTrades)
+		o.reset()
+		ob.unlockWrite()
+		return trades, err
+	}
+
 	var (
-		o   *Order
-		err error
+		o      *Order
+		err    error
+		pooled = ob.orderPool != nil
 	)
 	if pooled {
-		o, err = ob.orderPool.acquireSpec(0, spec)
+		o, err = ob.orderPool.acquireSpec(ob.orderPoolShard, spec)
 		if err != nil {
+			ob.unlockWrite()
 			return nil, err
 		}
 	} else {
 		o = NewOrderWithSpec(spec)
 	}
-	trades, err := ob.PlaceLimitOrder(price, o)
+	trades, err := ob.placeLimitOrderLocked(price, o, nil, false, false, collectTrades)
 	if pooled && (err != nil || o.Limit == nil) {
 		ob.releaseOrder(o)
 	}
+	ob.unlockWrite()
 	return trades, err
 }
 
@@ -733,9 +828,24 @@ func (ob *Orderbook) MoveOrderByIDAt(
 	size float64,
 	timestamp int64,
 ) ([]TradeEvent, error) {
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
-	return ob.moveOrderLocked(id, price, size, timestamp)
+	ob.lockWrite()
+	trades, err := ob.moveOrderLocked(id, price, size, timestamp, true)
+	ob.unlockWrite()
+	return trades, err
+}
+
+// MoveOrderByIDAtNoTrades moves an existing GTC order without allocating or
+// returning a TradeEvent slice.
+func (ob *Orderbook) MoveOrderByIDAtNoTrades(
+	id OrderID,
+	price float64,
+	size float64,
+	timestamp int64,
+) error {
+	ob.lockWrite()
+	_, err := ob.moveOrderLocked(id, price, size, timestamp, false)
+	ob.unlockWrite()
+	return err
 }
 
 func (ob *Orderbook) moveOrderLocked(
@@ -743,6 +853,7 @@ func (ob *Orderbook) moveOrderLocked(
 	price float64,
 	size float64,
 	timestamp int64,
+	collectTrades bool,
 ) ([]TradeEvent, error) {
 	o, ok := ob.orders[id]
 	if !ok {
@@ -821,7 +932,7 @@ func (ob *Orderbook) moveOrderLocked(
 	o.TerminationReason = TerminationReasonUserCanceled
 	ob.emitOrderState(o, oldPrice, o.Status, timestamp)
 	applyOrderSpec(o, spec)
-	return ob.placeLimitOrderLocked(price, o, reusableLimit, true, true)
+	return ob.placeLimitOrderLocked(price, o, reusableLimit, true, true, collectTrades)
 }
 
 func (ob *Orderbook) canFillLimit(incoming *Order, limitPrice float64) bool {
@@ -865,8 +976,8 @@ func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]TradeEvent, error) {
 		return nil, fmt.Errorf("market protection price must be finite and non-negative")
 	}
 
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
+	ob.lockWrite()
+	defer ob.unlockWrite()
 	rules := ob.rules
 	if quantityUnit == QuantityUnitQuote {
 		if err := rules.ValidateQuoteQuantity(o.OriginalSize); err != nil {
@@ -910,7 +1021,7 @@ func (ob *Orderbook) placeMarketOrderLocked(o *Order) ([]TradeEvent, error) {
 	if quantityUnit == QuantityUnitQuote {
 		trades = ob.matchQuote(o, limitPrice, timestamp)
 	} else {
-		trades = ob.match(o, limitPrice, timestamp)
+		trades, _ = ob.match(o, limitPrice, timestamp, true)
 	}
 	if o.IsFilled() {
 		o.Status = OrderStatusFilled
@@ -923,8 +1034,57 @@ func (ob *Orderbook) placeMarketOrderLocked(o *Order) ([]TradeEvent, error) {
 }
 
 func (ob *Orderbook) PlaceMarketOrderSpec(spec OrderSpec) ([]TradeEvent, error) {
-	// Market orders never rest, so the direct constructor avoids pool bookkeeping.
-	return ob.PlaceMarketOrder(NewOrderWithSpec(spec))
+	if spec.ID == 0 {
+		return nil, fmt.Errorf("order id must be positive")
+	}
+	if spec.Size <= 0 || math.IsNaN(spec.Size) || math.IsInf(spec.Size, 0) {
+		return nil, fmt.Errorf("order size must be finite and positive")
+	}
+	if spec.Timestamp <= 0 {
+		return nil, fmt.Errorf("order timestamp must be positive")
+	}
+	quantityUnit := spec.QuantityUnit
+	if quantityUnit == 0 {
+		quantityUnit = QuantityUnitBase
+	}
+	if quantityUnit != QuantityUnitBase && quantityUnit != QuantityUnitQuote {
+		return nil, fmt.Errorf("unsupported market quantity unit %s", quantityUnit)
+	}
+	if quantityUnit == QuantityUnitQuote && !spec.Bid {
+		return nil, fmt.Errorf("quote quantity is only supported for market buys")
+	}
+	if spec.ProtectionPrice < 0 ||
+		math.IsNaN(spec.ProtectionPrice) ||
+		math.IsInf(spec.ProtectionPrice, 0) {
+		return nil, fmt.Errorf("market protection price must be finite and non-negative")
+	}
+
+	ob.lockWrite()
+	o := &ob.scratchOrder
+	applyOrderSpec(o, spec)
+	rules := ob.rules
+	if quantityUnit == QuantityUnitQuote {
+		if err := rules.ValidateQuoteQuantity(o.OriginalSize); err != nil {
+			o.reset()
+			ob.unlockWrite()
+			return nil, err
+		}
+	} else if err := rules.ValidateBaseQuantity(o.OriginalSize); err != nil {
+		o.reset()
+		ob.unlockWrite()
+		return nil, err
+	}
+	if o.ProtectionPrice > 0 {
+		if err := rules.ValidatePrice(o.ProtectionPrice); err != nil {
+			o.reset()
+			ob.unlockWrite()
+			return nil, fmt.Errorf("invalid market protection price: %w", err)
+		}
+	}
+	trades, err := ob.placeMarketOrderLocked(o)
+	o.reset()
+	ob.unlockWrite()
+	return trades, err
 }
 
 func (ob *Orderbook) poolLimitOrder(spec OrderSpec) bool {
@@ -967,8 +1127,10 @@ func (ob *Orderbook) bestOpposite(incomingBid bool) *Limit {
 	return ob.bids.best()
 }
 
-func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64) []TradeEvent {
+func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64, collectTrades bool) ([]TradeEvent, int) {
 	var trades []TradeEvent
+	matches := 0
+	needTrade := collectTrades || ob.keepTrades || ob.events != nil
 
 	for !incoming.IsFilled() {
 		tree := &ob.asks
@@ -985,8 +1147,11 @@ func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64)
 		size := math.Min(incoming.Size, maker.Size)
 		matchPrice := best.Price
 
-		trade := ob.applyMatch(incoming, maker, size, size, matchPrice, timestamp)
-		trades = append(trades, trade)
+		trade := ob.applyMatch(incoming, maker, size, size, matchPrice, timestamp, needTrade)
+		matches++
+		if collectTrades {
+			trades = append(trades, trade)
+		}
 
 		if maker.IsFilled() {
 			ob.removeFilledMaker(maker)
@@ -994,7 +1159,7 @@ func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64)
 		}
 	}
 
-	return trades
+	return trades, matches
 }
 
 func (ob *Orderbook) matchQuote(incoming *Order, limitPrice float64, timestamp int64) []TradeEvent {
@@ -1027,7 +1192,7 @@ func (ob *Orderbook) matchQuote(incoming *Order, limitPrice float64, timestamp i
 			break
 		}
 
-		trade := ob.applyMatch(incoming, maker, tradeSize, tradeQuote, matchPrice, timestamp)
+		trade := ob.applyMatch(incoming, maker, tradeSize, tradeQuote, matchPrice, timestamp, true)
 		trades = append(trades, trade)
 
 		if maker.IsFilled() {
@@ -1046,6 +1211,7 @@ func (ob *Orderbook) applyMatch(
 	incomingDelta float64,
 	matchPrice float64,
 	timestamp int64,
+	needTrade bool,
 ) TradeEvent {
 	incoming.Size -= incomingDelta
 	incoming.FilledSize += incomingDelta
@@ -1065,23 +1231,26 @@ func (ob *Orderbook) applyMatch(
 		maker.Status = OrderStatusPartiallyFilled
 	}
 
-	trade := TradeEvent{
-		Size:         tradeSize,
-		Price:        matchPrice,
-		AggressorBid: incoming.Bid,
-		Timestamp:    timestamp,
+	var trade TradeEvent
+	if needTrade {
+		trade = TradeEvent{
+			Size:         tradeSize,
+			Price:        matchPrice,
+			AggressorBid: incoming.Bid,
+			Timestamp:    timestamp,
+		}
+		if incoming.Bid {
+			trade.BidOrder = snapshotOrder(incoming)
+			trade.AskOrder = snapshotOrder(maker)
+		} else {
+			trade.AskOrder = snapshotOrder(incoming)
+			trade.BidOrder = snapshotOrder(maker)
+		}
+		if ob.keepTrades {
+			ob.trades = append(ob.trades, trade)
+		}
+		ob.publishTrade(trade)
 	}
-	if incoming.Bid {
-		trade.BidOrder = snapshotOrder(incoming)
-		trade.AskOrder = snapshotOrder(maker)
-	} else {
-		trade.AskOrder = snapshotOrder(incoming)
-		trade.BidOrder = snapshotOrder(maker)
-	}
-	if ob.keepTrades {
-		ob.trades = append(ob.trades, trade)
-	}
-	ob.publishTrade(trade)
 	ob.emitOrderState(maker, matchPrice, maker.Status, timestamp)
 	return trade
 }
@@ -1116,9 +1285,10 @@ func (ob *Orderbook) CancelOrder(o *Order) error {
 		return fmt.Errorf("order is nil")
 	}
 
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
-	return ob.cancelLocked(o, o.Timestamp)
+	ob.lockWrite()
+	err := ob.cancelLocked(o, o.Timestamp)
+	ob.unlockWrite()
+	return err
 }
 
 // Deprecated: sequencer-owned callers must provide the authoritative event
@@ -1128,17 +1298,18 @@ func (ob *Orderbook) CancelOrderByID(id OrderID) error {
 }
 
 func (ob *Orderbook) CancelOrderByIDAt(id OrderID, timestamp int64) error {
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
+	ob.lockWrite()
 
 	o, ok := ob.orders[id]
 	if !ok {
+		ob.unlockWrite()
 		return fmt.Errorf("order %d not found", id)
 	}
 	err := ob.cancelLocked(o, timestamp)
 	if err == nil {
 		ob.releaseOrder(o)
 	}
+	ob.unlockWrite()
 	return err
 }
 
@@ -1276,68 +1447,71 @@ func validateOrder(o *Order) error {
 }
 
 func (ob *Orderbook) BidTotalVolume() float64 {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return ob.bidVolume
 }
 
 func (ob *Orderbook) AskTotalVolume() float64 {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return ob.askVolume
 }
 
 // BestBidPrice returns the highest resting bid without materializing the book.
 func (ob *Orderbook) BestBidPrice() (float64, bool) {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
-
+	ob.lockRead()
 	limit := ob.bids.best()
 	if limit == nil {
+		ob.unlockRead()
 		return 0, false
 	}
-	return limit.Price, true
+	price := limit.Price
+	ob.unlockRead()
+	return price, true
 }
 
 // BestAskPrice returns the lowest resting ask without materializing the book.
 func (ob *Orderbook) BestAskPrice() (float64, bool) {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
-
+	ob.lockRead()
 	limit := ob.asks.best()
 	if limit == nil {
+		ob.unlockRead()
 		return 0, false
 	}
-	return limit.Price, true
+	price := limit.Price
+	ob.unlockRead()
+	return price, true
 }
 
 // DepthAtPrice returns the aggregated resting quantity at one price level.
 func (ob *Orderbook) DepthAtPrice(price float64, bid bool) float64 {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
-
+	ob.lockRead()
 	limit := ob.limit(bid, price)
 	if limit == nil {
+		ob.unlockRead()
 		return 0
 	}
-	return limit.TotalVolume
+	vol := limit.TotalVolume
+	ob.unlockRead()
+	return vol
 }
 
 func (ob *Orderbook) Asks() []BookLevel {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return ob.asks.levels()
 }
 
 func (ob *Orderbook) Bids() []BookLevel {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return ob.bids.levels()
 }
 
 func (ob *Orderbook) TradesSnapshot() []TradeEvent {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 
 	trades := make([]TradeEvent, len(ob.trades))
 	copy(trades, ob.trades)
@@ -1345,8 +1519,8 @@ func (ob *Orderbook) TradesSnapshot() []TradeEvent {
 }
 
 func (ob *Orderbook) OpenOrder(id OrderID) (OrderSnapshot, bool) {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 
 	o, ok := ob.orders[id]
 	if !ok {
@@ -1356,19 +1530,19 @@ func (ob *Orderbook) OpenOrder(id OrderID) (OrderSnapshot, bool) {
 }
 
 func (ob *Orderbook) ActiveOrderCount() int {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return len(ob.orders)
 }
 
 func (ob *Orderbook) AskLevelCount() int {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return ob.asks.levelCount()
 }
 
 func (ob *Orderbook) BidLevelCount() int {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 	return ob.bids.levelCount()
 }

@@ -43,6 +43,8 @@ func TestPriceBTreeLargeOrderedLifecycle(t *testing.T) {
 					verifyStandalonePriceTree(t, &tree, price)
 				}
 			}
+			// Overwriting an existing price key must keep level count unchanged.
+			tree.insert(&pool, NewLimit(float64(128)))
 			verifyStandalonePriceTree(t, &tree, keyCount)
 
 			for price := 1; price <= keyCount; price++ {
@@ -56,6 +58,16 @@ func TestPriceBTreeLargeOrderedLifecycle(t *testing.T) {
 			}
 			if tree.root != nil || tree.bestNode != nil || tree.levelCount() != 0 {
 				t.Fatalf("tree is not empty: root=%v best=%v", tree.root, tree.bestNode)
+			}
+
+			// Verify releaseAll resets level count to 0.
+			for price := 1; price <= 64; price++ {
+				tree.insert(&pool, NewLimit(float64(price)))
+			}
+			verifyStandalonePriceTree(t, &tree, 64)
+			tree.releaseAll(&pool)
+			if tree.root != nil || tree.bestNode != nil || tree.levelCount() != 0 {
+				t.Fatalf("tree after releaseAll is not empty: root=%v best=%v count=%d", tree.root, tree.bestNode, tree.levelCount())
 			}
 		})
 	}

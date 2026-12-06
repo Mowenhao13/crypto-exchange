@@ -19,13 +19,44 @@ type BookSnapshot struct {
 
 // Snapshot returns asks and bids under one read lock.
 func (ob *Orderbook) Snapshot() BookSnapshot {
-	ob.mu.RLock()
-	defer ob.mu.RUnlock()
+	ob.lockRead()
+	defer ob.unlockRead()
 
 	return BookSnapshot{
 		Asks: ob.asks.levels(),
 		Bids: ob.bids.levels(),
 	}
+}
+
+// VisitSide streams levels and orders on one side of the book in price-time
+// priority without allocating intermediate level or order slices.
+func (ob *Orderbook) VisitSide(
+	bid bool,
+	onStart func(levelCount int),
+	onLevel func(price, totalVolume float64, orderCount int),
+	onOrder func(OrderSnapshot),
+) {
+	ob.lockRead()
+	defer ob.unlockRead()
+
+	tree := &ob.asks
+	if bid {
+		tree = &ob.bids
+	}
+	if onStart != nil {
+		onStart(tree.count)
+	}
+	tree.walkUntil(func(limit *Limit) bool {
+		if onLevel != nil {
+			onLevel(limit.Price, limit.TotalVolume, limit.size)
+		}
+		if onOrder != nil {
+			for order := limit.head; order != nil; order = order.next {
+				onOrder(snapshotOrder(order))
+			}
+		}
+		return true
+	})
 }
 
 // Restore replaces an empty orderbook with a detached snapshot.
@@ -40,16 +71,24 @@ func (ob *Orderbook) RestoreValidated(snapshot BookSnapshot) error {
 }
 
 func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
+	ob.lockWrite()
+	defer ob.unlockWrite()
 
 	if len(ob.orders) != 0 || ob.asks.root != nil || ob.bids.root != nil {
 		return ErrBookNotEmpty
 	}
 
+	totalOrders := 0
+	for _, level := range snapshot.Asks {
+		totalOrders += len(level.Orders)
+	}
+	for _, level := range snapshot.Bids {
+		totalOrders += len(level.Orders)
+	}
+
 	asks := priceTree{}
 	bids := priceTree{bid: true}
-	orders := make(map[OrderID]*Order)
+	orders := make(map[OrderID]*Order, totalOrders)
 	restored := false
 	defer func() {
 		if restored {
@@ -73,6 +112,7 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 		&ob.priceNodes,
 		orders,
 		ob.orderPool,
+		ob.orderPoolShard,
 	)
 	if err != nil {
 		return err
@@ -84,6 +124,7 @@ func (ob *Orderbook) restore(snapshot BookSnapshot, validate bool) error {
 		&ob.priceNodes,
 		orders,
 		ob.orderPool,
+		ob.orderPoolShard,
 	)
 	if err != nil {
 		return err
@@ -111,6 +152,7 @@ func restoreLevelsValidated(
 	pricePool *priceNodePool,
 	orders map[OrderID]*Order,
 	pool *OrderPool,
+	poolShard int,
 ) (float64, error) {
 	var totalVolume float64
 	var previous float64
@@ -142,7 +184,7 @@ func restoreLevelsValidated(
 			if _, exists := orders[snapshot.ID]; exists {
 				return 0, fmt.Errorf("%w: duplicate order ID %d", ErrInvalidSnapshot, snapshot.ID)
 			}
-			order, err := restoreOrder(snapshot, pool)
+			order, err := restoreOrder(snapshot, pool, poolShard)
 			if err != nil {
 				return 0, err
 			}
@@ -172,6 +214,7 @@ func restoreLevels(
 	pricePool *priceNodePool,
 	orders map[OrderID]*Order,
 	pool *OrderPool,
+	poolShard int,
 ) (float64, error) {
 	var (
 		totalVolume float64
@@ -274,7 +317,7 @@ func restoreLevels(
 				return 0, fmt.Errorf("%w: order %d has status %s", ErrInvalidSnapshot, snapshot.ID, snapshot.Status)
 			}
 
-			order, err := restoreOrder(snapshot, pool)
+			order, err := restoreOrder(snapshot, pool, poolShard)
 			if err != nil {
 				return 0, err
 			}
@@ -297,7 +340,7 @@ func restoreLevels(
 	return totalVolume, nil
 }
 
-func restoreOrder(snapshot OrderSnapshot, pool *OrderPool) (*Order, error) {
+func restoreOrder(snapshot OrderSnapshot, pool *OrderPool, poolShard int) (*Order, error) {
 	spec := OrderSpec{
 		ID:           snapshot.ID,
 		UserID:       snapshot.UserID,
@@ -315,7 +358,7 @@ func restoreOrder(snapshot OrderSnapshot, pool *OrderPool) (*Order, error) {
 	if pool == nil {
 		order = NewOrderWithSpec(spec)
 	} else {
-		order, err = pool.acquireSpec(0, spec)
+		order, err = pool.acquireSpec(poolShard, spec)
 		if err != nil {
 			return nil, err
 		}

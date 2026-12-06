@@ -211,6 +211,112 @@ func TestOrderbookPoolRestingRoundTripZeroAllocations(t *testing.T) {
 	}
 }
 
+func TestOrderbookIOCSweepNoTradesZeroAllocations(t *testing.T) {
+	pool := NewOrderPool(8, 1)
+	book := NewOrderbookWithOptions(OrderbookOptions{
+		KeepTrades:              false,
+		SingleWriter:            true,
+		OrderPool:               pool,
+		InitialOrderMapCapacity: 8,
+		LimitPoolCapacity:       8,
+		PriceNodePoolCapacity:   8,
+	})
+	if err := book.PlaceLimitOrderSpecNoTrades(100, OrderSpec{
+		ID:        1,
+		UserID:    1,
+		Size:      10,
+		Bid:       false,
+		Timestamp: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	nextID := OrderID(1)
+	allocs := testing.AllocsPerRun(5_000, func() {
+		nextID++
+		if err := book.PlaceLimitOrderSpecNoTrades(99, OrderSpec{
+			ID:        nextID,
+			UserID:    1,
+			Size:      1,
+			Bid:       false,
+			Timestamp: int64(nextID),
+		}); err != nil {
+			panic(err)
+		}
+		nextID++
+		if err := book.PlaceLimitOrderSpecNoTrades(100, OrderSpec{
+			ID:          nextID,
+			UserID:      2,
+			Size:        1,
+			Bid:         true,
+			Timestamp:   int64(nextID),
+			TimeInForce: TimeInForceIOC,
+		}); err != nil {
+			panic(err)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("IOC sweep NoTrades allocations = %v, want 0", allocs)
+	}
+}
+
+func TestOrderbookSharedPoolAcrossBooksZeroAllocations(t *testing.T) {
+	pool := NewOrderPool(8, 1)
+	bookA := NewOrderbookWithOptions(OrderbookOptions{
+		SingleWriter:            true,
+		OrderPool:               pool,
+		InitialOrderMapCapacity: 4,
+		LimitPoolCapacity:       4,
+		PriceNodePoolCapacity:   4,
+	})
+	bookB := NewOrderbookWithOptions(OrderbookOptions{
+		SingleWriter:            true,
+		OrderPool:               pool,
+		InitialOrderMapCapacity: 4,
+		LimitPoolCapacity:       4,
+		PriceNodePoolCapacity:   4,
+	})
+	// Warm map/limit/node slots once before measuring steady-state allocs.
+	for _, b := range []*Orderbook{bookA, bookB} {
+		if err := b.PlaceLimitOrderSpecNoTrades(100, OrderSpec{ID: 1, UserID: 1, Size: 1, Bid: true, Timestamp: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.CancelOrderByIDAt(1, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	nextID := OrderID(10)
+	allocs := testing.AllocsPerRun(5_000, func() {
+		nextID++
+		idA := nextID
+		if err := bookA.PlaceLimitOrderSpecNoTrades(100, OrderSpec{ID: idA, UserID: 1, Size: 1, Bid: true, Timestamp: int64(idA)}); err != nil {
+			panic(err)
+		}
+		if err := bookA.MoveOrderByIDAtNoTrades(idA, 100, 2, int64(idA+1)); err != nil {
+			panic(err)
+		}
+		if err := bookA.CancelOrderByIDAt(idA, int64(idA+2)); err != nil {
+			panic(err)
+		}
+
+		nextID++
+		idB := nextID
+		if err := bookB.PlaceLimitOrderSpecNoTrades(200, OrderSpec{ID: idB, UserID: 2, Size: 1, Bid: false, Timestamp: int64(idB)}); err != nil {
+			panic(err)
+		}
+		if err := bookB.MoveOrderByIDAtNoTrades(idB, 200, 2, int64(idB+1)); err != nil {
+			panic(err)
+		}
+		if err := bookB.CancelOrderByIDAt(idB, int64(idB+2)); err != nil {
+			panic(err)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("shared pool single-writer round-trip allocations = %v, want 0", allocs)
+	}
+}
+
 func TestOrderbookPoolRestoreReleasesRestoredOrdersOnCancel(t *testing.T) {
 	book := NewOrderbookWithOptions(OrderbookOptions{OrderPoolCapacity: 1})
 	if err := book.Restore(BookSnapshot{

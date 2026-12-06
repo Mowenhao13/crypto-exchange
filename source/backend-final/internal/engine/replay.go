@@ -21,8 +21,8 @@ type ReplayOperation struct {
 }
 
 func (ob *Orderbook) ReplayBatch(operations []ReplayOperation) error {
-	ob.mu.Lock()
-	defer ob.mu.Unlock()
+	ob.lockWrite()
+	defer ob.unlockWrite()
 
 	for i, operation := range operations {
 		var err error
@@ -30,7 +30,10 @@ func (ob *Orderbook) ReplayBatch(operations []ReplayOperation) error {
 		case ReplayPlaceLimit:
 			err = ob.replayPlaceLimit(operation)
 		case ReplayPlaceMarket:
-			_, err = ob.placeMarketOrderLocked(NewOrderWithSpec(operation.Spec))
+			order := &ob.scratchOrder
+			applyOrderSpec(order, operation.Spec)
+			_, err = ob.placeMarketOrderLocked(order)
+			order.reset()
 		case ReplayCancel:
 			err = ob.replayCancel(operation)
 		case ReplayMove:
@@ -39,6 +42,7 @@ func (ob *Orderbook) ReplayBatch(operations []ReplayOperation) error {
 				operation.Price,
 				operation.Spec.Size,
 				operation.Timestamp,
+				false,
 			)
 		default:
 			err = fmt.Errorf("unknown replay operation kind %d", operation.Kind)
@@ -52,20 +56,27 @@ func (ob *Orderbook) ReplayBatch(operations []ReplayOperation) error {
 
 func (ob *Orderbook) replayPlaceLimit(operation ReplayOperation) error {
 	spec := operation.Spec
+	if spec.TimeInForce == TimeInForceIOC || spec.TimeInForce == TimeInForceFOK {
+		order := &ob.scratchOrder
+		applyOrderSpec(order, spec)
+		_, err := ob.placeLimitOrderLocked(operation.Price, order, nil, false, true, false)
+		order.reset()
+		return err
+	}
 	pooled := ob.poolLimitOrder(spec)
 	var (
 		order *Order
 		err   error
 	)
 	if pooled {
-		order, err = ob.orderPool.acquireSpec(0, spec)
+		order, err = ob.orderPool.acquireSpec(ob.orderPoolShard, spec)
 		if err != nil {
 			return err
 		}
 	} else {
 		order = NewOrderWithSpec(spec)
 	}
-	_, err = ob.placeLimitOrderLocked(operation.Price, order, nil, false, true)
+	_, err = ob.placeLimitOrderLocked(operation.Price, order, nil, false, true, false)
 	if pooled && (err != nil || order.Limit == nil) {
 		ob.releaseOrder(order)
 	}

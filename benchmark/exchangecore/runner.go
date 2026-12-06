@@ -114,13 +114,22 @@ func runThroughput(
 		}
 		forceGC()
 		started := time.Now()
-		hash, err := executeInGroups(
+		err = executeInGroupsOnly(
 			ctx,
 			engine,
 			workload.Benchmark,
 			scenario.Performance.MessagesInGroupLimit,
 		)
 		duration := time.Since(started)
+		var (
+			hash         uint64
+			hashDuration time.Duration
+		)
+		if err == nil {
+			hashStarted := time.Now()
+			hash, err = engine.Hash()
+			hashDuration = time.Since(hashStarted)
+		}
 		closeErr := closeEngine(engine, cleanup)
 		if err != nil {
 			return nil, validation, fmt.Errorf("benchmark: throughput iteration %d: %w", iteration, err)
@@ -142,12 +151,13 @@ func runThroughput(
 		mps := float64(len(workload.Benchmark)) / duration.Seconds() / 1_000_000
 		runtimeState := captureRuntime()
 		report.Iterations = append(report.Iterations, ThroughputIteration{
-			Iteration:     iteration,
-			Commands:      len(workload.Benchmark),
-			DurationNS:    duration.Nanoseconds(),
-			MillionPerSec: mps,
-			StateHash:     hash,
-			NumGC:         runtimeState.NumGC,
+			Iteration:      iteration,
+			Commands:       len(workload.Benchmark),
+			DurationNS:     duration.Nanoseconds(),
+			HashDurationNS: hashDuration.Nanoseconds(),
+			MillionPerSec:  mps,
+			StateHash:      hash,
+			NumGC:          runtimeState.NumGC,
 		})
 	}
 	summarizeThroughput(report)
@@ -573,17 +583,14 @@ func closeEngine(engine *Engine, cleanup func()) error {
 	return nil
 }
 
-func executeInGroups(
+func executeInGroupsOnly(
 	ctx context.Context,
 	engine *Engine,
 	commands []Command,
 	groupSize int,
-) (uint64, error) {
+) error {
 	if engine.options.Journaling {
-		if err := engine.ExecuteJournaled(ctx, commands, groupSize); err != nil {
-			return 0, err
-		}
-		return engine.Hash()
+		return engine.ExecuteJournaled(ctx, commands, groupSize)
 	}
 	if groupSize < 1 {
 		groupSize = len(commands)
@@ -594,8 +601,20 @@ func executeInGroups(
 			end = len(commands)
 		}
 		if err := engine.ExecuteOnly(ctx, commands[start:end]); err != nil {
-			return 0, err
+			return err
 		}
+	}
+	return nil
+}
+
+func executeInGroups(
+	ctx context.Context,
+	engine *Engine,
+	commands []Command,
+	groupSize int,
+) (uint64, error) {
+	if err := executeInGroupsOnly(ctx, engine, commands, groupSize); err != nil {
+		return 0, err
 	}
 	return engine.Hash()
 }
@@ -631,7 +650,16 @@ func operationName(command Command) string {
 	if command.Kind != CommandPlace {
 		return command.Kind.String()
 	}
-	return "place_" + command.OrderType.String()
+	switch command.OrderType {
+	case BenchmarkGTC:
+		return "place_GTC"
+	case BenchmarkIOC:
+		return "place_IOC"
+	case BenchmarkFOKBudget:
+		return "place_FOK_BUDGET"
+	default:
+		return "place_UNKNOWN"
+	}
 }
 
 func insertSlowCommand(records []SlowCommand, candidate SlowCommand) []SlowCommand {

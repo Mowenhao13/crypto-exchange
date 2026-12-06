@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"hash"
 	"hash/fnv"
 	"math"
 	"path/filepath"
@@ -11,17 +12,100 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	persistencecommand "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
 )
 
-var syncResponsePool = sync.Pool{
+const (
+	syncReplyPending uint32 = 0
+	syncReplyParked  uint32 = 1
+	syncReplyDone    uint32 = 2
+)
+
+type syncReply struct {
+	done atomic.Uint32
+	err  error
+	ch   chan struct{}
+}
+
+var syncReplyPool = sync.Pool{
 	New: func() any {
-		return make(chan error, 1)
+		return &syncReply{
+			ch: make(chan struct{}, 1),
+		}
 	},
+}
+
+func (r *syncReply) reset() {
+	r.done.Store(syncReplyPending)
+	r.err = nil
+	select {
+	case <-r.ch:
+	default:
+	}
+}
+
+func (r *syncReply) complete(err error) {
+	r.err = err
+	if r.done.Swap(syncReplyDone) == syncReplyParked {
+		select {
+		case r.ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (r *syncReply) wait(ctx context.Context, workerDone <-chan struct{}) (error, bool) {
+	if runtime.GOMAXPROCS(0) > 1 {
+		for spin := 0; spin < 2048; spin++ {
+			if r.done.Load() == syncReplyDone {
+				return r.err, true
+			}
+			if spin >= 512 && spin&63 == 0 {
+				runtime.Gosched()
+			}
+		}
+	} else {
+		for spin := 0; spin < 16; spin++ {
+			if r.done.Load() == syncReplyDone {
+				return r.err, true
+			}
+			runtime.Gosched()
+		}
+	}
+
+	if r.done.CompareAndSwap(syncReplyPending, syncReplyParked) {
+		if ctx.Done() == nil {
+			select {
+			case <-r.ch:
+			case <-workerDone:
+				if r.done.Load() == syncReplyDone {
+					return r.err, true
+				}
+				return fmt.Errorf("benchmark: engine is closed"), false
+			}
+		} else {
+			select {
+			case <-r.ch:
+			case <-workerDone:
+				if r.done.Load() == syncReplyDone {
+					return r.err, true
+				}
+				return fmt.Errorf("benchmark: engine is closed"), false
+			case <-ctx.Done():
+				return ctx.Err(), false
+			}
+		}
+	}
+	for r.done.Load() != syncReplyDone {
+		runtime.Gosched()
+	}
+	return r.err, true
 }
 
 const (
@@ -52,17 +136,32 @@ func newBookExecutor(
 	booksBySymbol := make([]*engine.Orderbook, symbols)
 	marketNames := make([]string, symbols)
 	booksByMarket := make(map[string]*engine.Orderbook, symbols/workers+1)
+	totalOrderPoolCap := 0
+	for symbol := 0; symbol < symbols; symbol++ {
+		if symbol%workers == workerID && symbol < len(orderPoolCapacities) {
+			totalOrderPoolCap += orderPoolCapacities[symbol]
+		}
+	}
+	var workerPool *engine.OrderPool
+	if totalOrderPoolCap > 0 {
+		workerPool = engine.NewOrderPool(totalOrderPoolCap, 1)
+	}
 	for symbol := 0; symbol < symbols; symbol++ {
 		if symbol%workers != workerID {
 			continue
 		}
 		options := engine.OrderbookOptions{
 			KeepTrades:            false,
+			SingleWriter:          true,
 			LimitPoolCapacity:     benchmarkLimitPoolCapacity,
 			PriceNodePoolCapacity: benchmarkPriceNodePoolCapacity,
 		}
+		if workerPool != nil {
+			options.OrderPool = workerPool
+			options.OrderPoolShard = 0
+		}
 		if symbol < len(orderPoolCapacities) {
-			options.OrderPoolCapacity = orderPoolCapacities[symbol]
+			options.InitialOrderMapCapacity = orderPoolCapacities[symbol]
 		}
 		book := engine.NewOrderbookWithOptions(options)
 		if err := book.SetMarketRules(engine.MarketRules{
@@ -161,18 +260,16 @@ func (e *bookExecutor) executeInMemory(benchmarkCommand Command) error {
 		if err != nil {
 			return err
 		}
-		_, err = book.PlaceLimitOrderSpec(benchmarkCommand.Price, spec)
-		return err
+		return book.PlaceLimitOrderSpecNoTrades(benchmarkCommand.Price, spec)
 	case CommandCancel:
 		return book.CancelOrderByIDAt(benchmarkCommand.OrderID, timestamp)
 	case CommandMove, CommandReduce:
-		_, err := book.MoveOrderByIDAt(
+		return book.MoveOrderByIDAtNoTrades(
 			benchmarkCommand.OrderID,
 			benchmarkCommand.Price,
 			benchmarkCommand.NewSize,
 			timestamp,
 		)
-		return err
 	default:
 		return fmt.Errorf("benchmark: unsupported command kind %d", benchmarkCommand.Kind)
 	}
@@ -321,8 +418,7 @@ func (e *bookExecutor) applyPrimitive(command persistencecommand.Command) error 
 	}
 	switch command.Kind {
 	case persistencecommand.KindPlaceLimit:
-		_, err := book.PlaceLimitOrderSpec(command.Price, command.OrderSpec())
-		if err != nil {
+		if err := book.PlaceLimitOrderSpecNoTrades(command.Price, command.OrderSpec()); err != nil {
 			return fmt.Errorf("benchmark: place %d: %w", command.OrderID, err)
 		}
 		return nil
@@ -332,7 +428,7 @@ func (e *bookExecutor) applyPrimitive(command persistencecommand.Command) error 
 		}
 		return nil
 	case persistencecommand.KindMove:
-		if _, err := book.MoveOrderByIDAt(
+		if err := book.MoveOrderByIDAtNoTrades(
 			command.OrderID,
 			command.Price,
 			command.Size,
@@ -511,20 +607,24 @@ func (e *bookExecutor) hash() (uint64, error) {
 		writeBool(hasher, &buffer, hasBid)
 		writeBool(hasher, &buffer, hasAsk)
 
-		snapshot := book.Snapshot()
-		hashLevels(hasher, &buffer, snapshot.Asks)
-		hashLevels(hasher, &buffer, snapshot.Bids)
+		hashBookSide(book, false, hasher, &buffer)
+		hashBookSide(book, true, hasher, &buffer)
 	}
 	return hasher.Sum64(), nil
 }
 
-func hashLevels(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, levels []engine.BookLevel) {
-	writeUint64(hasher, buffer, uint64(len(levels)))
-	for _, level := range levels {
-		writeFloat(hasher, buffer, level.Price)
-		writeFloat(hasher, buffer, level.TotalVolume)
-		writeUint64(hasher, buffer, uint64(len(level.Orders)))
-		for _, order := range level.Orders {
+func hashBookSide(book *engine.Orderbook, bid bool, hasher hash.Hash64, buffer *[8]byte) {
+	book.VisitSide(
+		bid,
+		func(levelCount int) {
+			writeUint64(hasher, buffer, uint64(levelCount))
+		},
+		func(price, totalVolume float64, orderCount int) {
+			writeFloat(hasher, buffer, price)
+			writeFloat(hasher, buffer, totalVolume)
+			writeUint64(hasher, buffer, uint64(orderCount))
+		},
+		func(order engine.OrderSnapshot) {
 			writeUint64(hasher, buffer, order.ID.Uint64())
 			writeUint64(hasher, buffer, uint64(order.UserID))
 			writeFloat(hasher, buffer, order.Size)
@@ -532,8 +632,8 @@ func hashLevels(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte,
 			writeFloat(hasher, buffer, order.FilledSize)
 			writeBool(hasher, buffer, order.Bid)
 			writeUint64(hasher, buffer, uint64(order.Status))
-		}
-	}
+		},
+	)
 }
 
 func writeFloat(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, value float64) {
@@ -571,6 +671,7 @@ type taskRequest struct {
 	scheduledNS int64
 	latencySink LatencySink
 	response    chan<- error
+	reply       *syncReply
 }
 
 type engineWorker struct {
@@ -579,8 +680,12 @@ type engineWorker struct {
 	groupCommitSize int
 	executor        *bookExecutor
 	batchCh         chan batchRequest
-	taskCh          chan taskRequest
+	taskRing        *mpsc.Queue[taskRequest]
+	closed          atomic.Bool
 	done            chan struct{}
+	assignedBuf     []Command
+	taskBatchBuf    []taskRequest
+	cmdBatchBuf     []Command
 }
 
 func newEngineWorker(
@@ -601,9 +706,9 @@ func newEngineWorker(
 			encodeShards,
 			journalMode,
 		),
-		batchCh: make(chan batchRequest, 1),
-		taskCh:  make(chan taskRequest, queueSize),
-		done:    make(chan struct{}),
+		batchCh:  make(chan batchRequest, 1),
+		taskRing: mpsc.New[taskRequest](uint64(queueSize)),
+		done:     make(chan struct{}),
 	}
 	go worker.run()
 	return worker
@@ -611,78 +716,144 @@ func newEngineWorker(
 
 func (w *engineWorker) run() {
 	defer close(w.done)
+	multiP := runtime.GOMAXPROCS(0) > 1
+	idleSpins := 0
 	for {
-		select {
-		case batch, ok := <-w.batchCh:
-			if !ok {
-				return
+		task, status := w.taskRing.TryDequeue()
+		switch status {
+		case mpsc.DequeueReady:
+			idleSpins = 0
+			w.handleTask(task)
+			continue
+		case mpsc.DequeuePending:
+			idleSpins = 0
+			if !multiP {
+				runtime.Gosched()
 			}
-			assigned := make([]Command, 0, len(batch.commands)/w.workers+1)
-			for _, command := range batch.commands {
-				if command.Symbol%w.workers == w.id {
-					assigned = append(assigned, command)
-				}
-			}
-			if batch.journalPipeline {
-				batch.response <- w.executor.executeJournaled(
-					batch.ctx,
-					assigned,
-					batch.groupSize,
-					2,
-				)
-				continue
-			}
-			if w.executor.journal == nil {
-				var result error
-				for _, command := range assigned {
-					if err := w.executor.execute(command); err != nil {
-						result = err
-						break
-					}
-				}
-				batch.response <- result
-				continue
-			}
-			batch.response <- w.executor.executeBatch(assigned)
-		case task, ok := <-w.taskCh:
-			if !ok {
-				return
-			}
-			if w.executor.journal != nil && w.groupCommitSize > 1 {
-				tasks := make([]taskRequest, 0, w.groupCommitSize)
-				tasks = append(tasks, task)
-			drain:
-				for len(tasks) < w.groupCommitSize {
-					select {
-					case next, open := <-w.taskCh:
-						if !open {
-							break drain
-						}
-						tasks = append(tasks, next)
-					default:
-						break drain
-					}
-				}
-				commands := make([]Command, len(tasks))
-				for i, pending := range tasks {
-					commands[i] = pending.command
-				}
-				err := w.executor.executeBatch(commands)
-				completedNS := time.Now().UnixNano()
-				for _, pending := range tasks {
-					if pending.latencySink != nil && pending.scheduledNS > 0 {
-						pending.latencySink.RecordNanos(completedNS - pending.scheduledNS)
-					}
-					pending.response <- err
-				}
-				continue
-			}
-			err := w.executor.execute(task.command)
-			if task.latencySink != nil && task.scheduledNS > 0 {
-				task.latencySink.RecordNanos(time.Now().UnixNano() - task.scheduledNS)
-			}
-			task.response <- err
+			continue
 		}
+
+		select {
+		case batch := <-w.batchCh:
+			idleSpins = 0
+			w.handleBatch(batch)
+			continue
+		default:
+		}
+
+		if w.closed.Load() && w.taskRing.Len() == 0 && len(w.batchCh) == 0 {
+			return
+		}
+
+		if multiP {
+			if idleSpins < 4096 {
+				idleSpins++
+				if idleSpins >= 1024 && idleSpins&63 == 0 {
+					runtime.Gosched()
+				}
+				continue
+			}
+		} else if idleSpins < 8 {
+			idleSpins++
+			runtime.Gosched()
+			continue
+		}
+
+		if len(w.batchCh) == 0 && !w.closed.Load() {
+			w.taskRing.Wait(nil)
+		}
+		idleSpins = 0
+	}
+}
+
+func (w *engineWorker) handleBatch(batch batchRequest) {
+	if !batch.journalPipeline && w.executor.journal == nil {
+		var result error
+		for i := range batch.commands {
+			if batch.commands[i].Symbol%w.workers != w.id {
+				continue
+			}
+			if err := w.executor.executeInMemory(batch.commands[i]); err != nil {
+				result = fmt.Errorf(
+					"benchmark: command seq=%d kind=%s order=%d: %w",
+					batch.commands[i].Seq,
+					batch.commands[i].Kind,
+					batch.commands[i].OrderID,
+					err,
+				)
+				break
+			}
+		}
+		batch.response <- result
+		return
+	}
+
+	assigned := w.assignedBuf[:0]
+	for i := range batch.commands {
+		if batch.commands[i].Symbol%w.workers == w.id {
+			assigned = append(assigned, batch.commands[i])
+		}
+	}
+	w.assignedBuf = assigned
+	if batch.journalPipeline {
+		batch.response <- w.executor.executeJournaled(
+			batch.ctx,
+			assigned,
+			batch.groupSize,
+			2,
+		)
+		return
+	}
+	batch.response <- w.executor.executeBatch(assigned)
+}
+
+func (w *engineWorker) handleTask(task taskRequest) {
+	if w.executor.journal != nil && w.groupCommitSize > 1 {
+		tasks := append(w.taskBatchBuf[:0], task)
+	drain:
+		for len(tasks) < w.groupCommitSize {
+			next, status := w.taskRing.TryDequeue()
+			switch status {
+			case mpsc.DequeueReady:
+				tasks = append(tasks, next)
+			case mpsc.DequeuePending:
+				runtime.Gosched()
+			default:
+				break drain
+			}
+		}
+		w.taskBatchBuf = tasks
+		commands := w.cmdBatchBuf[:0]
+		for i := range tasks {
+			commands = append(commands, tasks[i].command)
+		}
+		w.cmdBatchBuf = commands
+		err := w.executor.executeBatch(commands)
+		completedNS := time.Now().UnixNano()
+		for i := range tasks {
+			pending := tasks[i]
+			if pending.latencySink != nil && pending.scheduledNS > 0 {
+				pending.latencySink.RecordNanos(completedNS - pending.scheduledNS)
+			}
+			notifyTaskCompletion(pending, err)
+		}
+		return
+	}
+
+	err := w.executor.execute(task.command)
+	if task.latencySink != nil && task.scheduledNS > 0 {
+		task.latencySink.RecordNanos(time.Now().UnixNano() - task.scheduledNS)
+	}
+	notifyTaskCompletion(task, err)
+}
+
+func notifyTaskCompletion(task taskRequest, err error) {
+	if task.reply != nil {
+		task.reply.complete(err)
+		return
+	}
+	if task.response != nil {
+		task.response <- err
 	}
 }
 
@@ -843,6 +1014,7 @@ func (e *Engine) ExecuteOnly(ctx context.Context, commands []Command) error {
 			commands: commands,
 			response: responses,
 		}:
+			worker.taskRing.Notify()
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -883,6 +1055,7 @@ func (e *Engine) ExecuteJournaled(
 			journalPipeline: true,
 			response:        responses,
 		}:
+			worker.taskRing.Notify()
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -901,23 +1074,25 @@ func (e *Engine) ExecuteJournaled(
 }
 
 func (e *Engine) SubmitSync(ctx context.Context, command Command) error {
-	response := syncResponsePool.Get().(chan error)
-	if err := e.SubmitMeasured(ctx, command, 0, nil, response); err != nil {
-		syncResponsePool.Put(response)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reply := syncReplyPool.Get().(*syncReply)
+	reply.reset()
+	worker := e.workers[command.Symbol%len(e.workers)]
+	request := taskRequest{
+		command: command,
+		reply:   reply,
+	}
+	if err := e.enqueueTask(ctx, worker, request); err != nil {
+		syncReplyPool.Put(reply)
 		return err
 	}
-	if ctx.Done() == nil {
-		err := <-response
-		syncResponsePool.Put(response)
-		return err
+	err, reusable := reply.wait(ctx, worker.done)
+	if reusable {
+		syncReplyPool.Put(reply)
 	}
-	select {
-	case err := <-response:
-		syncResponsePool.Put(response)
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return err
 }
 
 func (e *Engine) Submit(ctx context.Context, command Command, response chan<- error) error {
@@ -931,6 +1106,9 @@ func (e *Engine) SubmitMeasured(
 	latencySink LatencySink,
 	response chan<- error,
 ) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	worker := e.workers[command.Symbol%len(e.workers)]
 	request := taskRequest{
 		command:     command,
@@ -938,15 +1116,31 @@ func (e *Engine) SubmitMeasured(
 		latencySink: latencySink,
 		response:    response,
 	}
-	if ctx.Done() == nil {
-		worker.taskCh <- request
-		return nil
-	}
-	select {
-	case worker.taskCh <- request:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	return e.enqueueTask(ctx, worker, request)
+}
+
+func (e *Engine) enqueueTask(ctx context.Context, worker *engineWorker, request taskRequest) error {
+	maxProcs := runtime.GOMAXPROCS(0)
+	spins := 0
+	for {
+		if worker.closed.Load() {
+			return fmt.Errorf("benchmark: engine is closed")
+		}
+		if worker.taskRing.TryEnqueue(request) {
+			return nil
+		}
+		if ctx.Done() != nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+		}
+		if maxProcs > 1 && spins < 256 {
+			spins++
+			continue
+		}
+		runtime.Gosched()
 	}
 }
 
@@ -1150,8 +1344,8 @@ func replayWorkerJournal(path string, index uint64, worker *engineWorker) error 
 func (e *Engine) Close() {
 	e.closeOnce.Do(func() {
 		for _, worker := range e.workers {
-			close(worker.batchCh)
-			close(worker.taskCh)
+			worker.closed.Store(true)
+			worker.taskRing.Notify()
 		}
 		for _, worker := range e.workers {
 			<-worker.done

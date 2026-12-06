@@ -32,7 +32,7 @@ func (p *priceNodePool) acquire() *priceNode {
 	}
 	p.free = node.children[0]
 	p.count--
-	*node = priceNode{}
+	node.children[0] = nil
 	return node
 }
 
@@ -50,6 +50,7 @@ type priceTree struct {
 	root     *priceNode
 	bid      bool
 	bestNode *Limit
+	count    int
 }
 
 func (t *priceTree) find(price float64) *Limit {
@@ -71,6 +72,7 @@ func (t *priceTree) insert(pool *priceNodePool, limit *Limit) {
 	if t.root == nil {
 		t.root = pool.acquire()
 		insertNodeEntry(t.root, 0, limit.Price, limit)
+		t.count++
 		t.updateBest(limit)
 		return
 	}
@@ -91,6 +93,7 @@ func (t *priceTree) insert(pool *priceNodePool, limit *Limit) {
 		}
 		if node.leaf() {
 			insertNodeEntry(node, index, limit.Price, limit)
+			t.count++
 			t.updateBest(limit)
 			return
 		}
@@ -200,6 +203,7 @@ func (t *priceTree) remove(pool *priceNodePool, price float64) (*Limit, bool) {
 	} else {
 		removeNodeEntry(node, foundIndex)
 	}
+	t.count--
 
 	if leaf == t.root {
 		if leaf.count == 0 {
@@ -467,12 +471,7 @@ func (t *priceTree) levels() []BookLevel {
 }
 
 func (t *priceTree) levelCount() int {
-	count := 0
-	t.walkUntil(func(*Limit) bool {
-		count++
-		return true
-	})
-	return count
+	return t.count
 }
 
 func (t *priceTree) releaseAll(pool *priceNodePool) {
@@ -480,6 +479,7 @@ func (t *priceTree) releaseAll(pool *priceNodePool) {
 	var indexes [priceBTreeMaxDepth]int
 	if t.root == nil {
 		t.bestNode = nil
+		t.count = 0
 		return
 	}
 	nodes[0] = t.root
@@ -506,4 +506,5 @@ func (t *priceTree) releaseAll(pool *priceNodePool) {
 	}
 	t.root = nil
 	t.bestNode = nil
+	t.count = 0
 }

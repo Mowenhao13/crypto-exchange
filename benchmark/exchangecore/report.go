@@ -54,12 +54,13 @@ type ValidationReport struct {
 }
 
 type ThroughputIteration struct {
-	Iteration     int     `json:"iteration"`
-	Commands      int     `json:"commands"`
-	DurationNS    int64   `json:"duration_ns"`
-	MillionPerSec float64 `json:"million_per_sec"`
-	StateHash     uint64  `json:"state_hash"`
-	NumGC         uint32  `json:"num_gc"`
+	Iteration      int     `json:"iteration"`
+	Commands       int     `json:"commands"`
+	DurationNS     int64   `json:"duration_ns"`
+	HashDurationNS int64   `json:"hash_duration_ns,omitempty"`
+	MillionPerSec  float64 `json:"million_per_sec"`
+	StateHash      uint64  `json:"state_hash"`
+	NumGC          uint32  `json:"num_gc"`
 }
 
 type ThroughputReport struct {

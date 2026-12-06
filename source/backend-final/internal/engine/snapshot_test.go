@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"math"
 	"reflect"
 	"testing"
 )
@@ -174,4 +177,99 @@ func BenchmarkOrderbookSnapshotAndRestore(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestOrderbookVisitSideMatchesSnapshotHashAndZeroAlloc(t *testing.T) {
+	book := NewOrderbookWithOptions(OrderbookOptions{SingleWriter: true})
+	for _, order := range []*Order{
+		NewOrderWithID(1, 10, 2, false, 100),
+		NewOrderWithID(2, 11, 3, false, 101),
+		NewOrderWithID(3, 12, 1, false, 102),
+		NewOrderWithID(4, 20, 4, true, 103),
+		NewOrderWithID(5, 21, 2, true, 104),
+	} {
+		price := 10_000.0
+		switch order.ID {
+		case 3:
+			price = 10_001
+		case 4:
+			price = 9_999
+		case 5:
+			price = 9_998
+		}
+		placeLimit(t, book, price, order)
+	}
+
+	hashFromSnapshot := func() uint64 {
+		snap := book.Snapshot()
+		h := fnv.New64a()
+		var buf [8]byte
+		writeLevels := func(levels []BookLevel) {
+			binary.LittleEndian.PutUint64(buf[:], uint64(len(levels)))
+			_, _ = h.Write(buf[:])
+			for _, lvl := range levels {
+				binary.LittleEndian.PutUint64(buf[:], math.Float64bits(lvl.Price))
+				_, _ = h.Write(buf[:])
+				binary.LittleEndian.PutUint64(buf[:], math.Float64bits(lvl.TotalVolume))
+				_, _ = h.Write(buf[:])
+				binary.LittleEndian.PutUint64(buf[:], uint64(len(lvl.Orders)))
+				_, _ = h.Write(buf[:])
+				for _, o := range lvl.Orders {
+					binary.LittleEndian.PutUint64(buf[:], o.ID.Uint64())
+					_, _ = h.Write(buf[:])
+					binary.LittleEndian.PutUint64(buf[:], uint64(o.UserID))
+					_, _ = h.Write(buf[:])
+					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(o.Size))
+					_, _ = h.Write(buf[:])
+				}
+			}
+		}
+		writeLevels(snap.Asks)
+		writeLevels(snap.Bids)
+		return h.Sum64()
+	}
+
+	hashFromVisit := func(h interface{ Write([]byte) (int, error) }, buf *[8]byte) {
+		for _, bid := range []bool{false, true} {
+			book.VisitSide(
+				bid,
+				func(levelCount int) {
+					binary.LittleEndian.PutUint64(buf[:], uint64(levelCount))
+					_, _ = h.Write(buf[:])
+				},
+				func(price, totalVolume float64, orderCount int) {
+					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(price))
+					_, _ = h.Write(buf[:])
+					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(totalVolume))
+					_, _ = h.Write(buf[:])
+					binary.LittleEndian.PutUint64(buf[:], uint64(orderCount))
+					_, _ = h.Write(buf[:])
+				},
+				func(o OrderSnapshot) {
+					binary.LittleEndian.PutUint64(buf[:], o.ID.Uint64())
+					_, _ = h.Write(buf[:])
+					binary.LittleEndian.PutUint64(buf[:], uint64(o.UserID))
+					_, _ = h.Write(buf[:])
+					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(o.Size))
+					_, _ = h.Write(buf[:])
+				},
+			)
+		}
+	}
+
+	want := hashFromSnapshot()
+	h := fnv.New64a()
+	var buf [8]byte
+	hashFromVisit(h, &buf)
+	if got := h.Sum64(); got != want {
+		t.Fatalf("VisitSide hash=%d, want %d", got, want)
+	}
+
+	allocs := testing.AllocsPerRun(1_000, func() {
+		h.Reset()
+		hashFromVisit(h, &buf)
+	})
+	if allocs != 0 {
+		t.Fatalf("VisitSide hashing allocations = %v, want 0", allocs)
+	}
 }

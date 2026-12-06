@@ -41,6 +41,8 @@ func NewOrderPool(capacity, shards int) *OrderPool {
 		s.free = make([]uint32, perShard)
 		for slot := 0; slot < perShard; slot++ {
 			s.free[slot] = uint32(slot)
+			s.orders[slot].poolShard = uint32(shard)
+			s.orders[slot].poolSlot = uint32(slot)
 		}
 		s.top = perShard
 	}
@@ -71,7 +73,11 @@ func (p *OrderPool) Acquire(shard int, id OrderID, userID int64, size float64, b
 }
 
 func (p *OrderPool) acquire(shard int) *Order {
-	shard = normalizeShard(shard, len(p.shards))
+	if len(p.shards) == 1 {
+		shard = 0
+	} else if shard < 0 || shard >= len(p.shards) {
+		shard = normalizeShard(shard, len(p.shards))
+	}
 	s := &p.shards[shard]
 	if s.top == 0 {
 		return nil
