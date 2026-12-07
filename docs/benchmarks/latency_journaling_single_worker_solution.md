@@ -335,6 +335,31 @@ crossed_books = 0
 - 单次数百毫秒的 `fdatasync` 仍然存在，因此 p99 仍未达到 10ms 级 SLO；
 - 下一阶段若继续压 p99，必须处理存储层 `fdatasync` 长尾或采用多数派复制，不应继续增加 pipeline depth。
 
+#### 4.3.3 按场景选择调度策略（2026-12-08）
+
+后续 multi-symbol latency 优化中的 producer yield 与 worker handoff spin 不能无条件应用到
+单 worker journaling 场景。现改为由 `PerformanceConfig` 驱动：
+
+| 场景类型 | Producer pacing yield | Worker idle spin |
+|---|---|---|
+| 单 worker latency / command latency / hiccup | 关闭 | `1024` |
+| 单 worker latency-journaling | 关闭 | `1024` |
+| multi-symbol latency（workers > 1） | 每 8 条命令一次 | 自动策略 |
+| 任何场景且 `GOMAXPROCS=1` | 按配置 | 强制 `8` |
+
+自动策略保持 multi-symbol 优化原有行为：
+
+- `workers < GOMAXPROCS`：完全事件驱动；
+- `workers >= GOMAXPROCS`：1024 次 handoff spin 后进入事件等待。
+
+代码保留 atomic completion、per-worker histogram 和 `batchPending`，仅将调度相关策略
+按场景拆分。`latency_journaling_margin` 三轮全量运行的自愿上下文切换降至
+`74,991–89,539`，此前统一应用 periodic yield 时为 `360,711–468,402`。
+
+本轮 p99 仍受当时宿主 `fdatasync` 均值上升影响，三次最大同步分别为
+`822.551ms`、`523.029ms`、`774.691ms`，因此不能把 p99 变化归因于调度策略。调度策略
+的验收指标是上下文切换、p50 和 CPU 行为，而不是替代存储层优化。
+
 ---
 
 ### 4.4 第三层：分布式生产架构演进（彻底移出单盘 `fdatasync` 关键路径）

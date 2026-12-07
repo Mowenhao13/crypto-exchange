@@ -66,6 +66,8 @@ type PerformanceConfig struct {
 	JournalWriteMode        string        `json:"journal_write_mode,omitempty"`
 	JournalPipelineDepth    int           `json:"journal_pipeline_depth,omitempty"`
 	JournalBurstGroupSize   int           `json:"journal_burst_group_size,omitempty"`
+	LatencyPacingYieldEvery int           `json:"latency_pacing_yield_every,omitempty"`
+	WorkerIdleSpinLimit     int           `json:"worker_idle_spin_limit,omitempty"`
 }
 
 func BasePerformanceConfig() PerformanceConfig {
@@ -92,6 +94,16 @@ func LatencyPerformanceConfig() PerformanceConfig {
 	cfg.WaitStrategy = WaitBusySpin
 	cfg.OrderBookImplementation = "direct"
 	return cfg
+}
+
+func applyLatencyScheduling(perf *PerformanceConfig, workers int) {
+	if workers > 1 {
+		perf.LatencyPacingYieldEvery = 8
+		perf.WorkerIdleSpinLimit = 0
+		return
+	}
+	perf.LatencyPacingYieldEvery = 0
+	perf.WorkerIdleSpinLimit = 1_024
 }
 
 func ThroughputPerformanceConfig() PerformanceConfig {
@@ -352,6 +364,7 @@ func Scenarios() []Scenario {
 	latencySingle := func(id string, plan DataPlan, description string, warmup int) Scenario {
 		perf := LatencyPerformanceConfig()
 		perf.Name = "latency-single"
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		return Scenario{
 			ID:                id,
 			Family:            FamilyLatency,
@@ -384,6 +397,7 @@ func Scenarios() []Scenario {
 		perf.RingBufferSize = item.ring
 		perf.MatchingEngines = 4
 		perf.RiskEngines = 2
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		scenarios = append(scenarios, Scenario{
 			ID:                item.id,
 			Family:            FamilyLatency,
@@ -399,12 +413,14 @@ func Scenarios() []Scenario {
 	}
 
 	commandSingle := func(id string, plan DataPlan, description string) Scenario {
+		perf := LatencyPerformanceConfig()
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		return Scenario{
 			ID:                id,
 			Family:            FamilyCommandLatency,
 			Description:       description,
 			Plan:              plan,
-			Performance:       LatencyPerformanceConfig(),
+			Performance:       perf,
 			CommandIterations: 32,
 		}
 	}
@@ -424,6 +440,7 @@ func Scenarios() []Scenario {
 		perf.RingBufferSize = 64 * 1024
 		perf.MatchingEngines = 4
 		perf.RiskEngines = 2
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		scenarios = append(scenarios, Scenario{
 			ID:                item.id,
 			Family:            FamilyCommandLatency,
@@ -435,12 +452,14 @@ func Scenarios() []Scenario {
 	}
 
 	avalancheSingle := func(id string, plan DataPlan, description string) Scenario {
+		perf := LatencyPerformanceConfig()
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		return Scenario{
 			ID:                id,
 			Family:            FamilyAvalanche,
 			Description:       description,
 			Plan:              plan,
-			Performance:       LatencyPerformanceConfig(),
+			Performance:       perf,
 			CommandIterations: 32,
 		}
 	}
@@ -469,6 +488,7 @@ func Scenarios() []Scenario {
 		perf.RingBufferSize = 64 * 1024
 		perf.MatchingEngines = 1
 		perf.RiskEngines = 4
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		scenarios = append(scenarios, Scenario{
 			ID:                item.id,
 			Family:            FamilyAvalanche,
@@ -479,12 +499,14 @@ func Scenarios() []Scenario {
 		})
 	}
 
+	hiccupPerf := LatencyPerformanceConfig()
+	applyLatencyScheduling(&hiccupPerf, hiccupPerf.MatchingEngines)
 	scenarios = append(scenarios, Scenario{
 		ID:              "hiccup_margin",
 		Family:          FamilyHiccup,
 		Description:     "single-symbol margin runtime hiccups",
 		Plan:            SingleMarginPlan(),
-		Performance:     LatencyPerformanceConfig(),
+		Performance:     hiccupPerf,
 		HiccupRate:      500_000,
 		HiccupThreshold: 200 * time.Microsecond,
 		HiccupCycles:    10_000,
@@ -590,6 +612,7 @@ func Scenarios() []Scenario {
 	latencyJournalingSingle := func(id string, plan DataPlan, warmup int) Scenario {
 		perf := LatencyPerformanceConfig()
 		perf.RingBufferSize = 32 * 1024
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		plan.Journaling = true
 		return Scenario{
 			ID:                id,
@@ -622,6 +645,7 @@ func Scenarios() []Scenario {
 		perf.RingBufferSize = item.ring
 		perf.MatchingEngines = 4
 		perf.RiskEngines = 2
+		applyLatencyScheduling(&perf, perf.MatchingEngines)
 		item.plan.Journaling = true
 		scenarios = append(scenarios, Scenario{
 			ID:                item.id,
