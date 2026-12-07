@@ -2,7 +2,9 @@ package exchangecore
 
 import (
 	"context"
+	"fmt"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -69,6 +71,79 @@ func TestDefaultJournalEncodeShardsRespectsSchedulerBudget(t *testing.T) {
 		if got := defaultJournalEncodeShards(test.workers); got != test.want {
 			t.Fatalf("workers=%d encode shards=%d, want %d", test.workers, got, test.want)
 		}
+	}
+}
+
+func TestWorkerIdleSpinLimitRespectsSchedulerBudget(t *testing.T) {
+	previous := runtime.GOMAXPROCS(4)
+	t.Cleanup(func() {
+		runtime.GOMAXPROCS(previous)
+	})
+
+	for _, test := range []struct {
+		workers int
+		want    int
+	}{
+		{workers: 1, want: 0},
+		{workers: 2, want: 0},
+		{workers: 4, want: 1024},
+		{workers: 6, want: 1024},
+	} {
+		test := test
+		t.Run(fmt.Sprintf("workers-%d", test.workers), func(t *testing.T) {
+			engine, err := NewEngine(DataPlan{Symbols: test.workers}, EngineOptions{
+				MatchingEngines: test.workers,
+				RingBufferSize:  64,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close()
+
+			for _, worker := range engine.workers {
+				if worker.idleSpinLimit != test.want {
+					t.Fatalf(
+						"worker %d idle spin limit = %d, want %d",
+						worker.id,
+						worker.idleSpinLimit,
+						test.want,
+					)
+				}
+			}
+		})
+	}
+}
+
+func TestCommandCompletionTracksConcurrentErrors(t *testing.T) {
+	const (
+		workers = 4
+		total   = 4096
+	)
+	completion := newCommandCompletion(total)
+	var wait sync.WaitGroup
+	wait.Add(workers)
+	expectedErrors := 0
+	for worker := 0; worker < workers; worker++ {
+		worker := worker
+		go func() {
+			defer wait.Done()
+			for command := worker; command < total; command += workers {
+				var err error
+				if command%5 == 0 {
+					err = fmt.Errorf("command %d failed", command)
+				}
+				completion.complete(err)
+			}
+		}()
+	}
+	for command := 0; command < total; command++ {
+		if command%5 == 0 {
+			expectedErrors++
+		}
+	}
+	wait.Wait()
+	if got := completion.wait(); got != expectedErrors {
+		t.Fatalf("completion errors = %d, want %d", got, expectedErrors)
 	}
 }
 

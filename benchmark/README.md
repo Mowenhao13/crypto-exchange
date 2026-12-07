@@ -279,16 +279,21 @@ go run ./cmd/perfbench \
 go run ./cmd/perfbench \
   -family latency \
   -scale smoke \
-  -gomaxprocs 4 \
+  -gomaxprocs 6 \
   -cpuprofile cpu.pprof \
   -memprofile heap.pprof \
   -out results
 ```
 
+多品种 latency 默认使用 4 个 matching worker，建议至少预留
+`MatchingEngines + 2` 个 P（本组场景为 6），分别留给定速 producer 和 runtime
+控制路径。worker 数达到 `GOMAXPROCS` 时仍有短 handoff spin 降级路径，但持续
+`200K/s` 的正式指标应优先使用 6 P。
+
 标准 full 规模：
 
 ```sh
-BENCH_SCALE=full GOMAXPROCS=4 go test \
+BENCH_SCALE=full GOMAXPROCS=6 go test \
   -tags=perf -v -timeout=24h ./exchangecore
 ```
 
