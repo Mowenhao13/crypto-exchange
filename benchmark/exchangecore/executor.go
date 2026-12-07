@@ -669,12 +669,44 @@ type LatencySink interface {
 	RecordNanos(nanos int64)
 }
 
+type commandCompletion struct {
+	remaining atomic.Int64
+	errors    atomic.Uint64
+	done      chan struct{}
+}
+
+func newCommandCompletion(total int) *commandCompletion {
+	completion := &commandCompletion{
+		done: make(chan struct{}),
+	}
+	completion.remaining.Store(int64(total))
+	if total == 0 {
+		close(completion.done)
+	}
+	return completion
+}
+
+func (c *commandCompletion) complete(err error) {
+	if err != nil {
+		c.errors.Add(1)
+	}
+	if c.remaining.Add(-1) == 0 {
+		close(c.done)
+	}
+}
+
+func (c *commandCompletion) wait() int {
+	<-c.done
+	return int(c.errors.Load())
+}
+
 type taskRequest struct {
 	command     Command
 	scheduledNS int64
 	latencySink LatencySink
 	response    chan<- error
 	reply       *syncReply
+	completion  *commandCompletion
 }
 
 type journaledTaskBatch struct {
@@ -692,11 +724,13 @@ type engineWorker struct {
 	maxGroupDuration     time.Duration
 	executor             *bookExecutor
 	batchCh              chan batchRequest
+	batchPending         atomic.Bool
 	taskRing             *mpsc.Queue[taskRequest]
 	closed               atomic.Bool
 	done                 chan struct{}
 	spaceAvailable       chan struct{}
 	enqueueSpins         int
+	idleSpinLimit        int
 	// A count, rather than a bool, lets one coalesced wake hand off to the next
 	// waiter when the MPSC ring has more than one blocked producer.
 	producerWaiters atomic.Uint32
@@ -717,8 +751,17 @@ func newEngineWorker(
 	journalMode wal.WriteMode,
 ) *engineWorker {
 	enqueueSpins := 0
-	if runtime.GOMAXPROCS(0) > 1 {
+	procs := runtime.GOMAXPROCS(0)
+	if procs > 1 {
 		enqueueSpins = 32
+	}
+	idleSpinLimit := 4096
+	if procs <= 1 {
+		idleSpinLimit = 8
+	} else if workers >= procs {
+		idleSpinLimit = 1024
+	} else {
+		idleSpinLimit = 0
 	}
 	worker := &engineWorker{
 		id:                   id,
@@ -739,6 +782,7 @@ func newEngineWorker(
 		done:           make(chan struct{}),
 		spaceAvailable: make(chan struct{}, 1),
 		enqueueSpins:   enqueueSpins,
+		idleSpinLimit:  idleSpinLimit,
 	}
 	return worker
 }
@@ -755,6 +799,7 @@ func (w *engineWorker) run() {
 		}
 	}()
 	multiP := runtime.GOMAXPROCS(0) > 1
+	goschedAfter := maxInt(1, w.idleSpinLimit/4)
 	idleSpins := 0
 	for {
 		if w.journalPipelineEnabled() {
@@ -781,18 +826,17 @@ func (w *engineWorker) run() {
 			continue
 		}
 
-		select {
-		case batch := <-w.batchCh:
+		if w.batchPending.Load() && w.batchPending.Swap(false) {
+			batch := <-w.batchCh
 			idleSpins = 0
 			if w.journalPipelineEnabled() {
 				w.flushJournalPipeline()
 			}
 			w.handleBatch(batch)
 			continue
-		default:
 		}
 
-		if w.closed.Load() && w.taskRing.Len() == 0 && len(w.batchCh) == 0 {
+		if w.closed.Load() && w.taskRing.Len() == 0 && !w.batchPending.Load() {
 			if !w.journalPipelineEnabled() || len(w.inFlight) == 0 {
 				return
 			}
@@ -807,20 +851,20 @@ func (w *engineWorker) run() {
 		}
 
 		if multiP {
-			if idleSpins < 4096 {
+			if idleSpins < w.idleSpinLimit {
 				idleSpins++
-				if idleSpins >= 1024 && idleSpins&63 == 0 {
+				if idleSpins >= goschedAfter && idleSpins&63 == 0 {
 					runtime.Gosched()
 				}
 				continue
 			}
-		} else if idleSpins < 8 {
+		} else if idleSpins < w.idleSpinLimit {
 			idleSpins++
 			runtime.Gosched()
 			continue
 		}
 
-		if len(w.batchCh) == 0 && !w.closed.Load() {
+		if !w.batchPending.Load() && !w.closed.Load() {
 			w.taskRing.Wait(nil)
 		}
 		idleSpins = 0
@@ -1131,6 +1175,10 @@ func (w *engineWorker) signalProducerSpace() {
 }
 
 func notifyTaskCompletion(task taskRequest, err error) {
+	if task.completion != nil {
+		task.completion.complete(err)
+		return
+	}
 	if task.reply != nil {
 		task.reply.complete(err)
 		return
@@ -1322,6 +1370,7 @@ func (e *Engine) ExecuteOnly(ctx context.Context, commands []Command) error {
 			commands: commands,
 			response: responses,
 		}:
+			worker.batchPending.Store(true)
 			worker.taskRing.Notify()
 		case <-ctx.Done():
 			return ctx.Err()
@@ -1363,6 +1412,7 @@ func (e *Engine) ExecuteJournaled(
 			journalPipeline: true,
 			response:        responses,
 		}:
+			worker.batchPending.Store(true)
 			worker.taskRing.Notify()
 		case <-ctx.Done():
 			return ctx.Err()
@@ -1414,6 +1464,27 @@ func (e *Engine) SubmitMeasured(
 	latencySink LatencySink,
 	response chan<- error,
 ) error {
+	return e.submitMeasured(ctx, command, scheduledNS, latencySink, response, nil)
+}
+
+func (e *Engine) submitMeasuredTracked(
+	ctx context.Context,
+	command Command,
+	scheduledNS int64,
+	latencySink LatencySink,
+	completion *commandCompletion,
+) error {
+	return e.submitMeasured(ctx, command, scheduledNS, latencySink, nil, completion)
+}
+
+func (e *Engine) submitMeasured(
+	ctx context.Context,
+	command Command,
+	scheduledNS int64,
+	latencySink LatencySink,
+	response chan<- error,
+	completion *commandCompletion,
+) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1423,6 +1494,7 @@ func (e *Engine) SubmitMeasured(
 		scheduledNS: scheduledNS,
 		latencySink: latencySink,
 		response:    response,
+		completion:  completion,
 	}
 	return e.enqueueTask(ctx, worker, request)
 }

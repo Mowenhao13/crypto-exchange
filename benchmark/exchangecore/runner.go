@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
@@ -241,38 +242,44 @@ func runScheduledCycle(
 	}()
 
 	forceGC()
-	histogram := NewHistogram()
 	commandCount := len(workload.Benchmark)
-	completion := make(chan error, minPositive(commandCount, 256*1024))
-	done := make(chan int, 1)
-	go func() {
-		errorsSeen := 0
-		for range commandCount {
-			if err := <-completion; err != nil {
-				errorsSeen++
-			}
-		}
-		done <- errorsSeen
-	}()
+	histogramShards := make([]*Histogram, len(engine.workers))
+	for worker := range histogramShards {
+		histogramShards[worker] = NewHistogram()
+	}
+	completion := newCommandCompletion(commandCount)
 
 	nanosPerCommand := int64(time.Second) / int64(targetTPS)
 	planned := time.Now()
 	started := planned
-	for _, command := range workload.Benchmark {
-		for time.Now().Before(planned) {
-		}
+	for index, command := range workload.Benchmark {
+		waitForLatencyDeadline(
+			planned,
+			index > 0 && index%latencyPacingYieldInterval == 0,
+		)
 		scheduledNS := planned.UnixNano()
 		command.Timestamp = scheduledNS
-		if err := engine.SubmitMeasured(ctx, command, scheduledNS, histogram, completion); err != nil {
+		histogram := histogramShards[command.Symbol%len(histogramShards)]
+		if err := engine.submitMeasuredTracked(
+			ctx,
+			command,
+			scheduledNS,
+			histogram,
+			completion,
+		); err != nil {
 			return LatencyRate{}, err
 		}
 		planned = planned.Add(time.Duration(nanosPerCommand))
 	}
-	commandErrors := <-done
+	commandErrors := completion.wait()
 	elapsed := time.Since(started)
 	hash, err := engine.Hash()
 	if err != nil {
 		return LatencyRate{}, err
+	}
+	histogram := NewHistogram()
+	for _, shard := range histogramShards {
+		histogram.Merge(shard)
 	}
 	journal := engine.JournalMetrics()
 	var journalMetrics *JournalMetrics
@@ -289,6 +296,18 @@ func runScheduledCycle(
 		CommandErrors: commandErrors,
 		Journal:       journalMetrics,
 	}, nil
+}
+
+const latencyPacingYieldInterval = 8
+
+func waitForLatencyDeadline(planned time.Time, yield bool) {
+	yielded := false
+	for time.Now().Before(planned) {
+		if yield && !yielded {
+			runtime.Gosched()
+			yielded = true
+		}
+	}
 }
 
 func runCommandLatency(
@@ -499,32 +518,24 @@ func runScheduleWithSink(
 
 	forceGC()
 	commandCount := len(workload.Benchmark)
-	completion := make(chan error, minPositive(commandCount, 256*1024))
-	done := make(chan int, 1)
-	go func() {
-		errorsSeen := 0
-		for range commandCount {
-			if err := <-completion; err != nil {
-				errorsSeen++
-			}
-		}
-		done <- errorsSeen
-	}()
+	completion := newCommandCompletion(commandCount)
 
 	nanosPerCommand := int64(time.Second) / int64(targetTPS)
 	planned := time.Now()
 	started := planned
-	for _, command := range workload.Benchmark {
-		for time.Now().Before(planned) {
-		}
+	for index, command := range workload.Benchmark {
+		waitForLatencyDeadline(
+			planned,
+			index > 0 && index%latencyPacingYieldInterval == 0,
+		)
 		scheduledNS := planned.UnixNano()
 		command.Timestamp = scheduledNS
-		if err := engine.SubmitMeasured(ctx, command, scheduledNS, sink, completion); err != nil {
+		if err := engine.submitMeasuredTracked(ctx, command, scheduledNS, sink, completion); err != nil {
 			return LatencyRate{}, err
 		}
 		planned = planned.Add(time.Duration(nanosPerCommand))
 	}
-	commandErrors := <-done
+	commandErrors := completion.wait()
 	elapsed := time.Since(started)
 	hash, err := engine.Hash()
 	if err != nil {
