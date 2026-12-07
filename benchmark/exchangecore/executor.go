@@ -312,7 +312,10 @@ func (e *bookExecutor) submitJournaled(
 	return e.journal.AppendBatch(
 		ctx,
 		primitives,
-		persistencecommand.BatchOptions{EncodeShards: e.encodeShards},
+		persistencecommand.BatchOptions{
+			EncodeShards: e.encodeShards,
+			SkipIndexes:  true,
+		},
 	)
 }
 
@@ -674,30 +677,55 @@ type taskRequest struct {
 	reply       *syncReply
 }
 
+type journaledTaskBatch struct {
+	tasks      []taskRequest
+	primitives []persistencecommand.Command
+	results    []error
+	future     *wal.AppendFuture
+}
+
 type engineWorker struct {
-	id              int
-	workers         int
-	groupCommitSize int
-	executor        *bookExecutor
-	batchCh         chan batchRequest
-	taskRing        *mpsc.Queue[taskRequest]
-	closed          atomic.Bool
-	done            chan struct{}
+	id                   int
+	workers              int
+	groupCommitSize      int
+	journalPipelineDepth int
+	maxGroupDuration     time.Duration
+	executor             *bookExecutor
+	batchCh              chan batchRequest
+	taskRing             *mpsc.Queue[taskRequest]
+	closed               atomic.Bool
+	done                 chan struct{}
+	spaceAvailable       chan struct{}
+	enqueueSpins         int
+	// A count, rather than a bool, lets one coalesced wake hand off to the next
+	// waiter when the MPSC ring has more than one blocked producer.
+	producerWaiters atomic.Uint32
 	assignedBuf     []Command
 	taskBatchBuf    []taskRequest
 	cmdBatchBuf     []Command
+	inFlight        []journaledTaskBatch
+	freeJournals    []journaledTaskBatch
+	groupTimer      *time.Timer
 }
 
 func newEngineWorker(
 	id, workers, symbols, queueSize, groupCommitSize int,
+	journalPipelineDepth int,
+	maxGroupDuration time.Duration,
 	orderPoolCapacities []int,
 	encodeShards int,
 	journalMode wal.WriteMode,
 ) *engineWorker {
+	enqueueSpins := 0
+	if runtime.GOMAXPROCS(0) > 1 {
+		enqueueSpins = 32
+	}
 	worker := &engineWorker{
-		id:              id,
-		workers:         workers,
-		groupCommitSize: groupCommitSize,
+		id:                   id,
+		workers:              workers,
+		groupCommitSize:      groupCommitSize,
+		journalPipelineDepth: journalPipelineDepth,
+		maxGroupDuration:     maxGroupDuration,
 		executor: newBookExecutor(
 			id,
 			workers,
@@ -706,23 +734,43 @@ func newEngineWorker(
 			encodeShards,
 			journalMode,
 		),
-		batchCh:  make(chan batchRequest, 1),
-		taskRing: mpsc.New[taskRequest](uint64(queueSize)),
-		done:     make(chan struct{}),
+		batchCh:        make(chan batchRequest, 1),
+		taskRing:       mpsc.New[taskRequest](uint64(queueSize)),
+		done:           make(chan struct{}),
+		spaceAvailable: make(chan struct{}, 1),
+		enqueueSpins:   enqueueSpins,
 	}
-	go worker.run()
 	return worker
+}
+
+func (w *engineWorker) start() {
+	go w.run()
 }
 
 func (w *engineWorker) run() {
 	defer close(w.done)
+	defer func() {
+		if w.groupTimer != nil {
+			w.groupTimer.Stop()
+		}
+	}()
 	multiP := runtime.GOMAXPROCS(0) > 1
 	idleSpins := 0
 	for {
+		if w.journalPipelineEnabled() {
+			w.applyReadyJournalBatches()
+			if len(w.inFlight) >= w.journalPipelineDepth {
+				w.waitAndApplyJournalHead()
+				idleSpins = 0
+				continue
+			}
+		}
+
 		task, status := w.taskRing.TryDequeue()
 		switch status {
 		case mpsc.DequeueReady:
 			idleSpins = 0
+			w.signalProducerSpace()
 			w.handleTask(task)
 			continue
 		case mpsc.DequeuePending:
@@ -736,13 +784,26 @@ func (w *engineWorker) run() {
 		select {
 		case batch := <-w.batchCh:
 			idleSpins = 0
+			if w.journalPipelineEnabled() {
+				w.flushJournalPipeline()
+			}
 			w.handleBatch(batch)
 			continue
 		default:
 		}
 
 		if w.closed.Load() && w.taskRing.Len() == 0 && len(w.batchCh) == 0 {
-			return
+			if !w.journalPipelineEnabled() || len(w.inFlight) == 0 {
+				return
+			}
+			w.waitAndApplyJournalHead()
+			continue
+		}
+
+		if w.journalPipelineEnabled() && len(w.inFlight) > 0 {
+			w.waitAndApplyJournalHead()
+			idleSpins = 0
+			continue
 		}
 
 		if multiP {
@@ -764,6 +825,213 @@ func (w *engineWorker) run() {
 		}
 		idleSpins = 0
 	}
+}
+
+func (w *engineWorker) journalPipelineEnabled() bool {
+	return w.executor.journal != nil &&
+		w.executor.journalMode == wal.WriteModeAsync &&
+		w.groupCommitSize > 1 &&
+		w.journalPipelineDepth > 0
+}
+
+func (w *engineWorker) submitTaskBatch(first taskRequest) {
+	batch := w.acquireJournalBatch()
+	tasks := w.collectTaskBatch(batch.tasks, first)
+	batch.tasks = tasks
+	primitives, err := w.prepareTaskBatch(batch.primitives, tasks)
+	if err != nil {
+		w.completeTaskBatch(tasks, err)
+		w.releaseJournalBatch(batch)
+		return
+	}
+	batch.primitives = primitives
+	future, err := w.executor.submitJournaled(context.Background(), primitives)
+	if err != nil {
+		w.completeTaskBatch(tasks, fmt.Errorf("benchmark: append journal batch: %w", err))
+		w.releaseJournalBatch(batch)
+		return
+	}
+
+	batch.future = future
+	w.inFlight = append(w.inFlight, batch)
+	w.applyReadyJournalBatches()
+	if len(w.inFlight) >= w.journalPipelineDepth {
+		w.waitAndApplyJournalHead()
+	}
+}
+
+func (w *engineWorker) collectTaskBatch(dst []taskRequest, first taskRequest) []taskRequest {
+	tasks := dst[:0]
+	tasks = append(tasks, first)
+	if w.groupCommitSize <= 1 || w.maxGroupDuration <= 0 {
+		for len(tasks) < w.groupCommitSize {
+			next, status := w.taskRing.TryDequeue()
+			switch status {
+			case mpsc.DequeueReady:
+				w.signalProducerSpace()
+				tasks = append(tasks, next)
+			case mpsc.DequeuePending:
+				runtime.Gosched()
+			default:
+				return tasks
+			}
+		}
+		return tasks
+	}
+
+	deadline := time.Now().Add(w.maxGroupDuration)
+	for len(tasks) < w.groupCommitSize {
+		next, status := w.taskRing.TryDequeue()
+		switch status {
+		case mpsc.DequeueReady:
+			w.signalProducerSpace()
+			tasks = append(tasks, next)
+		case mpsc.DequeuePending:
+			if !time.Now().Before(deadline) {
+				return tasks
+			}
+			runtime.Gosched()
+		default:
+			if w.closed.Load() {
+				return tasks
+			}
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return tasks
+			}
+			if !w.waitForGroupTask(remaining) {
+				return tasks
+			}
+		}
+	}
+	return tasks
+}
+
+func (w *engineWorker) waitForGroupTask(timeout time.Duration) bool {
+	if w.groupTimer == nil {
+		w.groupTimer = time.NewTimer(timeout)
+	} else {
+		w.groupTimer.Reset(timeout)
+	}
+	notified := w.taskRing.Wait(w.groupTimer.C)
+	if !w.groupTimer.Stop() {
+		select {
+		case <-w.groupTimer.C:
+		default:
+		}
+	}
+	return notified
+}
+
+func (w *engineWorker) prepareTaskBatch(
+	dst []persistencecommand.Command,
+	tasks []taskRequest,
+) ([]persistencecommand.Command, error) {
+	primitives := dst[:0]
+	for i := range tasks {
+		command := tasks[i].command
+		if _, err := w.executor.bookForSymbol(command.Symbol); err != nil {
+			return nil, err
+		}
+		var err error
+		primitives, err = appendCompiledCommand(
+			primitives,
+			command,
+			w.executor.marketNames[command.Symbol],
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return primitives, nil
+}
+
+func (w *engineWorker) applyReadyJournalBatches() {
+	for len(w.inFlight) > 0 {
+		select {
+		case <-w.inFlight[0].future.Done():
+			w.finishJournalHead()
+		default:
+			return
+		}
+	}
+}
+
+func (w *engineWorker) waitAndApplyJournalHead() {
+	if len(w.inFlight) == 0 {
+		return
+	}
+	w.finishJournalHead()
+}
+
+func (w *engineWorker) finishJournalHead() {
+	batch := w.inFlight[0]
+	w.inFlight[0] = journaledTaskBatch{}
+	w.inFlight = w.inFlight[1:]
+	_, err := batch.future.Wait(context.Background())
+	if err != nil {
+		w.completeTaskBatch(
+			batch.tasks,
+			fmt.Errorf("benchmark: wait journal batch: %w", err),
+		)
+	} else {
+		results := batch.results[:len(batch.primitives)]
+		clear(results)
+		for i := range batch.primitives {
+			results[i] = w.executor.applyPrimitive(batch.primitives[i])
+		}
+		w.completeTaskBatchResults(batch.tasks, results)
+	}
+	w.releaseJournalBatch(batch)
+}
+
+func (w *engineWorker) flushJournalPipeline() {
+	for len(w.inFlight) > 0 {
+		w.waitAndApplyJournalHead()
+	}
+}
+
+func (w *engineWorker) completeTaskBatch(tasks []taskRequest, err error) {
+	results := make([]error, len(tasks))
+	for i := range results {
+		results[i] = err
+	}
+	w.completeTaskBatchResults(tasks, results)
+}
+
+func (w *engineWorker) completeTaskBatchResults(tasks []taskRequest, results []error) {
+	completedNS := time.Now().UnixNano()
+	for i := range tasks {
+		pending := tasks[i]
+		if pending.latencySink != nil && pending.scheduledNS > 0 {
+			pending.latencySink.RecordNanos(completedNS - pending.scheduledNS)
+		}
+		notifyTaskCompletion(pending, results[i])
+	}
+}
+
+func (w *engineWorker) acquireJournalBatch() journaledTaskBatch {
+	if count := len(w.freeJournals); count > 0 {
+		batch := w.freeJournals[count-1]
+		w.freeJournals[count-1] = journaledTaskBatch{}
+		w.freeJournals = w.freeJournals[:count-1]
+		return batch
+	}
+	return journaledTaskBatch{
+		tasks:      make([]taskRequest, 0, w.groupCommitSize),
+		primitives: make([]persistencecommand.Command, 0, w.groupCommitSize),
+		results:    make([]error, w.groupCommitSize),
+	}
+}
+
+func (w *engineWorker) releaseJournalBatch(batch journaledTaskBatch) {
+	clear(batch.tasks)
+	clear(batch.primitives)
+	clear(batch.results)
+	batch.tasks = batch.tasks[:0]
+	batch.primitives = batch.primitives[:0]
+	batch.future = nil
+	w.freeJournals = append(w.freeJournals, batch)
 }
 
 func (w *engineWorker) handleBatch(batch batchRequest) {
@@ -800,7 +1068,7 @@ func (w *engineWorker) handleBatch(batch batchRequest) {
 			batch.ctx,
 			assigned,
 			batch.groupSize,
-			2,
+			w.journalPipelineDepth,
 		)
 		return
 	}
@@ -808,6 +1076,10 @@ func (w *engineWorker) handleBatch(batch batchRequest) {
 }
 
 func (w *engineWorker) handleTask(task taskRequest) {
+	if w.journalPipelineEnabled() {
+		w.submitTaskBatch(task)
+		return
+	}
 	if w.executor.journal != nil && w.groupCommitSize > 1 {
 		tasks := append(w.taskBatchBuf[:0], task)
 	drain:
@@ -815,6 +1087,7 @@ func (w *engineWorker) handleTask(task taskRequest) {
 			next, status := w.taskRing.TryDequeue()
 			switch status {
 			case mpsc.DequeueReady:
+				w.signalProducerSpace()
 				tasks = append(tasks, next)
 			case mpsc.DequeuePending:
 				runtime.Gosched()
@@ -847,6 +1120,16 @@ func (w *engineWorker) handleTask(task taskRequest) {
 	notifyTaskCompletion(task, err)
 }
 
+func (w *engineWorker) signalProducerSpace() {
+	if w.producerWaiters.Load() == 0 {
+		return
+	}
+	select {
+	case w.spaceAvailable <- struct{}{}:
+	default:
+	}
+}
+
 func notifyTaskCompletion(task taskRequest, err error) {
 	if task.reply != nil {
 		task.reply.complete(err)
@@ -865,6 +1148,8 @@ type EngineOptions struct {
 	JournalRoot               string
 	JournalEncodeShards       int
 	JournalWriteMode          wal.WriteMode
+	JournalPipelineDepth      int
+	MaxGroupDuration          time.Duration
 	OrderPoolCapacityBySymbol []int
 }
 
@@ -892,6 +1177,16 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 	if options.JournalWriteMode == "" {
 		options.JournalWriteMode = wal.WriteModeAsync
 	}
+	if options.JournalWriteMode != wal.WriteModeAsync &&
+		options.JournalWriteMode != wal.WriteModeInline {
+		return nil, fmt.Errorf("benchmark: unsupported journal write mode %q", options.JournalWriteMode)
+	}
+	if options.JournalPipelineDepth < 1 {
+		options.JournalPipelineDepth = 4
+	}
+	if options.MaxGroupDuration <= 0 {
+		options.MaxGroupDuration = 10 * time.Microsecond
+	}
 	if len(options.OrderPoolCapacityBySymbol) != 0 &&
 		len(options.OrderPoolCapacityBySymbol) != plan.Symbols {
 		return nil, fmt.Errorf(
@@ -913,6 +1208,8 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 			plan.Symbols,
 			options.RingBufferSize,
 			options.GroupCommitSize,
+			options.JournalPipelineDepth,
+			options.MaxGroupDuration,
 			options.OrderPoolCapacityBySymbol,
 			options.JournalEncodeShards,
 			options.JournalWriteMode,
@@ -922,10 +1219,17 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 	if options.Journaling {
 		for _, worker := range engine.workers {
 			if err := worker.executor.enableJournaling(options.JournalRoot); err != nil {
-				engine.Close()
+				for _, initialized := range engine.workers {
+					if initialized.executor.journal != nil {
+						_ = initialized.executor.journal.Close()
+					}
+				}
 				return nil, fmt.Errorf("benchmark: enable worker journal: %w", err)
 			}
 		}
+	}
+	for _, worker := range engine.workers {
+		worker.start()
 	}
 	return engine, nil
 }
@@ -945,11 +1249,15 @@ func defaultJournalEncodeShards(workers int) int {
 	return shards
 }
 
-func journalWriteModeForFamily(family Family) wal.WriteMode {
-	if family == FamilyLatencyJournaling {
-		return wal.WriteModeInline
-	}
+func journalWriteModeForFamily(_ Family) wal.WriteMode {
 	return wal.WriteModeAsync
+}
+
+func configuredJournalWriteMode(scenario Scenario) wal.WriteMode {
+	if scenario.Performance.JournalWriteMode != "" {
+		return wal.WriteMode(scenario.Performance.JournalWriteMode)
+	}
+	return journalWriteModeForFamily(scenario.Family)
 }
 
 // recommendedOrderPoolCapacities tracks the maximum simultaneously live GTC
@@ -1120,7 +1428,6 @@ func (e *Engine) SubmitMeasured(
 }
 
 func (e *Engine) enqueueTask(ctx context.Context, worker *engineWorker, request taskRequest) error {
-	maxProcs := runtime.GOMAXPROCS(0)
 	spins := 0
 	for {
 		if worker.closed.Load() {
@@ -1129,18 +1436,40 @@ func (e *Engine) enqueueTask(ctx context.Context, worker *engineWorker, request 
 		if worker.taskRing.TryEnqueue(request) {
 			return nil
 		}
-		if ctx.Done() != nil {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
 		}
-		if maxProcs > 1 && spins < 256 {
+		if spins < worker.enqueueSpins {
 			spins++
 			continue
 		}
-		runtime.Gosched()
+
+		worker.producerWaiters.Add(1)
+		for {
+			if worker.closed.Load() {
+				worker.producerWaiters.Add(^uint32(0))
+				return fmt.Errorf("benchmark: engine is closed")
+			}
+			if worker.taskRing.TryEnqueue(request) {
+				worker.producerWaiters.Add(^uint32(0))
+				if worker.producerWaiters.Load() > 0 &&
+					worker.taskRing.Len() < worker.taskRing.Capacity() {
+					worker.signalProducerSpace()
+				}
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				worker.producerWaiters.Add(^uint32(0))
+				return ctx.Err()
+			case <-worker.spaceAvailable:
+			case <-worker.done:
+				worker.producerWaiters.Add(^uint32(0))
+				return fmt.Errorf("benchmark: engine is closed")
+			}
+		}
 	}
 }
 
@@ -1203,6 +1532,70 @@ func (e *Engine) JournalIndexes() ([]uint64, error) {
 		indexes = append(indexes, index)
 	}
 	return indexes, nil
+}
+
+type JournalMetrics struct {
+	Batches                uint64 `json:"batches"`
+	Records                uint64 `json:"records"`
+	Requests               uint64 `json:"requests"`
+	CoalescedRequests      uint64 `json:"coalesced_requests"`
+	PayloadBytes           uint64 `json:"payload_bytes"`
+	PhysicalWriteBytes     uint64 `json:"physical_write_bytes"`
+	WriteCalls             uint64 `json:"write_calls"`
+	WriteDurationNS        uint64 `json:"write_duration_ns"`
+	WriteMaxNS             uint64 `json:"write_max_ns"`
+	SyncCalls              uint64 `json:"sync_calls"`
+	SyncDurationNS         uint64 `json:"sync_duration_ns"`
+	SyncMaxNS              uint64 `json:"sync_max_ns"`
+	SlowSync1ms            uint64 `json:"slow_sync_1ms"`
+	SlowSync10ms           uint64 `json:"slow_sync_10ms"`
+	QueueDepth             uint64 `json:"queue_depth"`
+	MaxQueueDepth          uint64 `json:"max_queue_depth"`
+	ProducerWaitCount      uint64 `json:"producer_wait_count"`
+	ProducerWaitDurationNS uint64 `json:"producer_wait_duration_ns"`
+}
+
+// JournalMetrics returns aggregate WAL writer, sync, queue, and backpressure metrics.
+func (e *Engine) JournalMetrics() JournalMetrics {
+	var total JournalMetrics
+	for _, worker := range e.workers {
+		if worker.executor.journal == nil {
+			continue
+		}
+		stats := worker.executor.journal.DetailedStats()
+		total.Batches += stats.Batches
+		total.Records += stats.Records
+		total.Requests += stats.Requests
+		total.CoalescedRequests += stats.CoalescedRequests
+		total.PayloadBytes += stats.PayloadBytes
+		total.PhysicalWriteBytes += stats.PhysicalWriteBytes
+		total.WriteCalls += stats.WriteCalls
+		total.WriteDurationNS += stats.WriteDurationNS
+		total.WriteMaxNS = maxUint64(total.WriteMaxNS, stats.WriteMaxNS)
+		total.SyncCalls += stats.SyncCalls
+		total.SyncDurationNS += stats.SyncDurationNS
+		total.SyncMaxNS = maxUint64(total.SyncMaxNS, stats.SyncMaxNS)
+		total.SlowSync1ms += stats.SlowSync1ms
+		total.SlowSync10ms += stats.SlowSync10ms
+		total.QueueDepth += stats.QueueDepth
+		total.MaxQueueDepth = maxUint64(total.MaxQueueDepth, stats.MaxQueueDepth)
+		total.ProducerWaitCount += stats.ProducerWaitCount
+		total.ProducerWaitDurationNS += stats.ProducerWaitDurationNS
+	}
+	return total
+}
+
+// JournalStats returns aggregate durable WAL writer batches and records.
+func (e *Engine) JournalStats() (batches, records uint64) {
+	metrics := e.JournalMetrics()
+	return metrics.Batches, metrics.Records
+}
+
+func maxUint64(left, right uint64) uint64 {
+	if left > right {
+		return left
+	}
+	return right
 }
 
 func (e *Engine) ReplayJournalsFrom(paths []string, indexes []uint64) error {

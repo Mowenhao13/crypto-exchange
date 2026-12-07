@@ -21,9 +21,18 @@ type mpscOrderOpOutput struct {
 
 // TestEngineSubmitSyncMPSCIsLinearizable verifies the MPSC ring-buffer data
 // plane under concurrent producers targeting a single matching worker.
-// Linearization point: slot reservation order in the MPSC ring followed by
-// single-writer orderbook execution prior to syncReply.complete.
+// Linearization point: MPSC slot reservation order followed by single-writer
+// orderbook execution. Journaled mode additionally requires WAL durability
+// before the same FIFO apply and completion.
 func TestEngineSubmitSyncMPSCIsLinearizable(t *testing.T) {
+	testEngineSubmitSyncLinearizable(t, false)
+}
+
+func TestEngineSubmitSyncMPSCJournalPipelineIsLinearizable(t *testing.T) {
+	testEngineSubmitSyncLinearizable(t, true)
+}
+
+func testEngineSubmitSyncLinearizable(t *testing.T, journaling bool) {
 	const orderCount = 12
 
 	plan := DataPlan{
@@ -37,11 +46,20 @@ func TestEngineSubmitSyncMPSCIsLinearizable(t *testing.T) {
 		PreFillMode:            PreFillOrders,
 		ExpectedOrderBookDepth: 32,
 	}
-	eng, err := NewEngine(plan, EngineOptions{
+	options := EngineOptions{
 		MatchingEngines:           1,
 		RingBufferSize:            64,
 		OrderPoolCapacityBySymbol: []int{orderCount * 2},
-	})
+	}
+	if journaling {
+		options.GroupCommitSize = 4
+		options.Journaling = true
+		options.JournalRoot = t.TempDir()
+		options.JournalWriteMode = "async"
+		options.JournalPipelineDepth = 4
+		options.MaxGroupDuration = 10 * time.Microsecond
+	}
+	eng, err := NewEngine(plan, options)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -63,6 +63,8 @@ type PerformanceConfig struct {
 	L2RefreshDepth          int           `json:"l2_refresh_depth"`
 	WaitStrategy            WaitStrategy  `json:"wait_strategy"`
 	OrderBookImplementation string        `json:"order_book_implementation"`
+	JournalWriteMode        string        `json:"journal_write_mode,omitempty"`
+	JournalPipelineDepth    int           `json:"journal_pipeline_depth,omitempty"`
 }
 
 func BasePerformanceConfig() PerformanceConfig {
@@ -76,6 +78,8 @@ func BasePerformanceConfig() PerformanceConfig {
 		L2RefreshDepth:          8,
 		WaitStrategy:            WaitBlocking,
 		OrderBookImplementation: "naive",
+		JournalWriteMode:        "async",
+		JournalPipelineDepth:    4,
 	}
 }
 

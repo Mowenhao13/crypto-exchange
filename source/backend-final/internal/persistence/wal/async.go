@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync/atomic"
+	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
 )
@@ -21,8 +22,9 @@ const (
 // slice must not be modified after AppendBatch accepts the batch. Release, when
 // non-nil, is called exactly once after the batch reaches a terminal state.
 type Batch struct {
-	Payloads [][]byte
-	Release  func(error)
+	Payloads    [][]byte
+	Release     func(error)
+	SkipIndexes bool
 }
 
 // AppendFuture completes only after the batch is durable or permanently fails.
@@ -75,11 +77,12 @@ func (f *AppendFuture) complete(indexes []uint64, err error) {
 }
 
 type walWriteRequest struct {
-	close    bool
-	payloads [][]byte
-	future   *AppendFuture
-	records  int
-	bytes    int64
+	close       bool
+	skipIndexes bool
+	payloads    [][]byte
+	future      *AppendFuture
+	records     int
+	bytes       int64
 }
 
 // Append submits one payload and returns a durability future.
@@ -112,10 +115,11 @@ func (l *Log) AppendBatch(ctx context.Context, batch Batch) (*AppendFuture, erro
 
 	future := newAppendFuture(batch.Release)
 	request := walWriteRequest{
-		payloads: batch.Payloads,
-		future:   future,
-		records:  len(batch.Payloads),
-		bytes:    payloadBytes,
+		skipIndexes: batch.SkipIndexes,
+		payloads:    batch.Payloads,
+		future:      future,
+		records:     len(batch.Payloads),
+		bytes:       payloadBytes,
 	}
 	if l.opt.WriteMode == WriteModeInline {
 		return l.appendBatchInline(ctx, request)
@@ -157,9 +161,8 @@ func (l *Log) appendBatchInline(ctx context.Context, request walWriteRequest) (*
 
 	indexes, err := l.commitWriteGroup([]walWriteRequest{request})
 	if err == nil {
-		request.future.complete(indexes[0], nil)
-		atomic.AddUint64(&l.batches, 1)
-		atomic.AddUint64(&l.records, uint64(request.records))
+		l.recordCommittedGroup([]walWriteRequest{request})
+		request.future.complete(firstIndexes(indexes), nil)
 	} else {
 		request.future.complete(nil, err)
 		go l.fail(err)
@@ -206,18 +209,59 @@ func (l *Log) Stats() (batches, records uint64) {
 	return atomic.LoadUint64(&l.batches), atomic.LoadUint64(&l.records)
 }
 
+// DetailedStats returns writer, sync, queue, and backpressure telemetry.
+func (l *Log) DetailedStats() DetailedStats {
+	return DetailedStats{
+		Batches:                atomic.LoadUint64(&l.batches),
+		Records:                atomic.LoadUint64(&l.records),
+		Requests:               atomic.LoadUint64(&l.requestsTotal),
+		CoalescedRequests:      atomic.LoadUint64(&l.coalescedRequests),
+		PayloadBytes:           atomic.LoadUint64(&l.payloadBytes),
+		PhysicalWriteBytes:     atomic.LoadUint64(&l.physicalWriteBytes),
+		WriteCalls:             atomic.LoadUint64(&l.writeCalls),
+		WriteDurationNS:        atomic.LoadUint64(&l.writeDurationNS),
+		WriteMaxNS:             atomic.LoadUint64(&l.writeMaxNS),
+		SyncCalls:              atomic.LoadUint64(&l.syncCalls),
+		SyncDurationNS:         atomic.LoadUint64(&l.syncDurationNS),
+		SyncMaxNS:              atomic.LoadUint64(&l.syncMaxNS),
+		SlowSync1ms:            atomic.LoadUint64(&l.slowSync1ms),
+		SlowSync10ms:           atomic.LoadUint64(&l.slowSync10ms),
+		QueueDepth:             l.requests.Len(),
+		MaxQueueDepth:          atomic.LoadUint64(&l.maxQueueDepth),
+		ProducerWaitCount:      atomic.LoadUint64(&l.producerWaitCount),
+		ProducerWaitDurationNS: atomic.LoadUint64(&l.producerWaitDurationNS),
+	}
+}
+
 func (l *Log) enqueue(ctx context.Context, request walWriteRequest) error {
+	var waitStarted time.Time
+	finishWait := func() {
+		if waitStarted.IsZero() {
+			return
+		}
+		atomic.AddUint64(&l.producerWaitDurationNS, uint64(time.Since(waitStarted)))
+		waitStarted = time.Time{}
+	}
 	for {
 		if l.requests.TryEnqueue(request) {
+			updateAtomicMax(&l.maxQueueDepth, l.requests.Len())
+			finishWait()
 			return nil
+		}
+		if waitStarted.IsZero() {
+			waitStarted = time.Now()
+			atomic.AddUint64(&l.producerWaitCount, 1)
 		}
 		select {
 		case <-ctx.Done():
+			finishWait()
 			return ctx.Err()
 		case <-l.spaceAvailable:
 		case <-l.failed:
+			finishWait()
 			return l.failedError()
 		case <-l.done:
+			finishWait()
 			return ErrClosed
 		}
 	}
@@ -259,11 +303,14 @@ func (l *Log) run() {
 				l.fail(err)
 				return
 			}
+			l.recordCommittedGroup(group)
 			for i := range group {
-				group[i].future.complete(indexes[i], nil)
+				var batchIndexes []uint64
+				if indexes != nil {
+					batchIndexes = indexes[i]
+				}
+				group[i].future.complete(batchIndexes, nil)
 			}
-			atomic.AddUint64(&l.batches, 1)
-			atomic.AddUint64(&l.records, uint64(recordCount(group)))
 		}
 		if closeAfter {
 			l.shutdown()
@@ -357,15 +404,25 @@ func (l *Log) commitWriteGroup(group []walWriteRequest) ([][]uint64, error) {
 		return nil, ErrIndexExhausted
 	}
 
-	indexes := make([][]uint64, len(group))
+	var indexes [][]uint64
+	for i := range group {
+		if group[i].skipIndexes {
+			continue
+		}
+		if indexes == nil {
+			indexes = make([][]uint64, len(group))
+		}
+		indexes[i] = make([]uint64, group[i].records)
+	}
 	newCheckpoints := make([]checkpoint, 0, totalRecords/checkpointInterval+1)
 	l.writeBuf = l.writeBuf[:0]
 	recordOffset := 0
 	for i := range group {
-		indexes[i] = make([]uint64, group[i].records)
 		for j, payload := range group[i].payloads {
 			index := l.nextIndex + uint64(recordOffset)
-			indexes[i][j] = index
+			if indexes != nil && indexes[i] != nil {
+				indexes[i][j] = index
+			}
 			recordOffset++
 
 			frameSize := int64(recordHeaderSize) + int64(len(payload))
@@ -400,7 +457,7 @@ func (l *Log) commitWriteGroup(group []walWriteRequest) ([][]uint64, error) {
 		l.writeErr = err
 		return nil, err
 	}
-	if err := l.opt.syncFile(l.current); err != nil {
+	if err := l.syncCurrent(); err != nil {
 		l.writeErr = fmt.Errorf("wal: sync: %w", err)
 		return nil, l.writeErr
 	}
@@ -416,6 +473,13 @@ func recordCount(group []walWriteRequest) int {
 		total += group[i].records
 	}
 	return total
+}
+
+func firstIndexes(indexes [][]uint64) []uint64 {
+	if len(indexes) == 0 {
+		return nil
+	}
+	return indexes[0]
 }
 
 func (l *Log) fail(err error) {
@@ -477,7 +541,7 @@ func (l *Log) finish(runErr error) {
 		result = l.writeErr
 	}
 	if result == nil && l.current != nil {
-		if err := l.opt.syncFile(l.current); err != nil {
+		if err := l.syncCurrent(); err != nil {
 			result = fmt.Errorf("wal: final sync: %w", err)
 			l.writeErr = result
 		}

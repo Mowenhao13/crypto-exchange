@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"slices"
 )
 
 const (
@@ -34,7 +35,9 @@ func appendRecord(dst []byte, index uint64, timestamp int64, payload []byte) ([]
 	}
 
 	start := len(dst)
-	dst = append(dst, make([]byte, int(recordHeaderSize)+len(payload))...)
+	size := int(recordHeaderSize) + len(payload)
+	dst = slices.Grow(dst, size)
+	dst = dst[:start+size]
 	frame := dst[start:]
 	binary.LittleEndian.PutUint32(frame[0:4], recordMagic)
 	binary.LittleEndian.PutUint16(frame[4:6], recordVersion)

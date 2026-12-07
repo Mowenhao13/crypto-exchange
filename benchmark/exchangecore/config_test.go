@@ -88,7 +88,10 @@ func TestSmokeScalePreservesScenarioShape(t *testing.T) {
 
 func TestPerformancePresets(t *testing.T) {
 	latency := LatencyPerformanceConfig()
-	if latency.RingBufferSize != 2048 || latency.WaitStrategy != WaitBusySpin {
+	if latency.RingBufferSize != 2048 ||
+		latency.WaitStrategy != WaitBusySpin ||
+		latency.JournalWriteMode != "async" ||
+		latency.JournalPipelineDepth != 4 {
 		t.Fatalf("latency preset = %+v", latency)
 	}
 	throughput := ThroughputPerformanceConfig()
