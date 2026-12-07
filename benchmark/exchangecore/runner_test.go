@@ -51,3 +51,26 @@ func TestRunScheduledCycleUsesTrackedCompletionsAndShardedHistograms(t *testing.
 		t.Fatal("state hash is zero")
 	}
 }
+
+func TestShouldYieldLatencyPacing(t *testing.T) {
+	for _, test := range []struct {
+		interval int
+		index    int
+		want     bool
+	}{
+		{interval: 0, index: 8, want: false},
+		{interval: 8, index: 0, want: false},
+		{interval: 8, index: 8, want: true},
+		{interval: 8, index: 9, want: false},
+	} {
+		if got := shouldYieldLatencyPacing(test.interval, test.index); got != test.want {
+			t.Fatalf(
+				"interval=%d index=%d got=%v want=%v",
+				test.interval,
+				test.index,
+				got,
+				test.want,
+			)
+		}
+	}
+}

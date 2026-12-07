@@ -203,3 +203,32 @@ func TestJournaledPipelineProducesSameStateAsInMemoryExecution(t *testing.T) {
 		t.Fatalf("journaled hash=%d in-memory hash=%d", journaledHash, inMemoryHash)
 	}
 }
+
+func TestWorkerIdleSpinLimitOverride(t *testing.T) {
+	previous := runtime.GOMAXPROCS(4)
+	t.Cleanup(func() {
+		runtime.GOMAXPROCS(previous)
+	})
+
+	for _, test := range []struct {
+		override int
+		want     int
+	}{
+		{override: 1_024, want: 1_024},
+		{override: 0, want: 0},
+	} {
+		engine, err := NewEngine(DataPlan{Symbols: 1}, EngineOptions{
+			MatchingEngines:     1,
+			RingBufferSize:      8,
+			WorkerIdleSpinLimit: test.override,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := engine.workers[0].idleSpinLimit; got != test.want {
+			engine.Close()
+			t.Fatalf("override=%d idle spin=%d, want %d", test.override, got, test.want)
+		}
+		engine.Close()
+	}
+}

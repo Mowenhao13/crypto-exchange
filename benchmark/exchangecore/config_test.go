@@ -103,3 +103,39 @@ func TestPerformancePresets(t *testing.T) {
 		t.Fatalf("throughput preset = %+v", throughput)
 	}
 }
+
+func TestLatencyScenarioSchedulingPolicies(t *testing.T) {
+	for _, test := range []struct {
+		id         string
+		yieldEvery int
+		idleSpin   int
+	}{
+		{"latency_journaling_margin", 0, 1_024},
+		{"latency_journaling_exchange", 0, 1_024},
+		{"latency_journaling_multi_symbol_medium", 8, 0},
+		{"latency_margin", 0, 1_024},
+		{"latency_multi_symbol_medium", 8, 0},
+		{"hiccup_margin", 0, 1_024},
+	} {
+		scenario, ok := FindScenario(test.id)
+		if !ok {
+			t.Fatalf("scenario %q not found", test.id)
+		}
+		if got := scenario.Performance.LatencyPacingYieldEvery; got != test.yieldEvery {
+			t.Fatalf(
+				"scenario %s yield every=%d, want %d",
+				test.id,
+				got,
+				test.yieldEvery,
+			)
+		}
+		if got := scenario.Performance.WorkerIdleSpinLimit; got != test.idleSpin {
+			t.Fatalf(
+				"scenario %s idle spin=%d, want %d",
+				test.id,
+				got,
+				test.idleSpin,
+			)
+		}
+	}
+}

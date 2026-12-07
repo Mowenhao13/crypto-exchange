@@ -255,7 +255,7 @@ func runScheduledCycle(
 	for index, command := range workload.Benchmark {
 		waitForLatencyDeadline(
 			planned,
-			index > 0 && index%latencyPacingYieldInterval == 0,
+			shouldYieldLatencyPacing(scenario.Performance.LatencyPacingYieldEvery, index),
 		)
 		scheduledNS := planned.UnixNano()
 		command.Timestamp = scheduledNS
@@ -298,7 +298,9 @@ func runScheduledCycle(
 	}, nil
 }
 
-const latencyPacingYieldInterval = 8
+func shouldYieldLatencyPacing(interval, index int) bool {
+	return interval > 0 && index > 0 && index%interval == 0
+}
 
 func waitForLatencyDeadline(planned time.Time, yield bool) {
 	yielded := false
@@ -526,7 +528,7 @@ func runScheduleWithSink(
 	for index, command := range workload.Benchmark {
 		waitForLatencyDeadline(
 			planned,
-			index > 0 && index%latencyPacingYieldInterval == 0,
+			shouldYieldLatencyPacing(scenario.Performance.LatencyPacingYieldEvery, index),
 		)
 		scheduledNS := planned.UnixNano()
 		command.Timestamp = scheduledNS
@@ -587,6 +589,7 @@ func newPreparedEngine(
 		JournalPipelineDepth:      scenario.Performance.JournalPipelineDepth,
 		JournalBurstGroupSize:     scenario.Performance.JournalBurstGroupSize,
 		MaxGroupDuration:          scenario.Performance.MaxGroupDuration,
+		WorkerIdleSpinLimit:       scenario.Performance.WorkerIdleSpinLimit,
 		OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 	})
 	if err != nil {

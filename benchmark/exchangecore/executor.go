@@ -748,6 +748,7 @@ func newEngineWorker(
 	burstGroupSize int,
 	journalPipelineDepth int,
 	maxGroupDuration time.Duration,
+	idleSpinLimitOverride int,
 	orderPoolCapacities []int,
 	encodeShards int,
 	journalMode wal.WriteMode,
@@ -757,13 +758,13 @@ func newEngineWorker(
 	if procs > 1 {
 		enqueueSpins = 32
 	}
-	idleSpinLimit := 4096
+	idleSpinLimit := 0
 	if procs <= 1 {
 		idleSpinLimit = 8
+	} else if idleSpinLimitOverride > 0 {
+		idleSpinLimit = idleSpinLimitOverride
 	} else if workers >= procs {
 		idleSpinLimit = 1024
-	} else {
-		idleSpinLimit = 0
 	}
 	worker := &engineWorker{
 		id:                   id,
@@ -1231,6 +1232,7 @@ type EngineOptions struct {
 	JournalPipelineDepth      int
 	JournalBurstGroupSize     int
 	MaxGroupDuration          time.Duration
+	WorkerIdleSpinLimit       int
 	OrderPoolCapacityBySymbol []int
 }
 
@@ -1295,6 +1297,7 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 			options.JournalBurstGroupSize,
 			options.JournalPipelineDepth,
 			options.MaxGroupDuration,
+			options.WorkerIdleSpinLimit,
 			options.OrderPoolCapacityBySymbol,
 			options.JournalEncodeShards,
 			options.JournalWriteMode,
