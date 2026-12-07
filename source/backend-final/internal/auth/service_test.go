@@ -47,7 +47,13 @@ func TestLoginIssuesSessionAndRejectsFrozenUser(t *testing.T) {
 		!principal.HasPermission(PermissionAPIKeyManage) {
 		t.Fatalf("session permissions: %+v", principal.Permissions)
 	}
-	tampered := result.Session.AccessToken[:len(result.Session.AccessToken)-1] + "x"
+	tamperedBytes := []byte(result.Session.AccessToken)
+	if tamperedBytes[0] == 'a' {
+		tamperedBytes[0] = 'b'
+	} else {
+		tamperedBytes[0] = 'a'
+	}
+	tampered := string(tamperedBytes)
 	if _, err := service.AuthenticateSession(ctx, tampered); !errors.Is(err, ErrInvalidCredential) {
 		t.Fatalf("tampered session error = %v", err)
 	}

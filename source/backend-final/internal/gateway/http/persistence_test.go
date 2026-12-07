@@ -123,6 +123,92 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	}
 }
 
+func TestShadowSnapshotPublishesAndRecoversBundle(t *testing.T) {
+	t.Setenv("EXCHANGE_SHADOW_SNAPSHOT", "true")
+	dataDir := t.TempDir()
+	ex := newPersistedTestExchangeAtWithInterval(t, dataDir, "off", "20ms")
+
+	e := echo.New()
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 2,
+		"Price": 9000,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place order status %d body %s", response.Code, response.Body.String())
+	}
+
+	bundlePath := filepath.Join(dataDir, "snapshots", "exchange.bundle")
+	manifestPath := snapshotstore.ManifestPath(bundlePath)
+	waitFor(t, func() bool {
+		manifest, err := snapshotstore.ReadManifest(manifestPath)
+		return err == nil && manifest.WALIndex >= 1
+	})
+	if err := ex.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := newPersistedTestExchangeAtWithInterval(t, dataDir, "off", "20ms")
+	defer reopened.Close()
+	if got := reopened.orderbooks[MarketETH].ActiveOrderCount(); got != 1 {
+		t.Fatalf("recovered active orders=%d", got)
+	}
+}
+
+func TestExternalShadowManifestTruncatesWAL(t *testing.T) {
+	walDir := t.TempDir()
+	journal, err := command.Open(walDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	cmd := command.Command{
+		Kind:         command.KindPlaceLimit,
+		Market:       string(MarketETH),
+		OrderID:      1,
+		UserID:       1,
+		Size:         1,
+		Price:        100,
+		Bid:          true,
+		Timestamp:    1,
+		QuantityUnit: engine.QuantityUnitBase,
+		TimeInForce:  engine.TimeInForceGTC,
+	}
+	future, err := journal.Append(context.Background(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := future.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	bundlePath := filepath.Join(t.TempDir(), "external.bundle")
+	if err := snapshotstore.WriteManifest(
+		snapshotstore.ManifestPath(bundlePath),
+		snapshotstore.NewManifest(1, 1, 0, 1),
+	); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go runShadowManifestTruncator(ctx, journal, bundlePath)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		base, err := journal.BaseIndex()
+		if err == nil && base >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("external manifest did not advance WAL base")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestExchangeUsesSequencerAssignedTimestampInWAL(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	e := echo.New()

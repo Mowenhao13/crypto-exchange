@@ -221,3 +221,21 @@ func (s *OrderIDSequencer) Observe(id OrderID) error {
 	}
 	return nil
 }
+
+// HighWatermark returns the highest locally allocated/observed ID component at
+// the current millisecond and sequence. It is a startup/recovery value, not a
+// hot-path allocator.
+func (s *OrderIDSequencer) HighWatermark() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastUnixMilli == 0 {
+		return 0
+	}
+	relativeMillis := s.lastUnixMilli - OrderIDEpochMillis
+	if relativeMillis <= 0 || relativeMillis > orderIDTimestampMask {
+		return 0
+	}
+	return uint64(relativeMillis)<<orderIDTimestampShift |
+		uint64(s.nodeID)<<orderIDNodeShift |
+		uint64(s.sequence)
+}

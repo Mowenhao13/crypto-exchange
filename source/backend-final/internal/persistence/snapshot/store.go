@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -53,34 +54,21 @@ func (s *Store) Path() string {
 }
 
 func (s *Store) Write(snapshot Snapshot) error {
-	frame, err := encodeSnapshot(snapshot)
-	if err != nil {
+	book := engine.NewOrderbookWithTradeHistory(false)
+	if err := book.RestoreValidated(snapshot.Book); err != nil {
 		return err
 	}
-
-	tempPath := s.path + ".tmp"
-	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("snapshot: create temp file: %w", err)
-	}
-	if err := writeFull(file, frame); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("snapshot: write temp file: %w", err)
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("snapshot: sync temp file: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("snapshot: close temp file: %w", err)
-	}
-	if err := os.Rename(tempPath, s.path); err != nil {
-		return fmt.Errorf("snapshot: publish file: %w", err)
-	}
-	if err := syncDirectory(s.dir); err != nil {
-		return err
-	}
-	return nil
+	_, err := s.WriteBookStream(
+		context.Background(),
+		BookSource{
+			Market:    snapshot.Market,
+			WALIndex:  snapshot.WALIndex,
+			Timestamp: snapshot.Timestamp,
+			Book:      book,
+		},
+		StreamOptions{Validated: true},
+	)
+	return err
 }
 
 func (s *Store) Close() error {
@@ -93,18 +81,25 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) Load() (Snapshot, error) {
-	frame, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return Snapshot{}, ErrNoSnapshot
-	}
+	book := engine.NewOrderbookWithTradeHistory(false)
+	header, _, err := s.RestoreStream(
+		context.Background(),
+		"",
+		book,
+		StreamOptions{Validated: true},
+	)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("snapshot: read file: %w", err)
-	}
-	snapshot, err := decodeSnapshot(frame)
-	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Snapshot{}, ErrNoSnapshot
+		}
 		return Snapshot{}, err
 	}
-	return snapshot, nil
+	return Snapshot{
+		Market:    header.Market,
+		WALIndex:  header.WALIndex,
+		Timestamp: header.Timestamp,
+		Book:      book.Snapshot(),
+	}, nil
 }
 
 func writeFull(file *os.File, data []byte) error {

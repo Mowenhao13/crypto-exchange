@@ -120,15 +120,16 @@ type HiccupOperationReport struct {
 }
 
 type PersistenceIteration struct {
-	Iteration         int     `json:"iteration"`
-	SnapshotBytes     int64   `json:"snapshot_bytes"`
-	WriteDurationNS   int64   `json:"write_duration_ns"`
-	LoadDurationNS    int64   `json:"load_duration_ns"`
-	RestoreDurationNS int64   `json:"restore_duration_ns"`
-	OriginalMPS       float64 `json:"original_million_per_sec"`
-	RestoredMPS       float64 `json:"restored_million_per_sec"`
-	RestoredRatio     float64 `json:"restored_ratio"`
-	StateHash         uint64  `json:"state_hash"`
+	Iteration             int     `json:"iteration"`
+	SnapshotBytes         int64   `json:"snapshot_bytes"`
+	WriteDurationNS       int64   `json:"write_duration_ns"`
+	LoadDurationNS        int64   `json:"load_duration_ns"`
+	RestoreDurationNS     int64   `json:"restore_duration_ns"`
+	LoadRestoreDurationNS int64   `json:"load_restore_duration_ns,omitempty"`
+	OriginalMPS           float64 `json:"original_million_per_sec"`
+	RestoredMPS           float64 `json:"restored_million_per_sec"`
+	RestoredRatio         float64 `json:"restored_ratio"`
+	StateHash             uint64  `json:"state_hash"`
 }
 
 type PersistenceReport struct {

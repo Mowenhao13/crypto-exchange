@@ -247,10 +247,16 @@ func printResult(result exchangecore.Result, path string) {
 	}
 	if result.Persistence != nil {
 		for _, iteration := range result.Persistence.Iterations {
+			loadRestore := iteration.LoadDurationNS + iteration.RestoreDurationNS
+			if iteration.LoadRestoreDurationNS > 0 {
+				loadRestore = iteration.LoadRestoreDurationNS
+			}
 			fmt.Printf(
-				"  persistence iter=%d bytes=%d original=%.3fM/s restored=%.3fM/s ratio=%.2f\n",
+				"  persistence iter=%d bytes=%d write=%.3fms load_restore=%.3fms original=%.3fM/s restored=%.3fM/s ratio=%.2f\n",
 				iteration.Iteration,
 				iteration.SnapshotBytes,
+				float64(iteration.WriteDurationNS)/1e6,
+				float64(loadRestore)/1e6,
 				iteration.OriginalMPS,
 				iteration.RestoredMPS,
 				iteration.RestoredRatio,
