@@ -33,12 +33,23 @@ func main() {
 	hiccupCycles := flag.Int("hiccup-cycles", 0, "override hiccup cycle count")
 	gomaxprocs := flag.Int("gomaxprocs", runtime.GOMAXPROCS(0), "Go scheduler P count")
 	gogc := flag.Int("gogc", 100, "GOGC percentage")
+	journalWriteMode := flag.String("journal-write-mode", "", "override journal mode: inline or async")
+	journalPipelineDepth := flag.Int("journal-pipeline-depth", 0, "override async journal in-flight depth")
+	journalMaxGroupDuration := flag.Duration("journal-max-group-duration", 0, "override maximum journal batch wait")
 	cpuProfile := flag.String("cpuprofile", "", "write CPU profile")
 	memProfile := flag.String("memprofile", "", "write heap profile after all scenarios")
 	flag.Parse()
 
-	if *gomaxprocs < 1 || *gogc < -1 {
-		fmt.Fprintf(os.Stderr, "gomaxprocs must be positive and gogc must be >= -1\n")
+	writeMode := strings.ToLower(strings.TrimSpace(*journalWriteMode))
+	if writeMode != "" && writeMode != "inline" && writeMode != "async" {
+		fmt.Fprintf(os.Stderr, "journal-write-mode must be inline or async\n")
+		os.Exit(2)
+	}
+	if *gomaxprocs < 1 ||
+		*gogc < -1 ||
+		*journalPipelineDepth < 0 ||
+		*journalMaxGroupDuration < 0 {
+		fmt.Fprintf(os.Stderr, "gomaxprocs must be positive and override values must not be negative\n")
 		os.Exit(2)
 	}
 	runtime.GOMAXPROCS(*gomaxprocs)
@@ -124,6 +135,15 @@ func main() {
 		if *hiccupCycles > 0 {
 			scenario.HiccupCycles = *hiccupCycles
 		}
+		if writeMode != "" {
+			scenario.Performance.JournalWriteMode = writeMode
+		}
+		if *journalPipelineDepth > 0 {
+			scenario.Performance.JournalPipelineDepth = *journalPipelineDepth
+		}
+		if *journalMaxGroupDuration > 0 {
+			scenario.Performance.MaxGroupDuration = *journalMaxGroupDuration
+		}
 		fmt.Printf("running %s family=%s scale=%s ...\n", scenario.ID, scenario.Family, scale)
 		result, err := exchangecore.Run(context.Background(), scenario, exchangecore.RunOptions{
 			Scale: scale,
@@ -206,6 +226,31 @@ func printResult(result exchangecore.Result, path string) {
 				float64(rate.Histogram.P9999NS)/1e6,
 				float64(rate.Histogram.MaxNS)/1e6,
 			)
+			if rate.Journal != nil && rate.Journal.Records > 0 {
+				journal := rate.Journal
+				fmt.Printf(
+					"  journal batches=%d records=%d records_per_batch=%.1f coalesced=%d\n",
+					journal.Batches,
+					journal.Records,
+					float64(journal.Records)/float64(journal.Batches),
+					journal.CoalescedRequests,
+				)
+				fmt.Printf(
+					"  journal sync calls=%d avg=%.3fms max=%.3fms slow_1ms=%d slow_10ms=%d\n",
+					journal.SyncCalls,
+					durationAverageMS(journal.SyncDurationNS, journal.SyncCalls),
+					float64(journal.SyncMaxNS)/1e6,
+					journal.SlowSync1ms,
+					journal.SlowSync10ms,
+				)
+				fmt.Printf(
+					"  journal queue depth=%d max=%d producer_waits=%d producer_wait_avg=%.3fms\n",
+					journal.QueueDepth,
+					journal.MaxQueueDepth,
+					journal.ProducerWaitCount,
+					durationAverageMS(journal.ProducerWaitDurationNS, journal.ProducerWaitCount),
+				)
+			}
 		}
 	}
 	if result.CommandLatency != nil {
@@ -275,6 +320,13 @@ func printResult(result exchangecore.Result, path string) {
 			)
 		}
 	}
+}
+
+func durationAverageMS(total uint64, count uint64) float64 {
+	if count == 0 {
+		return 0
+	}
+	return float64(total) / float64(count) / 1e6
 }
 
 func startCPUProfile(path string) (func(), error) {

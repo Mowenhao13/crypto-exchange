@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
@@ -19,7 +20,7 @@ const (
 	commandFixedSizeV1 = 45
 	commandFixedSizeV2 = 55
 
-	minCommandsPerEncodeShard = 32
+	minCommandsPerEncodeShard = 1024
 	maxPooledEncodeBufferSize = 4 << 20
 )
 
@@ -82,6 +83,9 @@ type BatchOptions struct {
 	// EncodeShards divides a batch into contiguous encoding shards. Payloads are
 	// still appended to the WAL in their original order.
 	EncodeShards int
+	// SkipIndexes avoids allocating per-record indexes when the caller only
+	// needs durability and does not consume AppendFuture.Wait indexes.
+	SkipIndexes bool
 }
 
 func Open(dir string, options wal.Options) (*Journal, error) {
@@ -112,7 +116,8 @@ func (j *Journal) AppendBatch(
 		return nil, err
 	}
 	future, err := j.log.AppendBatch(ctx, wal.Batch{
-		Payloads: payloads,
+		Payloads:    payloads,
+		SkipIndexes: options.SkipIndexes,
 		Release: func(error) {
 			releaseEncodeBuffers(buffers)
 		},
@@ -315,6 +320,15 @@ func (j *Journal) DurableIndex() uint64 {
 	return j.log.DurableIndex()
 }
 
+// Stats returns the number of durable writer batches and records.
+func (j *Journal) Stats() (batches, records uint64) {
+	return j.log.Stats()
+}
+
+func (j *Journal) DetailedStats() wal.DetailedStats {
+	return j.log.DetailedStats()
+}
+
 func (j *Journal) BaseIndex() (uint64, error) {
 	return j.log.BaseIndex()
 }
@@ -479,7 +493,9 @@ func releaseEncodeBuffers(buffers []*[]byte) {
 
 func appendEncode(dst []byte, cmd Command) []byte {
 	start := len(dst)
-	dst = append(dst, make([]byte, encodedSize(cmd))...)
+	size := encodedSize(cmd)
+	dst = slices.Grow(dst, size)
+	dst = dst[:start+size]
 	payload := dst[start:]
 
 	marketLen := len(cmd.Market)
@@ -492,6 +508,8 @@ func appendEncode(dst []byte, cmd Command) []byte {
 	binary.LittleEndian.PutUint64(payload[28:36], math.Float64bits(cmd.Price))
 	if cmd.Bid {
 		payload[36] = 1
+	} else {
+		payload[36] = 0
 	}
 	binary.LittleEndian.PutUint64(payload[37:45], uint64(cmd.Timestamp))
 	payload[45] = byte(cmd.QuantityUnit)

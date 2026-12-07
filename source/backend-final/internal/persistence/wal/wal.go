@@ -117,6 +117,44 @@ type Log struct {
 
 	batches uint64
 	records uint64
+
+	requestsTotal          uint64
+	coalescedRequests      uint64
+	payloadBytes           uint64
+	physicalWriteBytes     uint64
+	writeCalls             uint64
+	writeDurationNS        uint64
+	writeMaxNS             uint64
+	syncCalls              uint64
+	syncDurationNS         uint64
+	syncMaxNS              uint64
+	slowSync1ms            uint64
+	slowSync10ms           uint64
+	maxQueueDepth          uint64
+	producerWaitCount      uint64
+	producerWaitDurationNS uint64
+}
+
+// DetailedStats exposes low-overhead WAL writer and backpressure telemetry.
+type DetailedStats struct {
+	Batches                uint64
+	Records                uint64
+	Requests               uint64
+	CoalescedRequests      uint64
+	PayloadBytes           uint64
+	PhysicalWriteBytes     uint64
+	WriteCalls             uint64
+	WriteDurationNS        uint64
+	WriteMaxNS             uint64
+	SyncCalls              uint64
+	SyncDurationNS         uint64
+	SyncMaxNS              uint64
+	SlowSync1ms            uint64
+	SlowSync10ms           uint64
+	QueueDepth             uint64
+	MaxQueueDepth          uint64
+	ProducerWaitCount      uint64
+	ProducerWaitDurationNS uint64
 }
 
 type checkpoint struct {
@@ -233,9 +271,12 @@ func (l *Log) flushWriteBuffer() error {
 	if len(l.writeBuf) == 0 {
 		return nil
 	}
+	started := time.Now()
 	if err := writeFull(l.current, l.writeBuf); err != nil {
+		l.recordWriteDuration(started)
 		return fmt.Errorf("wal: append: %w", err)
 	}
+	l.recordPhysicalWrite(started, len(l.writeBuf))
 	l.currentSize += int64(len(l.writeBuf))
 	l.writeBuf = l.writeBuf[:0]
 	return nil
@@ -243,7 +284,7 @@ func (l *Log) flushWriteBuffer() error {
 
 func (l *Log) rotate(firstIndex uint64) error {
 	if l.current != nil {
-		if err := l.opt.syncFile(l.current); err != nil {
+		if err := l.syncCurrent(); err != nil {
 			return fmt.Errorf("wal: sync previous segment: %w", err)
 		}
 		if err := l.current.Close(); err != nil {
@@ -267,6 +308,59 @@ func (l *Log) rotate(firstIndex uint64) error {
 	l.currentSize = 0
 	l.currentRecords = 0
 	return nil
+}
+
+func (l *Log) syncCurrent() error {
+	started := time.Now()
+	err := l.opt.syncFile(l.current)
+	duration := uint64(time.Since(started))
+	atomic.AddUint64(&l.syncCalls, 1)
+	atomic.AddUint64(&l.syncDurationNS, duration)
+	updateAtomicMax(&l.syncMaxNS, duration)
+	if duration >= uint64(time.Millisecond) {
+		atomic.AddUint64(&l.slowSync1ms, 1)
+	}
+	if duration >= uint64(10*time.Millisecond) {
+		atomic.AddUint64(&l.slowSync10ms, 1)
+	}
+	return err
+}
+
+func (l *Log) recordWriteDuration(started time.Time) {
+	duration := uint64(time.Since(started))
+	atomic.AddUint64(&l.writeCalls, 1)
+	atomic.AddUint64(&l.writeDurationNS, duration)
+	updateAtomicMax(&l.writeMaxNS, duration)
+}
+
+func (l *Log) recordPhysicalWrite(started time.Time, bytes int) {
+	l.recordWriteDuration(started)
+	atomic.AddUint64(&l.physicalWriteBytes, uint64(bytes))
+}
+
+func (l *Log) recordCommittedGroup(group []walWriteRequest) {
+	atomic.AddUint64(&l.batches, 1)
+	atomic.AddUint64(&l.requestsTotal, uint64(len(group)))
+	if len(group) > 1 {
+		atomic.AddUint64(&l.coalescedRequests, uint64(len(group)-1))
+	}
+	var records uint64
+	var payloadBytes uint64
+	for i := range group {
+		records += uint64(group[i].records)
+		payloadBytes += uint64(group[i].bytes)
+	}
+	atomic.AddUint64(&l.records, records)
+	atomic.AddUint64(&l.payloadBytes, payloadBytes)
+}
+
+func updateAtomicMax(target *uint64, value uint64) {
+	for {
+		current := atomic.LoadUint64(target)
+		if value <= current || atomic.CompareAndSwapUint64(target, current, value) {
+			return
+		}
+	}
 }
 
 // Iterate replays all durable records in index order.

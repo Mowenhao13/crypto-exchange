@@ -274,6 +274,11 @@ func runScheduledCycle(
 	if err != nil {
 		return LatencyRate{}, err
 	}
+	journal := engine.JournalMetrics()
+	var journalMetrics *JournalMetrics
+	if journal.Records > 0 {
+		journalMetrics = &journal
+	}
 	return LatencyRate{
 		TargetTPS:     targetTPS,
 		AchievedTPS:   float64(commandCount) / elapsed.Seconds(),
@@ -282,6 +287,7 @@ func runScheduledCycle(
 		Histogram:     histogram.Snapshot(),
 		StateHash:     hash,
 		CommandErrors: commandErrors,
+		Journal:       journalMetrics,
 	}, nil
 }
 
@@ -524,6 +530,11 @@ func runScheduleWithSink(
 	if err != nil {
 		return LatencyRate{}, err
 	}
+	journal := engine.JournalMetrics()
+	var journalMetrics *JournalMetrics
+	if journal.Records > 0 {
+		journalMetrics = &journal
+	}
 	return LatencyRate{
 		TargetTPS:     targetTPS,
 		AchievedTPS:   float64(commandCount) / elapsed.Seconds(),
@@ -531,6 +542,7 @@ func runScheduleWithSink(
 		DurationNS:    elapsed.Nanoseconds(),
 		StateHash:     hash,
 		CommandErrors: commandErrors,
+		Journal:       journalMetrics,
 	}, nil
 }
 
@@ -560,7 +572,9 @@ func newPreparedEngine(
 		GroupCommitSize:           scenario.Performance.MessagesInGroupLimit,
 		Journaling:                scenario.Plan.Journaling,
 		JournalRoot:               journalRoot,
-		JournalWriteMode:          journalWriteModeForFamily(scenario.Family),
+		JournalWriteMode:          configuredJournalWriteMode(scenario),
+		JournalPipelineDepth:      scenario.Performance.JournalPipelineDepth,
+		MaxGroupDuration:          scenario.Performance.MaxGroupDuration,
 		OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 	})
 	if err != nil {

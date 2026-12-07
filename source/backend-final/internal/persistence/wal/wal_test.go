@@ -256,6 +256,110 @@ func TestWALWriteQueueAppliesContextBackpressure(t *testing.T) {
 	}
 }
 
+func TestWALDetailedStatsTrackSyncAndCoalescing(t *testing.T) {
+	syncStarted := make(chan struct{})
+	allowSync := make(chan struct{})
+	var startOnce sync.Once
+
+	log, err := Open(t.TempDir(), Options{
+		syncFile: func(file *os.File) error {
+			startOnce.Do(func() {
+				close(syncStarted)
+			})
+			<-allowSync
+			return syncData(file)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	futures := make([]*AppendFuture, 0, 3)
+	for _, payload := range []string{"first", "second", "third"} {
+		future, err := log.Append(context.Background(), []byte(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		futures = append(futures, future)
+		if len(futures) == 1 {
+			select {
+			case <-syncStarted:
+			case <-time.After(time.Second):
+				t.Fatal("writer did not start first sync")
+			}
+		}
+	}
+	close(allowSync)
+	for _, future := range futures {
+		if _, err := future.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	stats := log.DetailedStats()
+	if stats.Batches != 2 || stats.Records != 3 || stats.Requests != 3 {
+		t.Fatalf(
+			"batches=%d records=%d requests=%d",
+			stats.Batches,
+			stats.Records,
+			stats.Requests,
+		)
+	}
+	if stats.CoalescedRequests != 1 {
+		t.Fatalf("coalesced requests=%d, want 1", stats.CoalescedRequests)
+	}
+	if stats.SyncCalls < 2 || stats.WriteCalls < 2 {
+		t.Fatalf("sync calls=%d write calls=%d", stats.SyncCalls, stats.WriteCalls)
+	}
+	if stats.MaxQueueDepth < 2 {
+		t.Fatalf("max queue depth=%d, want at least 2", stats.MaxQueueDepth)
+	}
+}
+
+func TestWALSkipIndexesStillPersists(t *testing.T) {
+	dir := t.TempDir()
+	log, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	future, err := log.AppendBatch(context.Background(), Batch{
+		Payloads:    [][]byte{[]byte("payload")},
+		SkipIndexes: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexes, err := future.Wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(indexes) != 0 {
+		t.Fatalf("indexes=%v, want none", indexes)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	count := 0
+	if err := reopened.Iterate(func(record Record) error {
+		count++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("replayed records=%d, want 1", count)
+	}
+}
+
 func TestWALInlineModeUsesFutureWithoutWriterGoroutine(t *testing.T) {
 	log, err := Open(t.TempDir(), Options{WriteMode: WriteModeInline})
 	if err != nil {

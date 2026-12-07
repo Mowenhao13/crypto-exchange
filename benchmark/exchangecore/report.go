@@ -80,6 +80,7 @@ type LatencyRate struct {
 	Histogram     HistogramSnapshot `json:"histogram"`
 	StateHash     uint64            `json:"state_hash"`
 	CommandErrors int               `json:"command_errors"`
+	Journal       *JournalMetrics   `json:"journal,omitempty"`
 }
 
 type LatencyReport struct {
