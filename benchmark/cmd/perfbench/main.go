@@ -35,6 +35,7 @@ func main() {
 	gogc := flag.Int("gogc", 100, "GOGC percentage")
 	journalWriteMode := flag.String("journal-write-mode", "", "override journal mode: inline or async")
 	journalPipelineDepth := flag.Int("journal-pipeline-depth", 0, "override async journal in-flight depth")
+	journalBurstGroupSize := flag.Int("journal-burst-group-size", 0, "override backlog burst batch size")
 	journalMaxGroupDuration := flag.Duration("journal-max-group-duration", 0, "override maximum journal batch wait")
 	cpuProfile := flag.String("cpuprofile", "", "write CPU profile")
 	memProfile := flag.String("memprofile", "", "write heap profile after all scenarios")
@@ -48,6 +49,7 @@ func main() {
 	if *gomaxprocs < 1 ||
 		*gogc < -1 ||
 		*journalPipelineDepth < 0 ||
+		*journalBurstGroupSize < 0 ||
 		*journalMaxGroupDuration < 0 {
 		fmt.Fprintf(os.Stderr, "gomaxprocs must be positive and override values must not be negative\n")
 		os.Exit(2)
@@ -140,6 +142,9 @@ func main() {
 		}
 		if *journalPipelineDepth > 0 {
 			scenario.Performance.JournalPipelineDepth = *journalPipelineDepth
+		}
+		if *journalBurstGroupSize > 0 {
+			scenario.Performance.JournalBurstGroupSize = *journalBurstGroupSize
 		}
 		if *journalMaxGroupDuration > 0 {
 			scenario.Performance.MaxGroupDuration = *journalMaxGroupDuration

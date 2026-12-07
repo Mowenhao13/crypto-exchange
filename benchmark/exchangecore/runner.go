@@ -585,6 +585,7 @@ func newPreparedEngine(
 		JournalRoot:               journalRoot,
 		JournalWriteMode:          configuredJournalWriteMode(scenario),
 		JournalPipelineDepth:      scenario.Performance.JournalPipelineDepth,
+		JournalBurstGroupSize:     scenario.Performance.JournalBurstGroupSize,
 		MaxGroupDuration:          scenario.Performance.MaxGroupDuration,
 		OrderPoolCapacityBySymbol: recommendedOrderPoolCapacities(workload),
 	})

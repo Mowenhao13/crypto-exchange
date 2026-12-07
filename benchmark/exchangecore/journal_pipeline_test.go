@@ -8,7 +8,43 @@ import (
 
 	persistencecommand "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
 )
+
+func TestJournalBatchLimitExpandsForBacklog(t *testing.T) {
+	const (
+		baseGroupSize  = 256
+		burstGroupSize = 4096
+	)
+	worker := &engineWorker{
+		groupCommitSize:  baseGroupSize,
+		burstGroupSize:   burstGroupSize,
+		maxGroupDuration: 10 * time.Microsecond,
+		taskRing:         mpsc.New[taskRequest](2 * burstGroupSize),
+		spaceAvailable:   make(chan struct{}, 1),
+	}
+	for range 2 * burstGroupSize {
+		if !worker.taskRing.TryEnqueue(taskRequest{}) {
+			t.Fatal("failed to fill backlog")
+		}
+	}
+	first, status := worker.taskRing.TryDequeue()
+	if status != mpsc.DequeueReady {
+		t.Fatalf("dequeue status=%s, want READY", status)
+	}
+	if got := worker.nextJournalBatchLimit(); got != burstGroupSize {
+		t.Fatalf("batch limit=%d, want %d", got, burstGroupSize)
+	}
+	tasks := worker.collectTaskBatch(
+		make([]taskRequest, 0, burstGroupSize),
+		first,
+		burstGroupSize,
+		false,
+	)
+	if len(tasks) != burstGroupSize {
+		t.Fatalf("collected tasks=%d, want %d", len(tasks), burstGroupSize)
+	}
+}
 
 func TestAsyncJournalPipelineMatchesInMemoryState(t *testing.T) {
 	plan := DataPlan{

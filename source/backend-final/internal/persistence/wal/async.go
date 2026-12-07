@@ -417,6 +417,7 @@ func (l *Log) commitWriteGroup(group []walWriteRequest) ([][]uint64, error) {
 	newCheckpoints := make([]checkpoint, 0, totalRecords/checkpointInterval+1)
 	l.writeBuf = l.writeBuf[:0]
 	recordOffset := 0
+	timestamp := l.opt.Now().UnixNano()
 	for i := range group {
 		for j, payload := range group[i].payloads {
 			index := l.nextIndex + uint64(recordOffset)
@@ -445,7 +446,7 @@ func (l *Log) commitWriteGroup(group []walWriteRequest) ([][]uint64, error) {
 				})
 			}
 			var err error
-			l.writeBuf, err = appendRecord(l.writeBuf, index, l.opt.Now().UnixNano(), payload)
+			l.writeBuf, err = appendRecord(l.writeBuf, index, timestamp, payload)
 			if err != nil {
 				l.writeErr = err
 				return nil, err
