@@ -65,6 +65,7 @@ type PerformanceConfig struct {
 	OrderBookImplementation string        `json:"order_book_implementation"`
 	JournalWriteMode        string        `json:"journal_write_mode,omitempty"`
 	JournalPipelineDepth    int           `json:"journal_pipeline_depth,omitempty"`
+	JournalBurstGroupSize   int           `json:"journal_burst_group_size,omitempty"`
 }
 
 func BasePerformanceConfig() PerformanceConfig {
@@ -80,6 +81,7 @@ func BasePerformanceConfig() PerformanceConfig {
 		OrderBookImplementation: "naive",
 		JournalWriteMode:        "async",
 		JournalPipelineDepth:    4,
+		JournalBurstGroupSize:   4096,
 	}
 }
 

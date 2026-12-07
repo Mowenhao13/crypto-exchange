@@ -688,6 +688,7 @@ type engineWorker struct {
 	id                   int
 	workers              int
 	groupCommitSize      int
+	burstGroupSize       int
 	journalPipelineDepth int
 	maxGroupDuration     time.Duration
 	executor             *bookExecutor
@@ -710,6 +711,7 @@ type engineWorker struct {
 
 func newEngineWorker(
 	id, workers, symbols, queueSize, groupCommitSize int,
+	burstGroupSize int,
 	journalPipelineDepth int,
 	maxGroupDuration time.Duration,
 	orderPoolCapacities []int,
@@ -724,6 +726,7 @@ func newEngineWorker(
 		id:                   id,
 		workers:              workers,
 		groupCommitSize:      groupCommitSize,
+		burstGroupSize:       burstGroupSize,
 		journalPipelineDepth: journalPipelineDepth,
 		maxGroupDuration:     maxGroupDuration,
 		executor: newBookExecutor(
@@ -835,8 +838,14 @@ func (w *engineWorker) journalPipelineEnabled() bool {
 }
 
 func (w *engineWorker) submitTaskBatch(first taskRequest) {
+	limit := w.nextJournalBatchLimit()
 	batch := w.acquireJournalBatch()
-	tasks := w.collectTaskBatch(batch.tasks, first)
+	tasks := w.collectTaskBatch(
+		batch.tasks,
+		first,
+		limit,
+		len(w.inFlight) == 0 && limit == w.groupCommitSize,
+	)
 	batch.tasks = tasks
 	primitives, err := w.prepareTaskBatch(batch.primitives, tasks)
 	if err != nil {
@@ -860,11 +869,26 @@ func (w *engineWorker) submitTaskBatch(first taskRequest) {
 	}
 }
 
-func (w *engineWorker) collectTaskBatch(dst []taskRequest, first taskRequest) []taskRequest {
+func (w *engineWorker) nextJournalBatchLimit() int {
+	if w.burstGroupSize <= w.groupCommitSize {
+		return w.groupCommitSize
+	}
+	if w.taskRing.Len() >= uint64(w.groupCommitSize) {
+		return w.burstGroupSize
+	}
+	return w.groupCommitSize
+}
+
+func (w *engineWorker) collectTaskBatch(
+	dst []taskRequest,
+	first taskRequest,
+	limit int,
+	waitForMore bool,
+) []taskRequest {
 	tasks := dst[:0]
 	tasks = append(tasks, first)
-	if w.groupCommitSize <= 1 || w.maxGroupDuration <= 0 {
-		for len(tasks) < w.groupCommitSize {
+	if limit <= 1 || w.maxGroupDuration <= 0 || !waitForMore {
+		for len(tasks) < limit {
 			next, status := w.taskRing.TryDequeue()
 			switch status {
 			case mpsc.DequeueReady:
@@ -880,7 +904,7 @@ func (w *engineWorker) collectTaskBatch(dst []taskRequest, first taskRequest) []
 	}
 
 	deadline := time.Now().Add(w.maxGroupDuration)
-	for len(tasks) < w.groupCommitSize {
+	for len(tasks) < limit {
 		next, status := w.taskRing.TryDequeue()
 		switch status {
 		case mpsc.DequeueReady:
@@ -1017,11 +1041,19 @@ func (w *engineWorker) acquireJournalBatch() journaledTaskBatch {
 		w.freeJournals = w.freeJournals[:count-1]
 		return batch
 	}
+	capacity := w.journalBatchCapacity()
 	return journaledTaskBatch{
-		tasks:      make([]taskRequest, 0, w.groupCommitSize),
-		primitives: make([]persistencecommand.Command, 0, w.groupCommitSize),
-		results:    make([]error, w.groupCommitSize),
+		tasks:      make([]taskRequest, 0, capacity),
+		primitives: make([]persistencecommand.Command, 0, capacity),
+		results:    make([]error, capacity),
 	}
+}
+
+func (w *engineWorker) journalBatchCapacity() int {
+	if w.burstGroupSize > w.groupCommitSize {
+		return w.burstGroupSize
+	}
+	return w.groupCommitSize
 }
 
 func (w *engineWorker) releaseJournalBatch(batch journaledTaskBatch) {
@@ -1149,6 +1181,7 @@ type EngineOptions struct {
 	JournalEncodeShards       int
 	JournalWriteMode          wal.WriteMode
 	JournalPipelineDepth      int
+	JournalBurstGroupSize     int
 	MaxGroupDuration          time.Duration
 	OrderPoolCapacityBySymbol []int
 }
@@ -1184,6 +1217,9 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 	if options.JournalPipelineDepth < 1 {
 		options.JournalPipelineDepth = 4
 	}
+	if options.JournalBurstGroupSize < options.GroupCommitSize {
+		options.JournalBurstGroupSize = options.GroupCommitSize
+	}
 	if options.MaxGroupDuration <= 0 {
 		options.MaxGroupDuration = 10 * time.Microsecond
 	}
@@ -1208,6 +1244,7 @@ func NewEngine(plan DataPlan, options EngineOptions) (*Engine, error) {
 			plan.Symbols,
 			options.RingBufferSize,
 			options.GroupCommitSize,
+			options.JournalBurstGroupSize,
 			options.JournalPipelineDepth,
 			options.MaxGroupDuration,
 			options.OrderPoolCapacityBySymbol,

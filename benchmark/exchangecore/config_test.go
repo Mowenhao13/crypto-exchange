@@ -91,7 +91,8 @@ func TestPerformancePresets(t *testing.T) {
 	if latency.RingBufferSize != 2048 ||
 		latency.WaitStrategy != WaitBusySpin ||
 		latency.JournalWriteMode != "async" ||
-		latency.JournalPipelineDepth != 4 {
+		latency.JournalPipelineDepth != 4 ||
+		latency.JournalBurstGroupSize != 4096 {
 		t.Fatalf("latency preset = %+v", latency)
 	}
 	throughput := ThroughputPerformanceConfig()
