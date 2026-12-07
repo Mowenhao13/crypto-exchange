@@ -165,10 +165,13 @@ coordinated-omission 特性。
 
 ### Persistence
 
-- 在 benchmark 前捕获 prefill snapshot。
-- snapshot 编码为单个 bundle，一次文件 fsync、一次 rename、一次目录 sync。
-- bundle 读取逐帧流式解码，不把整个文件副本和全部 frame 同时保留在内存。
-- 各 worker 的 symbol 集合独立，Restore 与新 orderbook index 重建并行执行。
+- 在 benchmark workload 修改订单簿前直接遍历 live orderbook 写盘。
+- 使用 Snapshot V3 chunk stream + Bundle V2，全程只有有界 chunk buffer，不再构造
+  完整 `EngineSnapshot` 或 `[]OrderSnapshot` 快照树。
+- benchmark 按 4 个 matching worker 写独立 shard bundle，并行编码、fsync 和恢复；
+  每个 shard 内仍按 symbol 与价格时间优先顺序确定编码。
+- 每个 shard 一次文件 fsync、一次 rename、一次目录 sync。
+- 读取时流式解码并直接构建目标 orderbook；checksum 全部通过前不提交目标状态。
 - 已由 snapshot codec 校验的 order 级不变量使用 validated restore 快速路径，
   仍保留索引结构、level volume 和 crossed-book 检查。
 - 校验 prefill state hash。
@@ -185,7 +188,7 @@ coordinated-omission 特性。
   2 个 in-flight batch，使下一批编码与当前批 `fdatasync` 重叠。
 - `latency-journaling` 使用相同的 Future API 和 group batch，但采用 inline
   durable 路径，避免低队列深度下 writer goroutine 的 park/wake 长尾。
-- snapshot 使用单 bundle I/O；恢复时各 worker 的独立 WAL 并行 replay。
+- snapshot 使用 worker shard bundle；恢复时各 worker 的独立 WAL 并行 replay。
 - WAL record 在 durable sequencing 前已经验证，因此 recovery 使用 trusted decode；
   每个 market 按 batch 应用，一次 orderbook 写锁处理整批，避免逐命令 public API
   重复校验、加锁和事件路径。

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock"
@@ -101,6 +102,8 @@ type Log struct {
 	writeErr  error
 	closed    bool
 	lock      *filelock.Lock
+
+	durableIndex atomic.Uint64
 
 	submitMu       sync.RWMutex
 	closing        bool
@@ -195,6 +198,7 @@ func Open(dir string, options Options) (*Log, error) {
 		failed:         make(chan struct{}),
 		done:           make(chan struct{}),
 	}
+	log.durableIndex.Store(lastIndex)
 
 	if len(paths) > 0 {
 		path := paths[len(paths)-1]
@@ -430,6 +434,12 @@ func (l *Log) LastIndex() (uint64, error) {
 		return 0, ErrClosed
 	}
 	return l.nextIndex - 1, nil
+}
+
+// DurableIndex returns the highest index covered by a successful sync. It is
+// lock-free and intended for an in-process read-only follower.
+func (l *Log) DurableIndex() uint64 {
+	return l.durableIndex.Load()
 }
 
 func (l *Log) BaseIndex() (uint64, error) {

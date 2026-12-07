@@ -311,6 +311,10 @@ func (j *Journal) LastIndex() (uint64, error) {
 	return j.log.LastIndex()
 }
 
+func (j *Journal) DurableIndex() uint64 {
+	return j.log.DurableIndex()
+}
+
 func (j *Journal) BaseIndex() (uint64, error) {
 	return j.log.BaseIndex()
 }
@@ -503,6 +507,12 @@ func encodedSize(cmd Command) int {
 
 func Decode(payload []byte) (Command, error) {
 	return decode(payload, false, true)
+}
+
+// DecodeTrusted skips semantic validation for WAL payloads that were validated
+// before durable sequencing.
+func DecodeTrusted(payload []byte) (Command, error) {
+	return decode(payload, false, false)
 }
 
 // DecodeIngress accepts commands whose timestamp will be assigned by the

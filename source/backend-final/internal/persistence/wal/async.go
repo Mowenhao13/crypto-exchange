@@ -406,6 +406,7 @@ func (l *Log) commitWriteGroup(group []walWriteRequest) ([][]uint64, error) {
 	}
 	l.checkpoints = append(l.checkpoints, newCheckpoints...)
 	l.nextIndex += uint64(totalRecords)
+	l.durableIndex.Store(l.nextIndex - 1)
 	return indexes, nil
 }
 

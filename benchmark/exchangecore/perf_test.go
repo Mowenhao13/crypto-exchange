@@ -147,13 +147,16 @@ func runFamilyTests(t *testing.T, family Family) {
 			}
 			if result.Persistence != nil {
 				for _, iteration := range result.Persistence.Iterations {
+					loadRestore := iteration.LoadDurationNS + iteration.RestoreDurationNS
+					if iteration.LoadRestoreDurationNS > 0 {
+						loadRestore = iteration.LoadRestoreDurationNS
+					}
 					t.Logf(
-						"persistence iter=%d snapshot_bytes=%d write=%.3fms load=%.3fms restore=%.3fms original=%.3fM/s restored=%.3fM/s ratio=%.3f",
+						"persistence iter=%d snapshot_bytes=%d write=%.3fms load_restore=%.3fms original=%.3fM/s restored=%.3fM/s ratio=%.3f",
 						iteration.Iteration,
 						iteration.SnapshotBytes,
 						float64(iteration.WriteDurationNS)/1e6,
-						float64(iteration.LoadDurationNS)/1e6,
-						float64(iteration.RestoreDurationNS)/1e6,
+						float64(loadRestore)/1e6,
 						iteration.OriginalMPS,
 						iteration.RestoredMPS,
 						iteration.RestoredRatio,

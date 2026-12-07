@@ -60,8 +60,7 @@ func runJournaling(
 			_ = os.RemoveAll(snapshotRoot)
 			return nil, validation, err
 		}
-		snapshot := engine.Snapshot()
-		if _, err := writeSnapshots(snapshotRoot, snapshot); err != nil {
+		if _, err := engine.WriteSnapshotBundleSet(ctx, snapshotRoot, 1); err != nil {
 			engine.Close()
 			_ = os.RemoveAll(journalRoot)
 			_ = os.RemoveAll(snapshotRoot)
@@ -86,14 +85,14 @@ func runJournaling(
 		}
 		journalBytes := directoryBytes(journalRoot)
 
-		loaded, err := readSnapshots(snapshotRoot, len(snapshot))
+		restored, err := newEmptyEngine(scenario)
 		if err != nil {
 			_ = os.RemoveAll(journalRoot)
 			_ = os.RemoveAll(snapshotRoot)
 			return nil, validation, err
 		}
-		restored, _, err := newRestoredEngine(scenario, loaded)
-		if err != nil {
+		if _, err := restored.RestoreSnapshotBundleSet(ctx, snapshotRoot); err != nil {
+			restored.Close()
 			_ = os.RemoveAll(journalRoot)
 			_ = os.RemoveAll(snapshotRoot)
 			return nil, validation, err
