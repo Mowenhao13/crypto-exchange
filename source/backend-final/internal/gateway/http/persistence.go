@@ -18,6 +18,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
@@ -157,7 +158,10 @@ func openExchangeRuntime(
 	if privateData != nil {
 		privateProjector = privatedata.NewProjector(privateData)
 	}
-	markets := []Market{MarketETH, MarketBTC}
+	markets, err := exchangeMarkets()
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, market := range markets {
 		book := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
 			KeepTrades:        envBoolOrDefault("EXCHANGE_KEEP_TRADES", true),
@@ -1017,6 +1021,34 @@ func exchangeOrderPoolCapacity() (int, error) {
 		return 0, fmt.Errorf("gateway: EXCHANGE_ORDER_POOL_CAPACITY must be positive")
 	}
 	return capacity, nil
+}
+
+func exchangeMarkets() ([]Market, error) {
+	value := strings.TrimSpace(os.Getenv("EXCHANGE_MARKETS"))
+	if value == "" {
+		return []Market{MarketETH, MarketBTC}, nil
+	}
+	parts := strings.Split(value, ",")
+	markets := make([]Market, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		name := strings.ToUpper(strings.TrimSpace(part))
+		if name == "" {
+			continue
+		}
+		if _, err := marketmodel.ParseName(name); err != nil {
+			return nil, fmt.Errorf("gateway: invalid EXCHANGE_MARKETS entry %q: %w", part, err)
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		markets = append(markets, Market(name))
+	}
+	if len(markets) == 0 {
+		return nil, fmt.Errorf("gateway: EXCHANGE_MARKETS must contain at least one market")
+	}
+	return markets, nil
 }
 
 func marketDir(market Market) string {

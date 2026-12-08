@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
 	"github.com/sirupsen/logrus"
 )
 
@@ -30,26 +32,17 @@ type marketAssets struct {
 }
 
 func assetsForMarket(market Market) (marketAssets, error) {
-	switch market {
-	case MarketETH:
-		return marketAssets{
-			Base:       assetETH,
-			Quote:      assetUSDT,
-			BaseScale:  8,
-			QuoteScale: 6,
-			Rules:      defaultMarketRules(),
-		}, nil
-	case MarketBTC:
-		return marketAssets{
-			Base:       assetBTC,
-			Quote:      assetUSDT,
-			BaseScale:  8,
-			QuoteScale: 6,
-			Rules:      defaultMarketRules(),
-		}, nil
-	default:
-		return marketAssets{}, fmt.Errorf("market not found")
+	pair, err := marketmodel.ParseName(string(market))
+	if err != nil {
+		return marketAssets{}, fmt.Errorf("market not found: %w", err)
 	}
+	return marketAssets{
+		Base:       pair.Base,
+		Quote:      pair.Quote,
+		BaseScale:  8,
+		QuoteScale: 6,
+		Rules:      defaultMarketRules(),
+	}, nil
 }
 
 func orderReservationID(id engine.OrderID) string {
@@ -271,12 +264,12 @@ func (ex *Exchange) releaseReservationAfterFailure(ctx context.Context, reservat
 
 func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
 	demoAmount := demoAccountTarget()
+	currencies := seedCurrencies(ex.orderbooks)
 	for _, userID := range demoUserIDs() {
 		if err := ex.users.EnsureSystemUser(ctx, userID, "soak"); err != nil {
 			logrus.WithError(err).WithField("userID", userID).Error("failed to ensure demo user")
 			continue
 		}
-		currencies := []string{assetBTC, assetETH, assetUSDT}
 		balances, err := ex.accounts.EnsureAccounts(ctx, userID, currencies...)
 		if err != nil {
 			logrus.WithError(err).WithField("userID", userID).Error("failed to create demo accounts")
@@ -298,6 +291,28 @@ func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func seedCurrencies(books map[Market]*engine.Orderbook) []string {
+	seen := map[string]struct{}{
+		assetBTC:  {},
+		assetETH:  {},
+		assetUSDT: {},
+	}
+	for market := range books {
+		pair, err := marketmodel.ParseName(string(market))
+		if err != nil {
+			continue
+		}
+		seen[pair.Base] = struct{}{}
+		seen[pair.Quote] = struct{}{}
+	}
+	currencies := make([]string, 0, len(seen))
+	for currency := range seen {
+		currencies = append(currencies, currency)
+	}
+	sort.Strings(currencies)
+	return currencies
 }
 
 func demoUserIDs() []int64 {

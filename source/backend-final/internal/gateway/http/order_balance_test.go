@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
@@ -617,6 +618,91 @@ func TestLimitFOKUnfillableReleasesReservation(t *testing.T) {
 	}
 	if len(ex.Orders[buyer.ID]) != 0 {
 		t.Fatal("expired FOK remained in user order index")
+	}
+}
+
+func TestExplicitInstrumentMarketsUseIndependentAssets(t *testing.T) {
+	assets, err := assetsForMarket(Market("AAPL-USDT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assets.Base != "AAPL" || assets.Quote != "USDT" {
+		t.Fatalf("unexpected AAPL assets: %+v", assets)
+	}
+	assets, err = assetsForMarket(Market("MSFT-USDT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assets.Base != "MSFT" || assets.Quote != "USDT" {
+		t.Fatalf("unexpected MSFT assets: %+v", assets)
+	}
+}
+
+func TestExchangeMarketsCanBeConfigured(t *testing.T) {
+	t.Setenv("EXCHANGE_MARKETS", "aapl-usdt, MSFT-USDT,AAPL-USDT")
+	markets, err := exchangeMarkets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := len(markets), 2; got != want {
+		t.Fatalf("markets=%v want %d", markets, want)
+	}
+	if markets[0] != Market("AAPL-USDT") || markets[1] != Market("MSFT-USDT") {
+		t.Fatalf("unexpected markets: %v", markets)
+	}
+}
+
+func TestDynamicInstrumentMarketCanPlaceOrder(t *testing.T) {
+	t.Setenv("EXCHANGE_MARKETS", "AAPL-USDT")
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+
+	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "aapl_trader",
+		Email:    "aapl-trader@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccounts(context.Background(), user.ID, "AAPL", "USDT"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), user.ID, "USDT", 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performAuthenticatedRequest(t, e, ex, user.ID, http.MethodPost, "/order", `{
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 1,
+		"Price": 100,
+		"Market": "AAPL-USDT"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place AAPL order status: got %d body %s", response.Code, response.Body.String())
+	}
+	book := ex.orderbooks[Market("AAPL-USDT")]
+	if book == nil {
+		t.Fatal("AAPL book was not created")
+	}
+	if book.ActiveOrderCount() != 1 {
+		t.Fatalf("AAPL book active orders=%d", book.ActiveOrderCount())
+	}
+}
+
+func TestSeedCurrenciesIncludeInstrumentAssets(t *testing.T) {
+	eth := engine.NewOrderbook()
+	currencies := seedCurrencies(map[Market]*engine.Orderbook{
+		Market("AAPL-USDT"): eth,
+		Market("MSFT-USDT"): eth,
+	})
+	joined := strings.Join(currencies, ",")
+	for _, want := range []string{"AAPL", "MSFT", "USDT"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("seed currencies=%v missing %s", currencies, want)
+		}
 	}
 }
 

@@ -135,12 +135,13 @@ func (w *replayWorker) handleAdd(ctx context.Context, message itchreplay.Message
 		message.Side == 'B',
 		message.Shares,
 		priceTicks(message.Price),
-		w.marketFor(message.StockLocate),
+		w.marketFor(message.Stock, message.StockLocate),
 		engine.TimeInForceGTC,
 	)
 	if !ok {
 		return nil
 	}
+	order.stock = message.Stock
 	w.orders[message.OrderRef] = order
 	w.liveRefs = append(w.liveRefs, message.OrderRef)
 	w.state.liveOrders.Add(1)
@@ -437,7 +438,10 @@ func (w *replayWorker) cancelAll(ctx context.Context) {
 	w.evictAt = 0
 }
 
-func (w *replayWorker) marketFor(locate uint16) string {
+func (w *replayWorker) marketFor(stock string, locate uint16) string {
+	if market, ok := w.cfg.marketByStock[stock]; ok {
+		return market
+	}
 	return w.cfg.markets[int(locate)%len(w.cfg.markets)]
 }
 

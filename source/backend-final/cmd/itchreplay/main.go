@@ -11,11 +11,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/pprof"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
 	"github.com/sirupsen/logrus"
@@ -26,7 +28,9 @@ const defaultSource = "/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-
 type config struct {
 	source                  string
 	socket                  string
+	quote                   string
 	markets                 []string
+	marketByStock           map[string]string
 	symbols                 map[string]struct{}
 	speed                   float64
 	duration                time.Duration
@@ -71,9 +75,10 @@ func parseConfig() (config, error) {
 		userIDsRaw string
 	)
 	flag.StringVar(&cfg.source, "source", defaultSource, "Nasdaq TotalView-ITCH gzip or plain source")
-	flag.StringVar(&cfg.socket, "socket", "/var/lib/crypto-exchange/nasdaq-itch-soak/ingest.sock", "exchange UDS ingress socket")
-	flag.StringVar(&marketsRaw, "markets", "ETH,BTC", "comma-separated exchange markets")
+	flag.StringVar(&cfg.socket, "socket", "/var/lib/crypto-exchange/nasdaq-multisymbol-soak/ingest.sock", "exchange UDS ingress socket")
+	flag.StringVar(&marketsRaw, "markets", "", "comma-separated exchange markets; empty derives from symbols")
 	flag.StringVar(&symbolsRaw, "symbols", "", "optional comma-separated Nasdaq stock symbols")
+	flag.StringVar(&cfg.quote, "quote", "USDT", "quote asset for derived stock markets")
 	flag.Float64Var(&cfg.speed, "speed", 100_000, "replay speed multiplier")
 	flag.DurationVar(&cfg.duration, "duration", 8*time.Hour, "replay duration")
 	flag.IntVar(&cfg.workers, "workers", 64, "concurrent UDS replay workers")
@@ -85,7 +90,7 @@ func parseConfig() (config, error) {
 	flag.BoolVar(&cfg.loop, "loop", true, "restart source after EOF")
 	flag.StringVar(&cfg.metricsAddr, "metrics-addr", "127.0.0.1:39091", "OpenTelemetry/Prometheus listener")
 	flag.StringVar(&cfg.runDir, "run-dir", "", "artifact directory")
-	flag.StringVar(&cfg.stateRoot, "state-root", "/var/lib/crypto-exchange/nasdaq-itch-soak", "state root")
+	flag.StringVar(&cfg.stateRoot, "state-root", "/var/lib/crypto-exchange/nasdaq-multisymbol-soak", "state root")
 	flag.DurationVar(&cfg.statusEvery, "status-interval", 30*time.Second, "status sample interval")
 	flag.DurationVar(&cfg.requestTimeout, "request-timeout", 15*time.Second, "per-command UDS timeout")
 	flag.Parse()
@@ -106,8 +111,35 @@ func parseConfig() (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	cfg.markets = markets
 	cfg.symbols = parseSymbols(symbolsRaw)
+	if len(markets) == 0 {
+		if len(cfg.symbols) == 0 {
+			markets = []string{"ETH", "BTC"}
+		} else {
+			for symbol := range cfg.symbols {
+				market, err := marketmodel.Name(symbol, cfg.quote)
+				if err != nil {
+					return config{}, err
+				}
+				markets = append(markets, market)
+			}
+			sort.Strings(markets)
+		}
+	}
+	cfg.markets = markets
+	cfg.marketByStock = make(map[string]string, len(markets))
+	for _, market := range markets {
+		pair, err := marketmodel.ParseName(market)
+		if err != nil {
+			return config{}, err
+		}
+		cfg.marketByStock[pair.Base] = market
+	}
+	for symbol := range cfg.symbols {
+		if _, ok := cfg.marketByStock[symbol]; !ok {
+			return config{}, fmt.Errorf("symbol %s has no configured market", symbol)
+		}
+	}
 	cfg.userIDs, err = parseUserIDs(userIDsRaw)
 	if err != nil {
 		return config{}, err
@@ -144,6 +176,7 @@ func run(cfg config) error {
 		"source":          cfg.source,
 		"socket":          cfg.socket,
 		"markets":         cfg.markets,
+		"quote":           cfg.quote,
 		"symbols":         len(cfg.symbols),
 		"speed":           cfg.speed,
 		"duration":        cfg.duration.String(),
@@ -254,7 +287,7 @@ func replaySource(
 			}
 			state.messages.Add(1)
 			metrics.recordMessages(ctx, 1)
-			if len(cfg.symbols) > 0 && message.Stock != "" {
+			if len(cfg.symbols) > 0 {
 				if _, ok := cfg.symbols[message.Stock]; !ok {
 					state.skipped.Add(1)
 					continue
@@ -422,7 +455,7 @@ func parseMarkets(raw string) ([]string, error) {
 	markets := make([]string, 0, len(parts))
 	seen := make(map[string]struct{}, len(parts))
 	for _, part := range parts {
-		market := strings.TrimSpace(part)
+		market := strings.ToUpper(strings.TrimSpace(part))
 		if market == "" {
 			continue
 		}
@@ -433,7 +466,7 @@ func parseMarkets(raw string) ([]string, error) {
 		markets = append(markets, market)
 	}
 	if len(markets) == 0 {
-		return nil, errors.New("markets must not be empty")
+		return nil, nil
 	}
 	return markets, nil
 }
@@ -441,7 +474,7 @@ func parseMarkets(raw string) ([]string, error) {
 func parseSymbols(raw string) map[string]struct{} {
 	result := make(map[string]struct{})
 	for _, part := range strings.Split(raw, ",") {
-		symbol := strings.TrimSpace(part)
+		symbol := strings.ToUpper(strings.TrimSpace(part))
 		if symbol != "" {
 			result[symbol] = struct{}{}
 		}

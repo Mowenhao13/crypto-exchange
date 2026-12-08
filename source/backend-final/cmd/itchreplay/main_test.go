@@ -42,6 +42,22 @@ func TestParseMarketsDeduplicates(t *testing.T) {
 	}
 }
 
+func TestWorkerMapsStockToItsOwnMarket(t *testing.T) {
+	worker := &replayWorker{cfg: config{
+		markets: []string{"AAPL-USDT", "MSFT-USDT"},
+		marketByStock: map[string]string{
+			"AAPL": "AAPL-USDT",
+			"MSFT": "MSFT-USDT",
+		},
+	}}
+	if got := worker.marketFor("AAPL", 1); got != "AAPL-USDT" {
+		t.Fatalf("AAPL mapped to %s", got)
+	}
+	if got := worker.marketFor("MSFT", 0); got != "MSFT-USDT" {
+		t.Fatalf("MSFT mapped to %s", got)
+	}
+}
+
 func TestPaceDoesNotBlockWhenReplayIsBehind(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
@@ -107,7 +123,8 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 
 	cfg := config{
 		socket:                  socket,
-		markets:                 []string{"ETH"},
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
 		userIDs:                 []int64{7},
 		source:                  source,
 		workers:                 1,
@@ -146,7 +163,7 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	if first.Kind != command.KindPlaceLimit ||
-		first.Market != "ETH" ||
+		first.Market != "AAPL-USDT" ||
 		first.UserID != 7 ||
 		first.Price != engine.PriceTicks(10_000_000_000) {
 		t.Fatalf("unexpected place command: %+v", first)

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKEND="$ROOT/source/backend-final"
 STATE_ROOT="/var/lib/crypto-exchange/soak"
-ITCH_STATE_ROOT="/var/lib/crypto-exchange/nasdaq-itch-soak"
+ITCH_STATE_ROOT="/var/lib/crypto-exchange/nasdaq-multisymbol-soak"
 SYSTEMD_ROOT="/etc/systemd/system"
 MONITORING_ROOT="/opt/crypto-exchange/monitoring"
 
@@ -25,6 +25,30 @@ if [[ ! -f /etc/crypto-exchange/soak.env ]]; then
   key="$(openssl rand -hex 32)"
   sed -i "s/replace-with-at-least-32-random-characters/$key/" /etc/crypto-exchange/soak.env
 fi
+
+upsert_env() {
+  local key="$1"
+  local value="$2"
+  if grep -q "^${key}=" /etc/crypto-exchange/soak.env; then
+    sed -i "s#^${key}=.*#${key}=${value}#" /etc/crypto-exchange/soak.env
+  else
+    printf '%s=%s\n' "$key" "$value" >>/etc/crypto-exchange/soak.env
+  fi
+}
+
+upsert_env EXCHANGE_MARKETS "AAPL-USDT,MSFT-USDT"
+upsert_env EXCHANGE_DATA_DIR "$ITCH_STATE_ROOT/exchange"
+upsert_env EXCHANGE_INGEST_SOCKET "$ITCH_STATE_ROOT/ingest.sock"
+upsert_env EXCHANGE_SNAPSHOT_INTERVAL "30m"
+upsert_env EXCHANGE_SOAK_USER_START_ID "2000"
+upsert_env EXCHANGE_SOAK_USER_COUNT "512"
+upsert_env EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER "false"
+upsert_env EXCHANGE_ACCOUNT_BATCH_QUEUE_DEPTH "65536"
+upsert_env EXCHANGE_ACCOUNT_BATCH_SIZE "512"
+upsert_env EXCHANGE_ACCOUNT_BATCH_DELAY "250us"
+upsert_env EXCHANGE_ACCOUNT_BATCH_TIMEOUT "10s"
+upsert_env EXCHANGE_ASYNC_ACCOUNT_CLEARING "true"
+sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
 
 (
   cd "$BACKEND"

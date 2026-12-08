@@ -8,6 +8,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox"
 	"github.com/sirupsen/logrus"
 )
@@ -20,14 +21,11 @@ type marketAssets struct {
 }
 
 func assetsForMarket(market string) (marketAssets, error) {
-	switch market {
-	case "ETH":
-		return marketAssets{base: "ETH", quote: "USDT", baseScale: 8, quoteScale: 6}, nil
-	case "BTC":
-		return marketAssets{base: "BTC", quote: "USDT", baseScale: 8, quoteScale: 6}, nil
-	default:
-		return marketAssets{}, fmt.Errorf("clearing: unsupported market %q", market)
+	pair, err := marketmodel.ParseName(market)
+	if err != nil {
+		return marketAssets{}, fmt.Errorf("clearing: unsupported market %q: %w", market, err)
 	}
+	return marketAssets{base: pair.Base, quote: pair.Quote, baseScale: 8, quoteScale: 6}, nil
 }
 
 type Options struct {
