@@ -56,6 +56,12 @@ func ConfigFromEnv(projection account.Store, directory string) (Config, error) {
 	); err != nil {
 		return Config{}, err
 	}
+	if config.ProjectionBatchSize, err = envPositiveInt(
+		"EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE",
+		defaultAccountProjectionBatchSize,
+	); err != nil {
+		return Config{}, err
+	}
 	if config.MaxProjectionLag, err = envPositiveUint64(
 		"EXCHANGE_ACCOUNT_PROJECTION_MAX_LAG",
 		defaultAccountProjectionLag,

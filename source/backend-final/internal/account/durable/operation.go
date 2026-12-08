@@ -10,43 +10,22 @@ import (
 
 const operationVersion = 1
 
-type operationKind uint8
-
 const (
-	operationEnsureAccount operationKind = iota + 1
-	operationEnsureAccounts
-	operationCreditDeposit
-	operationReserve
-	operationReleaseReservation
-	operationSettleWithdrawal
-	operationReleaseWithdrawal
-	operationSettleReservation
-	operationSettleTrade
-	operationReserveBatch
-	operationReleaseReservations
-	operationSettleTrades
+	operationEnsureAccount       = account.MutationEnsureAccount
+	operationEnsureAccounts      = account.MutationEnsureAccounts
+	operationCreditDeposit       = account.MutationCreditDeposit
+	operationReserve             = account.MutationReserve
+	operationReleaseReservation  = account.MutationReleaseReservation
+	operationSettleWithdrawal    = account.MutationSettleWithdrawal
+	operationReleaseWithdrawal   = account.MutationReleaseWithdrawal
+	operationSettleReservation   = account.MutationSettleReservation
+	operationSettleTrade         = account.MutationSettleTrade
+	operationReserveBatch        = account.MutationReserveBatch
+	operationReleaseReservations = account.MutationReleaseReservations
+	operationSettleTrades        = account.MutationSettleTrades
 )
 
-type operation struct {
-	Version int           `json:"version"`
-	Kind    operationKind `json:"kind"`
-
-	UserID        int64          `json:"user_id,omitempty"`
-	Currency      string         `json:"currency,omitempty"`
-	Currencies    []string       `json:"currencies,omitempty"`
-	Reference     string         `json:"reference,omitempty"`
-	ReservationID string         `json:"reservation_id,omitempty"`
-	ToUserID      int64          `json:"to_user_id,omitempty"`
-	Amount        account.Amount `json:"amount,omitempty"`
-	UpdatedAt     int64          `json:"updated_at,omitempty"`
-	CreatedAt     int64          `json:"created_at,omitempty"`
-
-	Reservation           account.ReservationRequest   `json:"reservation,omitempty"`
-	Reservations          []account.ReservationRequest `json:"reservations,omitempty"`
-	ReleaseReservationIDs []string                     `json:"release_reservation_ids,omitempty"`
-	Settlement            account.TradeSettlement      `json:"settlement,omitempty"`
-	Settlements           []account.TradeSettlement    `json:"settlements,omitempty"`
-}
+type operation account.Mutation
 
 type batchErrors []error
 
@@ -75,7 +54,7 @@ func decodeOperation(payload []byte) (operation, error) {
 			op.Version,
 		)
 	}
-	if op.Kind < operationEnsureAccount || op.Kind > operationSettleTrades {
+	if op.Kind < account.MutationEnsureAccount || op.Kind > account.MutationSettleTrades {
 		return operation{}, fmt.Errorf("account durable: unsupported operation kind %d", op.Kind)
 	}
 	return op, nil
