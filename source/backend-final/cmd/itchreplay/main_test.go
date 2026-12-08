@@ -52,6 +52,15 @@ func TestPaceDoesNotBlockWhenReplayIsBehind(t *testing.T) {
 	}
 }
 
+func TestOrderNotFoundIsAnExpectedLifecycleDrift(t *testing.T) {
+	if !isOrderNotFound(errors.New("ingest: remote append failed: gateway: order not found")) {
+		t.Fatal("expected order-not-found classification")
+	}
+	if isOrderNotFound(errors.New("ingest: connection refused")) {
+		t.Fatal("unexpected classification for transport error")
+	}
+}
+
 func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 	frameData := append(
 		append(itchFrame('R', 19, func(msg []byte) {
