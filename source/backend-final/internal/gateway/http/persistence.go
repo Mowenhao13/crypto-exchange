@@ -111,6 +111,9 @@ func openExchangeRuntime(
 			KeepTrades:        envBoolOrDefault("EXCHANGE_KEEP_TRADES", true),
 			OrderPoolCapacity: orderPoolCapacity,
 		})
+		if err := book.SetMarketRules(defaultMarketRules()); err != nil {
+			return nil, nil, err
+		}
 		store, err := snapshotstore.NewStore(filepath.Join(dataDir, "snapshots", marketDir(market)))
 		if err != nil {
 			return nil, nil, err
@@ -168,6 +171,9 @@ func openExchangeRuntime(
 				KeepTrades:   false,
 				SingleWriter: true,
 			})
+			if err := shadowBook.SetMarketRules(books[market].MarketRules()); err != nil {
+				return nil, nil, fmt.Errorf("gateway: configure shadow %s: %w", market, err)
+			}
 			if err := shadowBook.RestoreValidated(books[market].Snapshot()); err != nil {
 				return nil, nil, fmt.Errorf("gateway: seed shadow %s: %w", market, err)
 			}

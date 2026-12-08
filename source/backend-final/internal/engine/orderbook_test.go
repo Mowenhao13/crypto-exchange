@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"math"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -9,19 +8,32 @@ import (
 
 func assert(t *testing.T, got, want any) {
 	t.Helper()
-	if !reflect.DeepEqual(got, want) {
+	if !numericEqual(got, want) && !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v != %+v", got, want)
 	}
 }
 
-func assertFloatNear(t *testing.T, got, want float64) {
-	t.Helper()
-	if math.Abs(got-want) > 1e-9 {
-		t.Fatalf("%v != %v", got, want)
+func numericEqual(got, want any) bool {
+	left := reflect.ValueOf(got)
+	right := reflect.ValueOf(want)
+	if !left.IsValid() || !right.IsValid() {
+		return false
 	}
+	switch left.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if right.CanFloat() {
+			value := right.Float()
+			return value == float64(left.Int())
+		}
+	case reflect.Float32, reflect.Float64:
+		if right.CanInt() {
+			return left.Float() == float64(right.Int())
+		}
+	}
+	return false
 }
 
-func placeLimit(t *testing.T, ob *Orderbook, price float64, o *Order) []TradeEvent {
+func placeLimit(t *testing.T, ob *Orderbook, price PriceTicks, o *Order) []TradeEvent {
 	t.Helper()
 	matches, err := ob.PlaceLimitOrder(price, o)
 	if err != nil {
@@ -248,19 +260,19 @@ func TestLimitFOKUnfillableLeavesBookUnchanged(t *testing.T) {
 func TestQuoteMarketBuyRespectsBudgetAndLotSize(t *testing.T) {
 	ob := NewOrderbook()
 	if err := ob.SetMarketRules(MarketRules{
-		PriceTick:   0.01,
-		BaseLotSize: 0.01,
-		QuoteStep:   0.01,
+		PriceTick:   1_000_000,
+		BaseLotSize: 1_000_000,
+		QuoteStep:   10_000,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	placeLimit(t, ob, 100, NewOrderWithID(1, 1, 0.3, false, 1))
-	placeLimit(t, ob, 120, NewOrderWithID(2, 2, 2, false, 2))
+	placeLimit(t, ob, 10_000_000_000, NewOrderWithID(1, 1, 30_000_000, false, 1))
+	placeLimit(t, ob, 12_000_000_000, NewOrderWithID(2, 2, 200_000_000, false, 2))
 
 	order := NewOrderWithSpec(OrderSpec{
 		ID:           3,
 		UserID:       3,
-		Size:         50,
+		Size:         50_000_000,
 		Bid:          true,
 		Timestamp:    3,
 		QuantityUnit: QuantityUnitQuote,
@@ -270,23 +282,23 @@ func TestQuoteMarketBuyRespectsBudgetAndLotSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	assert(t, len(matches), 2)
-	assert(t, matches[0].Size, 0.3)
-	assert(t, matches[0].Price, 100.0)
-	assert(t, matches[1].Size, 0.16)
-	assert(t, matches[1].Price, 120.0)
-	assertFloatNear(t, order.FilledSize, 49.2)
-	assertFloatNear(t, order.Size, 0.8)
+	assert(t, matches[0].Size, QtyLots(30_000_000))
+	assert(t, matches[0].Price, PriceTicks(10_000_000_000))
+	assert(t, matches[1].Size, QtyLots(16_000_000))
+	assert(t, matches[1].Price, PriceTicks(12_000_000_000))
+	assert(t, order.FilledSize, QtyLots(49_200_000))
+	assert(t, order.Size, QtyLots(800_000))
 	assert(t, order.Status, OrderStatusExpired)
 	assert(t, order.TerminationReason, TerminationReasonLotSizeRemainder)
-	assertFloatNear(t, ob.AskTotalVolume(), 1.84)
+	assert(t, ob.AskTotalVolume(), QtyLots(184_000_000))
 }
 
-func TestFloatingPointResidualDoesNotEmitZeroSizedTrade(t *testing.T) {
+func TestFixedPointResidualDoesNotEmitZeroSizedTrade(t *testing.T) {
 	book := NewOrderbookWithOptions(OrderbookOptions{KeepTrades: false})
 	_, err := book.PlaceLimitOrderSpec(100, OrderSpec{
 		ID:           1,
 		UserID:       1,
-		Size:         0.3,
+		Size:         30_000_000,
 		Bid:          false,
 		Timestamp:    1,
 		Type:         OrderTypeLimit,
@@ -299,7 +311,7 @@ func TestFloatingPointResidualDoesNotEmitZeroSizedTrade(t *testing.T) {
 	trades, err := book.PlaceLimitOrderSpec(100, OrderSpec{
 		ID:           2,
 		UserID:       2,
-		Size:         0.1 + 0.2,
+		Size:         30_000_000,
 		Bid:          true,
 		Timestamp:    2,
 		Type:         OrderTypeLimit,
@@ -319,22 +331,22 @@ func TestFloatingPointResidualDoesNotEmitZeroSizedTrade(t *testing.T) {
 func TestMarketRulesRejectMisalignedPriceAndQuantity(t *testing.T) {
 	ob := NewOrderbook()
 	if err := ob.SetMarketRules(MarketRules{
-		PriceTick:   0.01,
-		BaseLotSize: 0.01,
-		QuoteStep:   0.01,
+		PriceTick:   1_000_000,
+		BaseLotSize: 1_000_000,
+		QuoteStep:   10_000,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ob.PlaceLimitOrder(100.001, NewOrderWithID(1, 1, 1, false, 1)); err == nil {
+	if _, err := ob.PlaceLimitOrder(10_000_100_000, NewOrderWithID(1, 1, 100_000_000, false, 1)); err == nil {
 		t.Fatal("expected misaligned price rejection")
 	}
-	if _, err := ob.PlaceLimitOrder(100, NewOrderWithID(2, 1, 1.001, false, 2)); err == nil {
+	if _, err := ob.PlaceLimitOrder(10_000_000_000, NewOrderWithID(2, 1, 100_100_000, false, 2)); err == nil {
 		t.Fatal("expected misaligned base quantity rejection")
 	}
 	if _, err := ob.PlaceMarketOrder(NewOrderWithSpec(OrderSpec{
 		ID:           3,
 		UserID:       1,
-		Size:         10.001,
+		Size:         10_001_000,
 		Bid:          true,
 		Timestamp:    3,
 		QuantityUnit: QuantityUnitQuote,
@@ -548,8 +560,8 @@ func TestOrderbookRandomizedInvariants(t *testing.T) {
 		switch rng.Intn(10) {
 		case 0, 1, 2, 3, 4, 5:
 			nextID++
-			price := float64(9_000 + rng.Intn(2_001))
-			size := float64(1 + rng.Intn(20))
+			price := PriceTicks(9_000 + rng.Intn(2_001))
+			size := QtyLots(1 + rng.Intn(20))
 			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step+1))
 			if _, err := ob.PlaceLimitOrder(price, order); err != nil {
 				t.Fatal(err)
@@ -565,13 +577,13 @@ func TestOrderbookRandomizedInvariants(t *testing.T) {
 		case 8:
 			nextID++
 			bid := rng.Intn(2) == 0
-			size := float64(1 + rng.Intn(10))
+			size := QtyLots(1 + rng.Intn(10))
 			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, bid, int64(step+1))
 			_, _ = ob.PlaceMarketOrder(order)
 		case 9:
 			nextID++
-			price := float64(9_000 + rng.Intn(2_001))
-			size := float64(1 + rng.Intn(20))
+			price := PriceTicks(9_000 + rng.Intn(2_001))
+			size := QtyLots(1 + rng.Intn(20))
 			order := NewOrderWithID(nextID, int64(rng.Intn(4)), size, rng.Intn(2) == 0, int64(step+1))
 			if _, err := ob.PlaceLimitOrder(price, order); err != nil {
 				t.Fatal(err)
@@ -707,10 +719,10 @@ func TestMoveOrderByIDAtCrossingMatchesAndRestsResidual(t *testing.T) {
 func TestMoveOrderByIDAtSteadyStateDoesNotAllocate(t *testing.T) {
 	for _, test := range []struct {
 		name  string
-		price func(int) float64
+		price func(int) PriceTicks
 	}{
-		{name: "different-price", price: func(i int) float64 { return float64(9_000 + i%2) }},
-		{name: "same-price", price: func(int) float64 { return 9_000 }},
+		{name: "different-price", price: func(i int) PriceTicks { return PriceTicks(9_000 + i%2) }},
+		{name: "same-price", price: func(int) PriceTicks { return 9_000 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ob := NewOrderbookWithOptions(OrderbookOptions{PriceNodePoolCapacity: 8})
@@ -737,7 +749,7 @@ func TestMoveOrderByIDAtSteadyStateDoesNotAllocate(t *testing.T) {
 
 func TestLimitArenaIsReusable(t *testing.T) {
 	ob := NewOrderbookWithOptions(OrderbookOptions{LimitPoolCapacity: 2})
-	for price := 100.0; price < 103; price++ {
+	for price := PriceTicks(100); price < 103; price++ {
 		placeLimit(t, ob, price, NewOrderWithID(OrderID(price+1), 1, 1, true, int64(price)))
 	}
 	for id := OrderID(101); id <= 103; id++ {
@@ -748,7 +760,7 @@ func TestLimitArenaIsReusable(t *testing.T) {
 	allocatedAfterCancel := ob.limits.allocated
 	assert(t, ob.bids.levelCount(), 0)
 
-	for price := 200.0; price < 203; price++ {
+	for price := PriceTicks(200); price < 203; price++ {
 		placeLimit(t, ob, price, NewOrderWithID(OrderID(price+1), 1, 1, true, int64(price)))
 	}
 	assert(t, ob.limits.allocated, allocatedAfterCancel)
@@ -797,12 +809,12 @@ func verifyOrderbookInvariants(t *testing.T, ob *Orderbook) {
 	}
 }
 
-func verifyPriceTree(t *testing.T, ob *Orderbook, tree *priceTree) (float64, int, int) {
+func verifyPriceTree(t *testing.T, ob *Orderbook, tree *priceTree) (QtyLots, int, int) {
 	t.Helper()
 
 	var (
-		previous float64
-		volume   float64
+		previous PriceTicks
+		volume   QtyLots
 		count    int
 		orders   int
 		bestIdx  uint32 = invalidIdx
@@ -906,9 +918,9 @@ func verifyPriceNode(
 	return keys
 }
 
-func verifyLimit(t *testing.T, arena *orderArena, limitIdx uint32, limit *Limit) float64 {
+func verifyLimit(t *testing.T, arena *orderArena, limitIdx uint32, limit *Limit) QtyLots {
 	t.Helper()
-	var volume float64
+	var volume QtyLots
 	count := 0
 	for orderIdx := limit.headIdx; orderIdx != invalidIdx; {
 		order := arena.slot(orderIdx)

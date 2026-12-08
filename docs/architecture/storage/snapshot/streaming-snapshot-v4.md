@@ -1,4 +1,4 @@
-# Streaming Snapshot V3
+# Streaming Snapshot V4
 
 ## 目标
 
@@ -12,19 +12,21 @@ chunk buffer。
   O(1) `BookMeta`。
 - `engine.BookRestoreBuilder`：事务式恢复；checksum 和结构校验全部通过后才提交，
   失败时归还 order arena 与 price node。
-- `snapshot.WriteBundleStream`：V3 chunk stream + Bundle V2，向前写入，不依赖 seek。
+- `snapshot.WriteBundleStream`：V4 chunk stream + Bundle V2，向前写入，不依赖 seek。
 - `snapshot.ReadBundleStream`：边读边校验 chunk/stream CRC，直接恢复目标 orderbook。
 - `snapshot.Store.LoadHeader`：WAL 截断路径只读取轻量 header。
 - `wal.Follower`：不获取 WAL 写锁，按 durable index 增量读取已 fsync 记录。
 - `snapshot.ShadowSnapshotter`：独立影子订单簿消费 WAL，静默流式写快照并发布
   manifest，主撮合热路径不参与磁盘 I/O。
 
-## Snapshot V3
+## Snapshot V4
 
 ```text
-Header (40 bytes + market)
+Header (48 bytes + market)
   magic / version / headerSize
   flags / marketLen
+  priceScale / qtyScale / quoteScale
+  scaleVersion
   WALIndex / Timestamp / orderCountHint
   headerCRC32
 
@@ -38,15 +40,16 @@ Trailer (40 bytes)
   streamCRC32
 ```
 
-每个 level 使用 21 字节，每个 order 使用 62 字节，沿用 V2 的字段布局。
+每个 level 使用 21 字节，每个 order 使用 62 字节。价格、剩余数量、原始数量和
+成交量均写成有符号 `int64` 的二进制补码，不再写 `float64` 位模式。
 `streamCRC32` 覆盖 header、market、全部 chunk payload 和 trailer prefix。
 
 ## 单一持久化格式
 
-- Snapshot 只写入和读取 V3，不保留 V1/V2 frame decoder。
+- Snapshot 只写入和读取 V4，不保留 V1/V2/V3 frame decoder。
 - Bundle 只写入和读取 V2，不保留 Bundle V1 分支。
 - `Snapshot` / `BookSnapshot` Go DTO 仅作为高层调用适配器；落盘前统一转换为
-  live `Orderbook` 并按 V3 流式编码。
+  live `Orderbook` 并按 V4 流式编码。
 
 ## 一致性边界
 
@@ -82,6 +85,6 @@ go run ./cmd/snapshotter \
 ## 失败语义
 
 - 写盘始终使用 `.tmp`，失败或取消不会替换上一版有效文件。
-- V3 chunk CRC 在 chunk 边界立即失败，stream CRC 捕获丢块、重排和截断。
+- V4 chunk CRC 在 chunk 边界立即失败，stream CRC 捕获丢块、重排和截断。
 - 恢复失败时目标 `Orderbook` 保持为空，已申请 arena slot 全部归还。
 - manifest 写入成功并按目录 fsync 后才触发 WAL 截断。

@@ -216,7 +216,7 @@ func runSequencerLoad(
 			OrderID:   engine.OrderID(i + 1),
 			UserID:    int64(i%1024 + 1),
 			Size:      1,
-			Price:     10_000 + float64(i%100),
+			Price:     engine.PriceTicks(10_000 + i%100),
 			Bid:       true,
 			Timestamp: 0,
 		}

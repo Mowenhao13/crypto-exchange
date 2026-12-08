@@ -15,7 +15,7 @@ const (
 // sequencer. ReplayBatch applies a group under one orderbook write lock.
 type ReplayOperation struct {
 	Kind      ReplayOperationKind
-	Price     float64
+	Price     PriceTicks
 	Spec      OrderSpec
 	Timestamp int64
 }

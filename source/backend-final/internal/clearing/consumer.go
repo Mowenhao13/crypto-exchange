@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
-	"math/big"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox"
 	"github.com/sirupsen/logrus"
 )
@@ -16,16 +15,16 @@ import (
 type marketAssets struct {
 	base       string
 	quote      string
-	baseScale  int64
-	quoteScale int64
+	baseScale  uint8
+	quoteScale uint8
 }
 
 func assetsForMarket(market string) (marketAssets, error) {
 	switch market {
 	case "ETH":
-		return marketAssets{base: "ETH", quote: "USDT", baseScale: 100_000_000, quoteScale: 1_000_000}, nil
+		return marketAssets{base: "ETH", quote: "USDT", baseScale: 8, quoteScale: 6}, nil
 	case "BTC":
-		return marketAssets{base: "BTC", quote: "USDT", baseScale: 100_000_000, quoteScale: 1_000_000}, nil
+		return marketAssets{base: "BTC", quote: "USDT", baseScale: 8, quoteScale: 6}, nil
 	default:
 		return marketAssets{}, fmt.Errorf("clearing: unsupported market %q", market)
 	}
@@ -83,11 +82,11 @@ func (c *Consumer) handleTrade(ctx context.Context, event engine.Event) error {
 	if err != nil {
 		return err
 	}
-	baseAmount, err := scaledValue(event.Trade.Size, assets.baseScale)
+	baseAmount, err := scaledAmount(int64(event.Trade.Size), event.QtyScale, assets.baseScale)
 	if err != nil {
 		return err
 	}
-	quoteAmount, err := scaledProduct(event.Trade.Price, event.Trade.Size, assets.quoteScale)
+	quoteAmount, err := scaledAmount(int64(event.Trade.QuoteUnits), event.QuoteScale, assets.quoteScale)
 	if err != nil {
 		return err
 	}
@@ -216,49 +215,10 @@ func tradeSettlementReference(event engine.Event) string {
 	)
 }
 
-func scaledProduct(a, b float64, scale int64) (account.Amount, error) {
-	left, err := positiveFloatRat(a)
-	if err != nil {
-		return 0, err
-	}
-	right, err := positiveFloatRat(b)
-	if err != nil {
-		return 0, err
-	}
-	return scaledRat(new(big.Rat).Mul(left, right), scale)
-}
-
-func scaledValue(value float64, scale int64) (account.Amount, error) {
-	rat, err := positiveFloatRat(value)
-	if err != nil {
-		return 0, err
-	}
-	return scaledRat(rat, scale)
-}
-
-func positiveFloatRat(value float64) (*big.Rat, error) {
-	if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
-		return nil, fmt.Errorf("amount must be finite and positive")
-	}
-	rat := new(big.Rat).SetFloat64(value)
-	if rat == nil {
-		return nil, fmt.Errorf("invalid amount")
-	}
-	return rat, nil
-}
-
-func scaledRat(value *big.Rat, scale int64) (account.Amount, error) {
-	scaled := new(big.Rat).Mul(value, new(big.Rat).SetInt64(scale))
-	numerator := scaled.Num()
-	denominator := scaled.Denom()
-	quotient := new(big.Int)
-	remainder := new(big.Int)
-	quotient.QuoRem(numerator, denominator, remainder)
-	if remainder.Sign() > 0 {
-		quotient.Add(quotient, big.NewInt(1))
-	}
-	if !quotient.IsInt64() || quotient.Sign() <= 0 {
+func scaledAmount(value int64, fromScale uint8, toScale uint8) (account.Amount, error) {
+	scaled, err := fixedpoint.Rescale(value, fromScale, toScale)
+	if err != nil || scaled <= 0 {
 		return 0, account.ErrInvalidAmount
 	}
-	return account.Amount(quotient.Int64()), nil
+	return account.Amount(scaled), nil
 }

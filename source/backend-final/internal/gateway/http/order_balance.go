@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"fmt"
-	"math"
 	"math/big"
 	"os"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/sirupsen/logrus"
 )
 
@@ -24,8 +24,9 @@ const (
 type marketAssets struct {
 	Base       string
 	Quote      string
-	BaseScale  int64
-	QuoteScale int64
+	BaseScale  uint8
+	QuoteScale uint8
+	Rules      engine.MarketRules
 }
 
 func assetsForMarket(market Market) (marketAssets, error) {
@@ -34,15 +35,17 @@ func assetsForMarket(market Market) (marketAssets, error) {
 		return marketAssets{
 			Base:       assetETH,
 			Quote:      assetUSDT,
-			BaseScale:  100_000_000,
-			QuoteScale: 1_000_000,
+			BaseScale:  8,
+			QuoteScale: 6,
+			Rules:      defaultMarketRules(),
 		}, nil
 	case MarketBTC:
 		return marketAssets{
 			Base:       assetBTC,
 			Quote:      assetUSDT,
-			BaseScale:  100_000_000,
-			QuoteScale: 1_000_000,
+			BaseScale:  8,
+			QuoteScale: 6,
+			Rules:      defaultMarketRules(),
 		}, nil
 	default:
 		return marketAssets{}, fmt.Errorf("market not found")
@@ -51,6 +54,42 @@ func assetsForMarket(market Market) (marketAssets, error) {
 
 func orderReservationID(id engine.OrderID) string {
 	return "order:" + id.String()
+}
+
+func orderResponse(snapshot engine.OrderSnapshot, rules engine.MarketRules) Order {
+	return Order{
+		UserID:       snapshot.UserID,
+		ID:           snapshot.ID,
+		Price:        fixedpoint.FormatInt64(int64(snapshot.Price), rules.PriceScale),
+		PriceTicks:   strconv.FormatInt(int64(snapshot.Price), 10),
+		Size:         fixedpoint.FormatInt64(int64(snapshot.Size), rules.QtyScale),
+		QtyLots:      strconv.FormatInt(int64(snapshot.Size), 10),
+		PriceScale:   rules.PriceScale,
+		QtyScale:     rules.QtyScale,
+		QuoteScale:   rules.QuoteScale,
+		ScaleVersion: rules.ScaleVersion,
+		Bid:          snapshot.Bid,
+		Timestamp:    snapshot.Timestamp,
+	}
+}
+
+func publicTradeResponse(market Market, trade engine.TradeEvent, rules engine.MarketRules) PublicTrade {
+	return PublicTrade{
+		TradeID:      trade.TradeID,
+		Market:       market,
+		Price:        fixedpoint.FormatInt64(int64(trade.Price), rules.PriceScale),
+		PriceTicks:   strconv.FormatInt(int64(trade.Price), 10),
+		Qty:          fixedpoint.FormatInt64(int64(trade.Size), rules.QtyScale),
+		QtyLots:      strconv.FormatInt(int64(trade.Size), 10),
+		QuoteQty:     fixedpoint.FormatInt64(int64(trade.QuoteUnits), rules.QuoteScale),
+		QuoteUnits:   strconv.FormatInt(int64(trade.QuoteUnits), 10),
+		PriceScale:   rules.PriceScale,
+		QtyScale:     rules.QtyScale,
+		QuoteScale:   rules.QuoteScale,
+		ScaleVersion: rules.ScaleVersion,
+		AggressorBid: trade.AggressorBid,
+		Timestamp:    trade.Timestamp,
+	}
 }
 
 func engineOrderType(orderType OrderType) engine.OrderType {
@@ -95,23 +134,29 @@ func engineOrderTimeInForce(orderType OrderType, raw string) (engine.TimeInForce
 	}
 }
 
-func resolvedMarketProtection(orderbook *engine.Orderbook, bid bool, requested float64) float64 {
+func resolvedMarketProtection(
+	orderbook *engine.Orderbook,
+	bid bool,
+	requested engine.PriceTicks,
+) engine.PriceTicks {
 	if requested > 0 {
 		return requested
 	}
-	multiplier := 1 + float64(defaultMarketProtectionBPS)/10_000
+	rules := orderbook.MarketRules()
 	if bid {
 		asks := orderbook.Asks()
 		if len(asks) == 0 {
 			return 0
 		}
-		return asks[0].Price * multiplier
+		price := applyBPS(asks[0].Price, 10_000+defaultMarketProtectionBPS, true)
+		return roundPriceToTick(price, rules.PriceTick, true)
 	}
 	bids := orderbook.Bids()
 	if len(bids) == 0 {
 		return 0
 	}
-	return bids[0].Price * (2 - multiplier)
+	price := applyBPS(bids[0].Price, 10_000-defaultMarketProtectionBPS, false)
+	return roundPriceToTick(price, rules.PriceTick, false)
 }
 
 func tradeSettlementReference(market Market, trade engine.TradeEvent) string {
@@ -128,7 +173,7 @@ func (ex *Exchange) reserveOrderFunds(
 	ctx context.Context,
 	market Market,
 	orderType OrderType,
-	price float64,
+	price engine.PriceTicks,
 	order engine.OrderSpec,
 	orderbook *engine.Orderbook,
 ) (string, error) {
@@ -158,21 +203,31 @@ func (ex *Exchange) reserveOrderFunds(
 			return "", fmt.Errorf("quote quantity limit orders are not supported")
 		}
 		if order.Bid {
-			amount, err = scaledProduct(price, order.Size, scale)
+			amount, err = scaledProduct(price, order.Size, assets.Rules, assets.QuoteScale)
 		} else {
-			amount, err = scaledValue(order.Size, scale)
+			amount, err = scaledQuantity(order.Size, assets.Rules.QtyScale, scale)
 		}
 	case MarketOrder:
 		if order.Bid {
 			if quantityUnit == engine.QuantityUnitQuote {
-				amount, err = scaledValue(order.Size, scale)
+				amount, err = scaledQuoteQuantity(order.Size, assets.Rules.QuoteScale, scale)
 			} else if order.ProtectionPrice > 0 {
-				amount, err = scaledProduct(order.ProtectionPrice, order.Size, scale)
+				amount, err = scaledProduct(
+					order.ProtectionPrice,
+					order.Size,
+					assets.Rules,
+					assets.QuoteScale,
+				)
 			} else {
-				amount, err = marketBuyQuoteAmount(orderbook, order.Size, scale)
+				amount, err = marketBuyQuoteAmount(
+					orderbook,
+					order.Size,
+					assets.Rules,
+					assets.QuoteScale,
+				)
 			}
 		} else {
-			amount, err = scaledValue(order.Size, scale)
+			amount, err = scaledQuantity(order.Size, assets.Rules.QtyScale, scale)
 		}
 	default:
 		return "", fmt.Errorf("invalid order type")
@@ -296,83 +351,114 @@ func demoAccountTarget() account.Amount {
 	return account.Amount(parsed)
 }
 
-func marketBuyQuoteAmount(orderbook *engine.Orderbook, size float64, scale int64) (account.Amount, error) {
-	sizeRat, err := positiveFloatRat(size)
-	if err != nil {
-		return 0, err
-	}
-
-	remaining := new(big.Rat).Set(sizeRat)
-	total := new(big.Rat)
+func marketBuyQuoteAmount(
+	orderbook *engine.Orderbook,
+	size engine.QtyLots,
+	rules engine.MarketRules,
+	quoteAssetScale uint8,
+) (account.Amount, error) {
+	remaining := int64(size)
+	total := int64(0)
 	for _, level := range orderbook.Asks() {
-		if remaining.Sign() == 0 {
+		if remaining == 0 {
 			break
 		}
-		levelVolume := new(big.Rat).SetFloat64(level.TotalVolume)
-		if levelVolume == nil || levelVolume.Sign() <= 0 {
+		if level.TotalVolume <= 0 {
 			continue
 		}
-		take := new(big.Rat).Set(levelVolume)
-		if take.Cmp(remaining) > 0 {
-			take.Set(remaining)
+		take := int64(level.TotalVolume)
+		if take > remaining {
+			take = remaining
 		}
-		price, err := positiveFloatRat(level.Price)
+		quoteUnits, err := fixedpoint.MulDivRound(
+			int64(level.Price),
+			take,
+			rules.PriceScale,
+			rules.QtyScale,
+			rules.QuoteScale,
+		)
 		if err != nil {
 			return 0, err
 		}
-		notional := new(big.Rat).Mul(price, take)
-		total.Add(total, notional)
-		remaining.Sub(remaining, take)
+		total, err = fixedpoint.AddInt64(total, quoteUnits)
+		if err != nil {
+			return 0, err
+		}
+		remaining -= take
 	}
-	if total.Sign() == 0 {
+	if total == 0 {
 		return 0, nil
 	}
-	return scaledRat(total, scale)
+	return scaledQuoteQuantity(engine.QtyLots(total), rules.QuoteScale, quoteAssetScale)
 }
 
-func scaledProduct(a, b float64, scale int64) (account.Amount, error) {
-	left, err := positiveFloatRat(a)
+func scaledProduct(
+	price engine.PriceTicks,
+	quantity engine.QtyLots,
+	rules engine.MarketRules,
+	quoteAssetScale uint8,
+) (account.Amount, error) {
+	quoteUnits, err := fixedpoint.MulDivRound(
+		int64(price),
+		int64(quantity),
+		rules.PriceScale,
+		rules.QtyScale,
+		rules.QuoteScale,
+	)
 	if err != nil {
-		return 0, err
-	}
-	right, err := positiveFloatRat(b)
-	if err != nil {
-		return 0, err
-	}
-	return scaledRat(new(big.Rat).Mul(left, right), scale)
-}
-
-func scaledValue(value float64, scale int64) (account.Amount, error) {
-	rat, err := positiveFloatRat(value)
-	if err != nil {
-		return 0, err
-	}
-	return scaledRat(rat, scale)
-}
-
-func positiveFloatRat(value float64) (*big.Rat, error) {
-	if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
-		return nil, fmt.Errorf("amount must be finite and positive")
-	}
-	rat := new(big.Rat).SetFloat64(value)
-	if rat == nil {
-		return nil, fmt.Errorf("invalid amount")
-	}
-	return rat, nil
-}
-
-func scaledRat(value *big.Rat, scale int64) (account.Amount, error) {
-	scaled := new(big.Rat).Mul(value, new(big.Rat).SetInt64(scale))
-	numerator := scaled.Num()
-	denominator := scaled.Denom()
-	quotient := new(big.Int)
-	remainder := new(big.Int)
-	quotient.QuoRem(numerator, denominator, remainder)
-	if remainder.Sign() > 0 {
-		quotient.Add(quotient, big.NewInt(1))
-	}
-	if !quotient.IsInt64() || quotient.Sign() <= 0 {
 		return 0, account.ErrInvalidAmount
 	}
-	return account.Amount(quotient.Int64()), nil
+	return scaledQuoteQuantity(engine.QtyLots(quoteUnits), rules.QuoteScale, quoteAssetScale)
+}
+
+func scaledQuantity(quantity engine.QtyLots, fromScale uint8, toScale uint8) (account.Amount, error) {
+	return rescaleAmount(int64(quantity), fromScale, toScale)
+}
+
+func scaledQuoteQuantity(
+	quantity engine.QtyLots,
+	fromScale uint8,
+	toScale uint8,
+) (account.Amount, error) {
+	return rescaleAmount(int64(quantity), fromScale, toScale)
+}
+
+func rescaleAmount(value int64, fromScale uint8, toScale uint8) (account.Amount, error) {
+	scaled, err := fixedpoint.Rescale(value, fromScale, toScale)
+	if err != nil || scaled <= 0 {
+		return 0, account.ErrInvalidAmount
+	}
+	return account.Amount(scaled), nil
+}
+
+func applyBPS(price engine.PriceTicks, bps int64, roundUp bool) engine.PriceTicks {
+	numerator := new(big.Int).Mul(big.NewInt(int64(price)), big.NewInt(bps))
+	quotient := new(big.Int)
+	remainder := new(big.Int)
+	quotient.QuoRem(numerator, big.NewInt(10_000), remainder)
+	if roundUp && remainder.Sign() > 0 {
+		quotient.Add(quotient, big.NewInt(1))
+	}
+	if !quotient.IsInt64() {
+		return 0
+	}
+	return engine.PriceTicks(quotient.Int64())
+}
+
+func roundPriceToTick(price engine.PriceTicks, tick engine.PriceTicks, roundUp bool) engine.PriceTicks {
+	if price <= 0 || tick <= 0 {
+		return 0
+	}
+	remainder := price % tick
+	if remainder == 0 {
+		return price
+	}
+	if roundUp {
+		return price + tick - remainder
+	}
+	return price - remainder
+}
+
+func defaultMarketRules() engine.MarketRules {
+	return engine.DefaultMarketRules()
 }

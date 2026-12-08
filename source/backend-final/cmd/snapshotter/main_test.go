@@ -25,7 +25,7 @@ func TestRunPublishesFromSealedWALWithoutWriterLock(t *testing.T) {
 			OrderID:      engine.OrderID(i + 1),
 			UserID:       1,
 			Size:         1,
-			Price:        float64(100 + i),
+			Price:        engine.PriceTicks(100 + i),
 			Bid:          true,
 			Timestamp:    int64(i + 1),
 			QuantityUnit: engine.QuantityUnitBase,

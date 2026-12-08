@@ -172,7 +172,7 @@ func TestEngineBackpressureWithSingleSlotRing(t *testing.T) {
 				Kind:      CommandPlace,
 				OrderType: BenchmarkGTC,
 				Bid:       true,
-				Price:     float64(1_000 + i),
+				Price:     sourceengine.PriceTicks(1_000 + i),
 				Size:      1,
 				Timestamp: time.Now().UnixNano(),
 			})

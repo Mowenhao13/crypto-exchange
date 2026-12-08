@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"math/big"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +20,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
@@ -56,28 +57,57 @@ type (
 		UserID          int64
 		Type            OrderType // limit or market
 		Bid             bool
-		Size            float64
-		Price           float64
-		ProtectionPrice float64
-		QuantityUnit    string
-		TimeInForce     string
-		Market          Market
+		Size            string `json:"size"`
+		Price           string `json:"price"`
+		ProtectionPrice string `json:"protection_price"`
+		QuantityUnit    string `json:"quantity_unit"`
+		TimeInForce     string `json:"time_in_force"`
+		Market          Market `json:"market"`
 	}
 
 	Order struct {
-		UserID    int64
-		ID        engine.OrderID
-		Price     float64
-		Size      float64
-		Bid       bool
-		Timestamp int64
+		UserID       int64
+		ID           engine.OrderID
+		Price        string
+		PriceTicks   string
+		Size         string
+		QtyLots      string
+		PriceScale   uint8
+		QtyScale     uint8
+		QuoteScale   uint8
+		ScaleVersion uint32
+		Bid          bool
+		Timestamp    int64
 	}
 
 	OrderbookData struct {
-		TotalBidVolume float64
-		TotalAskVolume float64
+		TotalBidVolume string
+		TotalAskVolume string
+		TotalBidLots   string
+		TotalAskLots   string
+		PriceScale     uint8
+		QtyScale       uint8
+		QuoteScale     uint8
+		ScaleVersion   uint32
 		Asks           []*Order
 		Bids           []*Order
+	}
+
+	PublicTrade struct {
+		TradeID      uint64
+		Market       Market
+		Price        string
+		PriceTicks   string
+		Qty          string
+		QtyLots      string
+		QuoteQty     string
+		QuoteUnits   string
+		PriceScale   uint8
+		QtyScale     uint8
+		QuoteScale   uint8
+		ScaleVersion uint32
+		AggressorBid bool
+		Timestamp    int64
 	}
 
 	UserOrder struct {
@@ -177,6 +207,98 @@ func StartServer(
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("exchange HTTP server stopped: %v", err)
 	}
+}
+
+func (r *PlaceOrderRequest) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	var request PlaceOrderRequest
+	if err := decodeJSONField(fields, &request.UserID, "userID", "user_id"); err != nil {
+		return fmt.Errorf("user_id: %w", err)
+	}
+	if err := decodeJSONField(fields, &request.Type, "type"); err != nil {
+		return fmt.Errorf("type: %w", err)
+	}
+	if err := decodeJSONField(fields, &request.Bid, "bid"); err != nil {
+		return fmt.Errorf("bid: %w", err)
+	}
+	if err := decodeJSONField(fields, &request.QuantityUnit, "quantityUnit", "quantity_unit"); err != nil {
+		return fmt.Errorf("quantity_unit: %w", err)
+	}
+	if err := decodeJSONField(fields, &request.TimeInForce, "timeInForce", "time_in_force"); err != nil {
+		return fmt.Errorf("time_in_force: %w", err)
+	}
+	if err := decodeJSONField(fields, &request.Market, "market"); err != nil {
+		return fmt.Errorf("market: %w", err)
+	}
+	size, err := decimalJSONValue(jsonField(fields, "size"))
+	if err != nil {
+		return fmt.Errorf("size: %w", err)
+	}
+	price, err := decimalJSONValue(jsonField(fields, "price"))
+	if err != nil {
+		return fmt.Errorf("price: %w", err)
+	}
+	protectionPrice, err := decimalJSONValue(jsonField(fields, "protectionPrice", "protection_price"))
+	if err != nil {
+		return fmt.Errorf("protection_price: %w", err)
+	}
+	request.Size = size
+	request.Price = price
+	request.ProtectionPrice = protectionPrice
+	*r = request
+	return nil
+}
+
+func decodeJSONField(fields map[string]json.RawMessage, target any, names ...string) error {
+	raw := jsonField(fields, names...)
+	if len(raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, target)
+}
+
+func jsonField(fields map[string]json.RawMessage, names ...string) json.RawMessage {
+	for key, raw := range fields {
+		normalizedKey := normalizeJSONField(key)
+		for _, name := range names {
+			if normalizedKey == normalizeJSONField(name) {
+				return raw
+			}
+		}
+	}
+	return nil
+}
+
+func normalizeJSONField(value string) string {
+	return strings.Map(func(char rune) rune {
+		switch char {
+		case '_', '-':
+			return -1
+		default:
+			return char
+		}
+	}, strings.ToLower(value))
+}
+
+func decimalJSONValue(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	if raw[0] == '"' {
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return "", err
+		}
+		return value, nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return "", err
+	}
+	return number.String(), nil
 }
 
 func (ex *Exchange) registerRoutes(e *echo.Echo) {
@@ -296,7 +418,7 @@ type Exchange struct {
 	soakUserStart      int64
 	soakUserEnd        int64
 	tradeCount         atomic.Uint64
-	tradeQuantityBits  atomic.Uint64
+	tradeQuantityLots  atomic.Int64
 }
 
 func NewExchange(
@@ -418,7 +540,13 @@ func (ex *Exchange) handleGetTrades(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "orderbook not found"})
 	}
 
-	return c.JSON(http.StatusOK, ob.TradesSnapshot())
+	rules := ob.MarketRules()
+	trades := ob.TradesSnapshot()
+	response := make([]PublicTrade, len(trades))
+	for i, trade := range trades {
+		response[i] = publicTradeResponse(market, trade, rules)
+	}
+	return c.JSON(http.StatusOK, response)
 }
 
 func (ex *Exchange) handleGetOrders(c echo.Context) error {
@@ -454,14 +582,7 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 			continue
 		}
 
-		order := Order{
-			ID:        orderSnapshot.ID,
-			UserID:    orderSnapshot.UserID,
-			Price:     orderSnapshot.Price,
-			Size:      orderSnapshot.Size,
-			Timestamp: orderSnapshot.Timestamp,
-			Bid:       orderSnapshot.Bid,
-		}
+		order := orderResponse(orderSnapshot, ob.MarketRules())
 
 		if order.Bid {
 			ordersResp.Bids = append(ordersResp.Bids, order)
@@ -480,46 +601,35 @@ func (ex *Exchange) handleGetBook(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]any{"msg": "market not found"})
 	}
 
+	rules := ob.MarketRules()
 	orderbookData := OrderbookData{
-		TotalBidVolume: ob.BidTotalVolume(),
-		TotalAskVolume: ob.AskTotalVolume(),
+		TotalBidVolume: fixedpoint.FormatInt64(int64(ob.BidTotalVolume()), rules.QtyScale),
+		TotalAskVolume: fixedpoint.FormatInt64(int64(ob.AskTotalVolume()), rules.QtyScale),
+		TotalBidLots:   strconv.FormatInt(int64(ob.BidTotalVolume()), 10),
+		TotalAskLots:   strconv.FormatInt(int64(ob.AskTotalVolume()), 10),
+		PriceScale:     rules.PriceScale,
+		QtyScale:       rules.QtyScale,
+		QuoteScale:     rules.QuoteScale,
+		ScaleVersion:   rules.ScaleVersion,
 		Asks:           []*Order{},
 		Bids:           []*Order{},
 	}
 
 	for _, limit := range ob.Asks() {
 		for _, order := range limit.Orders {
-			o := Order{
-				UserID:    order.UserID,
-				ID:        order.ID,
-				Price:     limit.Price,
-				Size:      order.Size,
-				Bid:       order.Bid,
-				Timestamp: order.Timestamp,
-			}
+			o := orderResponse(order, rules)
 			orderbookData.Asks = append(orderbookData.Asks, &o)
 		}
 	}
 
 	for _, limit := range ob.Bids() {
 		for _, order := range limit.Orders {
-			o := Order{
-				UserID:    order.UserID,
-				ID:        order.ID,
-				Price:     limit.Price,
-				Size:      order.Size,
-				Bid:       order.Bid,
-				Timestamp: order.Timestamp,
-			}
+			o := orderResponse(order, rules)
 			orderbookData.Bids = append(orderbookData.Bids, &o)
 		}
 	}
 
 	return c.JSON(http.StatusOK, orderbookData)
-}
-
-type PriceResponse struct {
-	Price float64
 }
 
 func (ex *Exchange) handleGetBestBid(c echo.Context) error {
@@ -536,7 +646,7 @@ func (ex *Exchange) handleGetBestBid(c echo.Context) error {
 	bestLimit := ob.Bids()[0]
 	bestOrder := bestLimit.Orders[0]
 
-	order.Price = bestLimit.Price
+	order = orderResponse(bestOrder, ob.MarketRules())
 	order.UserID = bestOrder.UserID
 
 	return c.JSON(http.StatusOK, order)
@@ -556,7 +666,7 @@ func (ex *Exchange) handleGetBestAsk(c echo.Context) error {
 	bestLimit := ob.Asks()[0]
 	bestOrder := bestLimit.Orders[0]
 
-	order.Price = bestLimit.Price
+	order = orderResponse(bestOrder, ob.MarketRules())
 	order.UserID = bestOrder.UserID
 
 	return c.JSON(http.StatusOK, order)
@@ -678,17 +788,6 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if placeOrderData.Type != LimitOrder && placeOrderData.Type != MarketOrder {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid order type"})
 	}
-	if placeOrderData.Size <= 0 {
-		return c.JSON(http.StatusBadRequest, APIError{Error: "order size must be positive"})
-	}
-	if placeOrderData.Type == LimitOrder && placeOrderData.Price <= 0 {
-		return c.JSON(http.StatusBadRequest, APIError{Error: "limit price must be positive"})
-	}
-	if placeOrderData.ProtectionPrice < 0 ||
-		math.IsNaN(placeOrderData.ProtectionPrice) ||
-		math.IsInf(placeOrderData.ProtectionPrice, 0) {
-		return c.JSON(http.StatusBadRequest, APIError{Error: "protection price must be finite and positive"})
-	}
 
 	market := Market(placeOrderData.Market)
 	orderbook, ok := ex.orderbooks[market]
@@ -699,6 +798,15 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 	}
+	rules := orderbook.MarketRules()
+	quantityScale := rules.QtyScale
+	if quantityUnit == engine.QuantityUnitQuote {
+		quantityScale = rules.QuoteScale
+	}
+	sizeTicks, err := fixedpoint.ParseInt64(placeOrderData.Size, quantityScale)
+	if err != nil || sizeTicks <= 0 {
+		return c.JSON(http.StatusBadRequest, APIError{Error: "order size must be a positive decimal"})
+	}
 	if quantityUnit == engine.QuantityUnitQuote &&
 		(placeOrderData.Type != MarketOrder || !placeOrderData.Bid) {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "quote quantity is only supported for market buys"})
@@ -707,31 +815,46 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 	}
-	rules := orderbook.MarketRules()
+	var priceTicks engine.PriceTicks
 	if placeOrderData.Type == LimitOrder {
-		if err := rules.ValidatePrice(placeOrderData.Price); err != nil {
+		parsed, err := fixedpoint.ParseInt64(placeOrderData.Price, rules.PriceScale)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, APIError{Error: "limit price must be a positive decimal"})
+		}
+		priceTicks = engine.PriceTicks(parsed)
+		if err := rules.ValidatePrice(priceTicks); err != nil {
 			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 		}
-		if err := rules.ValidateBaseQuantity(placeOrderData.Size); err != nil {
+		if err := rules.ValidateBaseQuantity(engine.QtyLots(sizeTicks)); err != nil {
 			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 		}
 	} else if quantityUnit == engine.QuantityUnitQuote {
-		if err := rules.ValidateQuoteQuantity(placeOrderData.Size); err != nil {
+		if err := rules.ValidateQuoteQuantity(engine.QuoteUnits(sizeTicks)); err != nil {
 			return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 		}
-	} else if err := rules.ValidateBaseQuantity(placeOrderData.Size); err != nil {
+	} else if err := rules.ValidateBaseQuantity(engine.QtyLots(sizeTicks)); err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
 	}
 	orderID, err := ex.orderIDs.NextOrderID()
 	if err != nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: err.Error()})
 	}
-	protectionPrice := 0.0
+	var protectionPrice engine.PriceTicks
 	if placeOrderData.Type == MarketOrder {
+		if strings.TrimSpace(placeOrderData.ProtectionPrice) != "" {
+			parsed, err := fixedpoint.ParseInt64(placeOrderData.ProtectionPrice, rules.PriceScale)
+			if err != nil || parsed < 0 {
+				return c.JSON(
+					http.StatusBadRequest,
+					APIError{Error: "protection price must be a non-negative decimal"},
+				)
+			}
+			protectionPrice = engine.PriceTicks(parsed)
+		}
 		protectionPrice = resolvedMarketProtection(
 			orderbook,
 			placeOrderData.Bid,
-			placeOrderData.ProtectionPrice,
+			protectionPrice,
 		)
 		if protectionPrice > 0 {
 			if err := rules.ValidatePrice(protectionPrice); err != nil {
@@ -742,19 +865,23 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	orderSpec := engine.OrderSpec{
 		ID:              orderID,
 		UserID:          placeOrderData.UserID,
-		Size:            placeOrderData.Size,
+		Size:            engine.QtyLots(sizeTicks),
 		Bid:             placeOrderData.Bid,
 		Type:            engineOrderType(placeOrderData.Type),
 		QuantityUnit:    quantityUnit,
 		TimeInForce:     timeInForce,
 		ProtectionPrice: protectionPrice,
+		PriceScale:      rules.PriceScale,
+		QtyScale:        rules.QtyScale,
+		QuoteScale:      rules.QuoteScale,
+		ScaleVersion:    rules.ScaleVersion,
 	}
 
 	reservationID, err := ex.reserveOrderFunds(
 		c.Request().Context(),
 		market,
 		placeOrderData.Type,
-		placeOrderData.Price,
+		priceTicks,
 		orderSpec,
 		orderbook,
 	)
@@ -771,12 +898,16 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		Market:          string(market),
 		OrderID:         orderID,
 		UserID:          placeOrderData.UserID,
-		Size:            placeOrderData.Size,
-		Price:           placeOrderData.Price,
+		Size:            engine.QtyLots(sizeTicks),
+		Price:           priceTicks,
 		ProtectionPrice: protectionPrice,
 		Bid:             placeOrderData.Bid,
 		QuantityUnit:    quantityUnit,
 		TimeInForce:     timeInForce,
+		PriceScale:      rules.PriceScale,
+		QtyScale:        rules.QtyScale,
+		QuoteScale:      rules.QuoteScale,
+		ScaleVersion:    rules.ScaleVersion,
 	})
 	if err != nil {
 		ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
@@ -803,17 +934,17 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		}
 	}
 	if len(result.Trades) > 0 {
-		totalSize := 0.0
-		sumNotional := 0.0
+		var totalSize engine.QtyLots
+		var totalQuote engine.QuoteUnits
 		for _, trade := range result.Trades {
 			totalSize += trade.Size
-			sumNotional += trade.Price * trade.Size
+			totalQuote += trade.QuoteUnits
 		}
 		logrus.WithFields(logrus.Fields{
 			"market":   market,
 			"walIndex": result.Index,
-			"size":     totalSize,
-			"avgPrice": sumNotional / totalSize,
+			"qty_lots": totalSize,
+			"quote":    totalQuote,
 		}).Info("order matched")
 	}
 
@@ -831,11 +962,15 @@ func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []e
 		if err != nil {
 			return err
 		}
-		baseAmount, err := scaledValue(trade.Size, assets.BaseScale)
+		baseAmount, err := scaledQuantity(trade.Size, assets.Rules.QtyScale, assets.BaseScale)
 		if err != nil {
 			return err
 		}
-		quoteAmount, err := scaledProduct(trade.Price, trade.Size, assets.QuoteScale)
+		quoteAmount, err := scaledQuoteQuantity(
+			engine.QtyLots(trade.QuoteUnits),
+			assets.Rules.QuoteScale,
+			assets.QuoteScale,
+		)
 		if err != nil {
 			return err
 		}

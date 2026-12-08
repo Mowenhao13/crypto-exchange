@@ -33,6 +33,14 @@ func runOrderbookDifferential(t *testing.T, seed int64) {
 
 	events := engine.NewEventQueue(256)
 	book := engine.NewOrderbookWithEventQueue(differentialMarket, events)
+	if err := book.SetMarketRules(engine.MarketRules{
+		PriceTick:    1,
+		BaseLotSize:  1,
+		QuoteStep:    1,
+		ScaleVersion: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	aggregator := NewAggregator(Options{MaxCandles: 1_440})
 	if err := aggregator.Seed(differentialMarket, book); err != nil {
 		t.Fatal(err)
@@ -53,8 +61,8 @@ func runOrderbookDifferential(t *testing.T, seed int64) {
 		switch operation := random.Intn(100); {
 		case operation < 55:
 			bid := random.Intn(2) == 0
-			price := float64(95 + random.Intn(11))
-			size := float64(random.Intn(5) + 1)
+			price := engine.PriceTicks(95 + random.Intn(11))
+			size := engine.QtyLots(random.Intn(5) + 1)
 			order := engine.NewOrderWithSpec(engine.OrderSpec{
 				ID:           nextID,
 				UserID:       userID,
@@ -87,7 +95,7 @@ func runOrderbookDifferential(t *testing.T, seed int64) {
 			order := engine.NewOrderWithSpec(engine.OrderSpec{
 				ID:           nextID,
 				UserID:       userID,
-				Size:         float64(random.Intn(5) + 1),
+				Size:         engine.QtyLots(random.Intn(5) + 1),
 				Bid:          random.Intn(2) == 0,
 				Timestamp:    timestamp,
 				Type:         engine.OrderTypeMarket,
@@ -206,8 +214,8 @@ func assertAggregatorMatchesOrderbook(
 
 	wantBestBid := levelPrice(wantBids)
 	wantBestAsk := levelPrice(wantAsks)
-	if !almostEqual(got.Ticker.BestBid, wantBestBid) ||
-		!almostEqual(got.Ticker.BestAsk, wantBestAsk) {
+	if got.Ticker.BestBid != wantBestBid ||
+		got.Ticker.BestAsk != wantBestAsk {
 		t.Fatalf(
 			"step %d: best bid/ask=%v/%v, want %v/%v",
 			step,
@@ -228,7 +236,7 @@ func aggregateBookLevels(levels []engine.BookLevel, limit int) []Level {
 	}
 	result := make([]Level, len(levels))
 	for index, level := range levels {
-		var quantity float64
+		var quantity engine.QtyLots
 		for _, order := range level.Orders {
 			quantity += order.Size
 		}
@@ -237,7 +245,7 @@ func aggregateBookLevels(levels []engine.BookLevel, limit int) []Level {
 	return result
 }
 
-func levelPrice(levels []Level) float64 {
+func levelPrice(levels []Level) engine.PriceTicks {
 	if len(levels) == 0 {
 		return 0
 	}
@@ -268,14 +276,14 @@ func applyTradeToTicker(ticker *Ticker, trade engine.TradeEvent) {
 		ticker.LowPrice = trade.Price
 	}
 	ticker.BaseVolume += trade.Size
-	ticker.QuoteVolume += trade.Price * trade.Size
+	ticker.QuoteVolume += trade.QuoteUnits
 }
 
 func tickersEqual(got, want Ticker) bool {
-	return almostEqual(got.OpenPrice, want.OpenPrice) &&
-		almostEqual(got.LastPrice, want.LastPrice) &&
-		almostEqual(got.HighPrice, want.HighPrice) &&
-		almostEqual(got.LowPrice, want.LowPrice) &&
-		almostEqual(got.BaseVolume, want.BaseVolume) &&
-		almostEqual(got.QuoteVolume, want.QuoteVolume)
+	return got.OpenPrice == want.OpenPrice &&
+		got.LastPrice == want.LastPrice &&
+		got.HighPrice == want.HighPrice &&
+		got.LowPrice == want.LowPrice &&
+		got.BaseVolume == want.BaseVolume &&
+		got.QuoteVolume == want.QuoteVolume
 }

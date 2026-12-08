@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,9 +23,13 @@ type TradeDAO struct {
 type marketTradeJSON struct {
 	TradeID      uint64      `json:"trade_id"`
 	Symbol       string      `json:"symbol"`
-	Price        json.Number `json:"price"`
-	Qty          json.Number `json:"qty"`
-	QuoteQty     json.Number `json:"quote_qty"`
+	PriceTicks   int64       `json:"price_ticks"`
+	QtyLots      int64       `json:"qty_lots"`
+	QuoteUnits   json.Number `json:"quote_units"`
+	PriceScale   uint8       `json:"price_scale"`
+	QtyScale     uint8       `json:"qty_scale"`
+	QuoteScale   uint8       `json:"quote_scale"`
+	ScaleVersion uint32      `json:"scale_version"`
 	MakerOrderID uint64      `json:"maker_order_id"`
 	TakerOrderID uint64      `json:"taker_order_id"`
 	Aggressor    trade.Side  `json:"aggressor_side"`
@@ -60,9 +65,13 @@ func (d *TradeDAO) InsertMarketTrades(ctx context.Context, tradesIn []trade.Mark
 		row := marketTradeJSON{
 			TradeID:      marketTrade.TradeID,
 			Symbol:       marketTrade.Symbol,
-			Price:        json.Number(marketTrade.Price),
-			Qty:          json.Number(marketTrade.Qty),
-			QuoteQty:     json.Number(marketTrade.QuoteQty),
+			PriceTicks:   int64(marketTrade.PriceTicks),
+			QtyLots:      int64(marketTrade.QtyLots),
+			QuoteUnits:   json.Number(strconv.FormatInt(int64(marketTrade.QuoteUnits), 10)),
+			PriceScale:   marketTrade.PriceScale,
+			QtyScale:     marketTrade.QtyScale,
+			QuoteScale:   marketTrade.QuoteScale,
+			ScaleVersion: marketTrade.ScaleVersion,
 			MakerOrderID: marketTrade.MakerOrderID,
 			TakerOrderID: marketTrade.TakerOrderID,
 			Aggressor:    marketTrade.Aggressor,
@@ -77,9 +86,13 @@ func (d *TradeDAO) InsertMarketTrades(ctx context.Context, tradesIn []trade.Mark
 		INSERT INTO %s.market_trades (
 			trade_id,
 			symbol,
-			price,
-			qty,
-			quote_qty,
+			price_ticks,
+			qty_lots,
+			quote_units,
+			price_scale,
+			qty_scale,
+			quote_scale,
+			scale_version,
 			maker_order_id,
 			taker_order_id,
 			aggressor_side,

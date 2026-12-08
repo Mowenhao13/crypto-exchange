@@ -161,8 +161,8 @@ export async function placeOrder({ type, bid, size, price = 0, market = 'ETH' })
   const { data } = await api.post('/order', {
     Type: type,
     Bid: Boolean(bid),
-    Size: Number(size),
-    Price: Number(price),
+    Size: String(size),
+    Price: type === 'LIMIT' ? String(price) : '',
     Market: market,
   });
   if (data.OrderID === undefined || data.OrderID === null) {

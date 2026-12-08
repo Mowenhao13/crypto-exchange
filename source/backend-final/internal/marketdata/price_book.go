@@ -1,19 +1,19 @@
 package marketdata
 
-import "math"
+import "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 
 // priceBook mirrors the matching orderbook's price index shape: a treap orders
 // price levels while a map provides O(1) node lookup. It stores only aggregate
 // quantity because order ownership remains in marketState.orders.
 type priceBook struct {
 	root  *priceNode
-	nodes map[float64]*priceNode
+	nodes map[engine.PriceTicks]*priceNode
 	bid   bool
 }
 
 type priceNode struct {
-	price    float64
-	quantity float64
+	price    engine.PriceTicks
+	quantity engine.QtyLots
 	priority uint64
 	left     *priceNode
 	right    *priceNode
@@ -21,12 +21,12 @@ type priceNode struct {
 
 func newPriceBook(bid bool) *priceBook {
 	return &priceBook{
-		nodes: make(map[float64]*priceNode),
+		nodes: make(map[engine.PriceTicks]*priceNode),
 		bid:   bid,
 	}
 }
 
-func (b *priceBook) set(price, quantity float64) {
+func (b *priceBook) set(price engine.PriceTicks, quantity engine.QtyLots) {
 	if quantity <= 0 {
 		b.remove(price)
 		return
@@ -44,7 +44,7 @@ func (b *priceBook) set(price, quantity float64) {
 	b.root = insertPriceNode(b.root, node, b.bid)
 }
 
-func (b *priceBook) remove(price float64) {
+func (b *priceBook) remove(price engine.PriceTicks) {
 	if _, ok := b.nodes[price]; !ok {
 		return
 	}
@@ -57,7 +57,7 @@ func (b *priceBook) remove(price float64) {
 	}
 }
 
-func (b *priceBook) quantity(price float64) float64 {
+func (b *priceBook) quantity(price engine.PriceTicks) engine.QtyLots {
 	node := b.nodes[price]
 	if node == nil {
 		return 0
@@ -65,7 +65,7 @@ func (b *priceBook) quantity(price float64) float64 {
 	return node.quantity
 }
 
-func (b *priceBook) bestPrice() float64 {
+func (b *priceBook) bestPrice() engine.PriceTicks {
 	node := b.root
 	if node == nil {
 		return 0
@@ -123,7 +123,7 @@ func insertPriceNode(root, node *priceNode, bid bool) *priceNode {
 	return root
 }
 
-func removePriceNode(root *priceNode, price float64, bid bool) (*priceNode, *priceNode) {
+func removePriceNode(root *priceNode, price engine.PriceTicks, bid bool) (*priceNode, *priceNode) {
 	if root == nil {
 		return nil, nil
 	}
@@ -155,7 +155,7 @@ func mergePriceNodes(left, right *priceNode) *priceNode {
 	return right
 }
 
-func priceBefore(left, right float64, bid bool) bool {
+func priceBefore(left, right engine.PriceTicks, bid bool) bool {
 	if bid {
 		return left > right
 	}
@@ -176,8 +176,8 @@ func rotatePriceRight(root *priceNode) *priceNode {
 	return next
 }
 
-func pricePriority(price float64) uint64 {
-	value := math.Float64bits(price)
+func pricePriority(price engine.PriceTicks) uint64 {
+	value := uint64(price)
 	value ^= value >> 30
 	value *= 0xbf58476d1ce4e5b9
 	value ^= value >> 27

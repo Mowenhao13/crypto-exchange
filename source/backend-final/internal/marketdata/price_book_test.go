@@ -3,6 +3,8 @@ package marketdata
 import (
 	"sort"
 	"testing"
+
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 )
 
 func TestPriceBookOrdersBestLevelsWithoutSortingFullMap(t *testing.T) {
@@ -64,16 +66,16 @@ func TestPriceBookMatchesSortedMapReference(t *testing.T) {
 	const levelCount = 5_000
 	for _, bid := range []bool{true, false} {
 		book := newPriceBook(bid)
-		expected := make(map[float64]float64, levelCount)
+		expected := make(map[engine.PriceTicks]engine.QtyLots, levelCount)
 		for index := 0; index < levelCount; index++ {
-			price := float64((index*7919)%levelCount + 1)
-			quantity := float64(index%17 + 1)
+			price := engine.PriceTicks((index*7919)%levelCount + 1)
+			quantity := engine.QtyLots(index%17 + 1)
 			book.set(price, quantity)
 			expected[price] = quantity
 		}
 		for price := 1; price <= levelCount; price += 3 {
-			book.remove(float64(price))
-			delete(expected, float64(price))
+			book.remove(engine.PriceTicks(price))
+			delete(expected, engine.PriceTicks(price))
 		}
 
 		want := make([]Level, 0, len(expected))

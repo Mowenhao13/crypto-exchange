@@ -32,20 +32,29 @@ Matching Core
   存储消费者按 `trade_id` 幂等收敛。
 
 消息使用 symbol 作为 Kafka key，保证同一交易对的事件进入同一分区并保持发送顺序。
-当前序列化格式为 JSON，字段使用十进制字符串，避免 `float64` 在消息中丢失定点
-精度。Producer 使用 Snappy 压缩；在小消息场景下，它比当前 Go 客户端的历史 LZ4
-解压路径占用更低的内存。
+当前序列化格式为 JSON。消息同时携带整数真值和十进制字符串：下游计算、数据库
+写入使用 `price_ticks`、`qty_lots`、`quote_units`，人类可读接口使用
+`price`、`qty`、`quote_qty`。所有金额语义都附带 scale 元数据，不依赖
+`float64`。Producer 使用 Snappy 压缩；在小消息场景下，它比当前 Go 客户端的历史
+LZ4 解压路径占用更低的内存。
 
 Payload 主要字段：
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "trade_id": 123456789,
   "symbol": "BTCUSDT",
   "price": "100000.12500000",
   "qty": "0.50000000",
   "quote_qty": "50000.06250000",
+  "price_ticks": "10000012500000",
+  "qty_lots": "50000000",
+  "quote_units": "50000062500",
+  "price_scale": 8,
+  "qty_scale": 8,
+  "quote_scale": 6,
+  "scale_version": 1,
   "maker_user_id": 7,
   "maker_order_id": 8001,
   "taker_user_id": 8,
@@ -107,7 +116,8 @@ trade-events-mysql-v1
 - 批内先按唯一键去重；跨批重复使用
   `ON DUPLICATE KEY UPDATE trade_id = trade_id`，不显式更新自增主键。
 - 写入后在同一事务内重新读取并逐字段核对。相同唯一键但 symbol、side、role、
-  price、qty、quote_qty、fee、fee_asset 或时间不一致时，返回不可重试的
+  price_ticks、qty_lots、quote_units、scale 元数据、fee、fee_asset 或时间
+  不一致时，返回不可重试的
   `ErrIdempotencyConflict`，该消息直接进入 MySQL DLQ。
 - 不同 user 可能落在不同 shard，因此不假设跨 shard 原子事务；依靠幂等和重试
   最终收敛。

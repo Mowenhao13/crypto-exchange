@@ -28,3 +28,19 @@ ClickHouse 和 MySQL。下游失败使用有界重试与独立 DLQ，消费者 l
 - `docs/architecture/storage/database/clickhouse-single-node-deployment.md`
 - `docs/architecture/messaging/trade-event-pipeline.md`
 - `docs/architecture/messaging/kafka-single-node-deployment.md`
+
+## 定点价格与数量
+
+核心撮合、WAL、快照、Kafka 成交事件和数据库统一使用整数刻度：
+
+- `price_ticks BIGINT`
+- `qty_lots BIGINT`
+- `quote_units DECIMAL(38, 0)`
+- `price_scale`、`qty_scale`、`quote_scale`、`scale_version`
+
+价格和数量不能以 `FLOAT/DOUBLE` 作为业务真值。API 的十进制字符串和数据库
+中的可读视图只属于边界表示。`user_trades` 的新增整数列通过
+`008_fixed_point_trade_columns.sql` 双写迁移，旧 decimal 列暂时保留用于兼容
+查询；确认数据一致后可以删除。
+
+成交额必须用 128 位整数或 `big.Int` 计算，不能先乘成 `float64` 再转整数。

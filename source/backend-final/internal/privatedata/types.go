@@ -7,6 +7,7 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 )
 
@@ -44,10 +45,18 @@ type OrderUpdate struct {
 	Side              string         `json:"side"`
 	Type              string         `json:"type"`
 	Status            string         `json:"status"`
-	Price             float64        `json:"price"`
-	OriginalSize      float64        `json:"original_size"`
-	RemainingSize     float64        `json:"remaining_size"`
-	FilledSize        float64        `json:"filled_size"`
+	Price             string         `json:"price"`
+	PriceTicks        string         `json:"price_ticks"`
+	OriginalSize      string         `json:"original_size"`
+	RemainingSize     string         `json:"remaining_size"`
+	FilledSize        string         `json:"filled_size"`
+	OriginalQtyLots   string         `json:"original_qty_lots"`
+	RemainingQtyLots  string         `json:"remaining_qty_lots"`
+	FilledQtyLots     string         `json:"filled_qty_lots"`
+	PriceScale        uint8          `json:"price_scale"`
+	QtyScale          uint8          `json:"qty_scale"`
+	QuoteScale        uint8          `json:"quote_scale"`
+	ScaleVersion      uint32         `json:"scale_version"`
 	QuantityUnit      string         `json:"quantity_unit"`
 	TimeInForce       string         `json:"time_in_force"`
 	TerminationReason string         `json:"termination_reason"`
@@ -62,8 +71,15 @@ type TradeUpdate struct {
 	Market         string         `json:"market"`
 	Side           string         `json:"side"`
 	LiquidityRole  string         `json:"liquidity_role"`
-	Price          float64        `json:"price"`
-	Size           float64        `json:"size"`
+	Price          string         `json:"price"`
+	Size           string         `json:"size"`
+	PriceTicks     string         `json:"price_ticks"`
+	QtyLots        string         `json:"qty_lots"`
+	QuoteUnits     string         `json:"quote_units"`
+	PriceScale     uint8          `json:"price_scale"`
+	QtyScale       uint8          `json:"qty_scale"`
+	QuoteScale     uint8          `json:"quote_scale"`
+	ScaleVersion   uint32         `json:"scale_version"`
 	EngineSequence uint64         `json:"engine_sequence"`
 	Timestamp      int64          `json:"timestamp_unix_millis"`
 }
@@ -161,10 +177,18 @@ func newOrderMessage(event engine.Event) OrderUpdate {
 		Side:              side,
 		Type:              order.Type.String(),
 		Status:            order.Status.String(),
-		Price:             order.Price,
-		OriginalSize:      order.OriginalSize,
-		RemainingSize:     order.Size,
-		FilledSize:        order.FilledSize,
+		Price:             fixedpoint.FormatInt64(int64(order.Price), event.PriceScale),
+		PriceTicks:        strconv.FormatInt(int64(order.Price), 10),
+		OriginalSize:      fixedpoint.FormatInt64(int64(order.OriginalSize), event.QtyScale),
+		RemainingSize:     fixedpoint.FormatInt64(int64(order.Size), event.QtyScale),
+		FilledSize:        fixedpoint.FormatInt64(int64(order.FilledSize), event.QtyScale),
+		OriginalQtyLots:   strconv.FormatInt(int64(order.OriginalSize), 10),
+		RemainingQtyLots:  strconv.FormatInt(int64(order.Size), 10),
+		FilledQtyLots:     strconv.FormatInt(int64(order.FilledSize), 10),
+		PriceScale:        event.PriceScale,
+		QtyScale:          event.QtyScale,
+		QuoteScale:        event.QuoteScale,
+		ScaleVersion:      event.ScaleVersion,
 		QuantityUnit:      order.QuantityUnit.String(),
 		TimeInForce:       order.TimeInForce.String(),
 		TerminationReason: order.TerminationReason.String(),

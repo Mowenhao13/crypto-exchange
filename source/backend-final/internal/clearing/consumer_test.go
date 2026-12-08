@@ -145,9 +145,13 @@ func TestConsumerReleasesExpiredOrderReservation(t *testing.T) {
 
 func tradeEvent(sequence uint64) engine.Event {
 	return engine.Event{
-		Sequence: sequence,
-		Market:   "ETH",
-		Kind:     engine.EventKindTrade,
+		Sequence:     sequence,
+		Market:       "ETH",
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			TradeID: sequence + 1_000,
 			AskOrder: engine.OrderSnapshot{
@@ -163,9 +167,10 @@ func tradeEvent(sequence uint64) engine.Event {
 				Status: engine.OrderStatusFilled,
 				Bid:    true,
 			},
-			Size:      1,
-			Price:     100,
-			Timestamp: 123,
+			Size:       1,
+			Price:      100,
+			QuoteUnits: 100,
+			Timestamp:  123,
 		},
 	}
 }

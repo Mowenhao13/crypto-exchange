@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 )
 
 var (
@@ -43,7 +42,7 @@ func (ob *Orderbook) Snapshot() BookSnapshot {
 func (ob *Orderbook) VisitSide(
 	bid bool,
 	onStart func(levelCount int),
-	onLevel func(price, totalVolume float64, orderCount int),
+	onLevel func(price PriceTicks, totalVolume QtyLots, orderCount int),
 	onOrder func(OrderSnapshot),
 ) {
 	ob.lockRead()
@@ -81,7 +80,7 @@ func (ob *Orderbook) VisitSide(
 func (ob *Orderbook) VisitBook(
 	ctx context.Context,
 	onStart func(BookMeta) error,
-	onLevel func(bid bool, price, totalVolume float64, orderCount int) error,
+	onLevel func(bid bool, price PriceTicks, totalVolume QtyLots, orderCount int) error,
 	onOrder func(OrderSnapshot) error,
 ) error {
 	if ctx == nil {
@@ -267,11 +266,11 @@ func restoreLevelsValidated(
 	orderArena *orderArena,
 	orders map[OrderID]uint32,
 	poolShard int,
-) (float64, error) {
-	var totalVolume float64
-	var previous float64
+) (QtyLots, error) {
+	var totalVolume QtyLots
+	var previous PriceTicks
 	for i, level := range levels {
-		if level.Price <= 0 || math.IsNaN(level.Price) || math.IsInf(level.Price, 0) {
+		if level.Price <= 0 {
 			return 0, fmt.Errorf("%w: invalid price %v", ErrInvalidSnapshot, level.Price)
 		}
 		if i > 0 {
@@ -294,7 +293,7 @@ func restoreLevelsValidated(
 		limit := limits.slot(limitIdx)
 		tree.insert(pricePool, limits, limitIdx)
 
-		var levelVolume float64
+		var levelVolume QtyLots
 		for _, snapshot := range level.Orders {
 			if _, exists := orders[snapshot.ID]; exists {
 				return 0, fmt.Errorf("%w: duplicate order ID %d", ErrInvalidSnapshot, snapshot.ID)
@@ -331,13 +330,13 @@ func restoreLevels(
 	orderArena *orderArena,
 	orders map[OrderID]uint32,
 	poolShard int,
-) (float64, error) {
+) (QtyLots, error) {
 	var (
-		totalVolume float64
-		previous    float64
+		totalVolume QtyLots
+		previous    PriceTicks
 	)
 	for i, level := range levels {
-		if level.Price <= 0 || math.IsNaN(level.Price) || math.IsInf(level.Price, 0) {
+		if level.Price <= 0 {
 			return 0, fmt.Errorf("%w: invalid price %v", ErrInvalidSnapshot, level.Price)
 		}
 		if i > 0 {
@@ -360,7 +359,7 @@ func restoreLevels(
 		limit := limits.slot(limitIdx)
 		tree.insert(pricePool, limits, limitIdx)
 
-		var levelVolume float64
+		var levelVolume QtyLots
 		for _, snapshot := range level.Orders {
 			if snapshot.ID == 0 {
 				return 0, fmt.Errorf("%w: order ID is zero", ErrInvalidSnapshot)
@@ -374,10 +373,10 @@ func restoreLevels(
 			if snapshot.Price != level.Price {
 				return 0, fmt.Errorf("%w: order %d price mismatch", ErrInvalidSnapshot, snapshot.ID)
 			}
-			if snapshot.Size <= 0 || math.IsNaN(snapshot.Size) || math.IsInf(snapshot.Size, 0) {
+			if snapshot.Size <= 0 {
 				return 0, fmt.Errorf("%w: order %d has invalid size %v", ErrInvalidSnapshot, snapshot.ID, snapshot.Size)
 			}
-			if snapshot.OriginalSize <= 0 || math.IsNaN(snapshot.OriginalSize) || math.IsInf(snapshot.OriginalSize, 0) {
+			if snapshot.OriginalSize <= 0 {
 				return 0, fmt.Errorf(
 					"%w: order %d has invalid original size %v",
 					ErrInvalidSnapshot,
@@ -385,7 +384,7 @@ func restoreLevels(
 					snapshot.OriginalSize,
 				)
 			}
-			if snapshot.FilledSize < 0 || math.IsNaN(snapshot.FilledSize) || math.IsInf(snapshot.FilledSize, 0) {
+			if snapshot.FilledSize < 0 {
 				return 0, fmt.Errorf(
 					"%w: order %d has invalid filled size %v",
 					ErrInvalidSnapshot,
@@ -393,7 +392,7 @@ func restoreLevels(
 					snapshot.FilledSize,
 				)
 			}
-			if math.Abs(snapshot.OriginalSize-snapshot.FilledSize-snapshot.Size) > 1e-9 {
+			if snapshot.OriginalSize-snapshot.FilledSize != snapshot.Size {
 				return 0, fmt.Errorf(
 					"%w: order %d quantity invariant original=%v filled=%v remaining=%v",
 					ErrInvalidSnapshot,
@@ -511,17 +510,17 @@ type BookRestoreBuilder struct {
 	currentLimitIdx  uint32
 	currentLimit     *Limit
 	currentBid       bool
-	currentPrice     float64
-	currentVolume    float64
+	currentPrice     PriceTicks
+	currentVolume    QtyLots
 	expectedOrders   int
 	actualOrders     int
 	havePreviousAsk  bool
 	havePreviousBid  bool
-	previousAskPrice float64
-	previousBidPrice float64
+	previousAskPrice PriceTicks
+	previousBidPrice PriceTicks
 
-	askVolume float64
-	bidVolume float64
+	askVolume QtyLots
+	bidVolume QtyLots
 }
 
 // BeginRestore reserves the target orderbook for a transactional stream. The
@@ -557,8 +556,8 @@ func (ob *Orderbook) BeginRestore(orderCountHint int, validate bool) (*BookResto
 // each side, matching the persisted snapshot format.
 func (b *BookRestoreBuilder) BeginLevel(
 	bid bool,
-	price float64,
-	totalVolume float64,
+	price PriceTicks,
+	totalVolume QtyLots,
 	orderCount int,
 ) error {
 	if b == nil || b.closed {
@@ -567,10 +566,10 @@ func (b *BookRestoreBuilder) BeginLevel(
 	if b.currentLimit != nil {
 		return fmt.Errorf("%w: previous level has not ended", ErrInvalidSnapshot)
 	}
-	if price <= 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+	if price <= 0 {
 		return fmt.Errorf("%w: invalid price %v", ErrInvalidSnapshot, price)
 	}
-	if totalVolume <= 0 || math.IsNaN(totalVolume) || math.IsInf(totalVolume, 0) {
+	if totalVolume <= 0 {
 		return fmt.Errorf("%w: invalid level volume %v", ErrInvalidSnapshot, totalVolume)
 	}
 	if orderCount < 1 {
@@ -665,7 +664,7 @@ func (b *BookRestoreBuilder) EndLevel() error {
 		)
 	}
 	actualVolume := b.currentLimit.TotalVolume
-	if math.Abs(actualVolume-b.currentVolume) > 1e-9 {
+	if actualVolume != b.currentVolume {
 		return fmt.Errorf(
 			"%w: level %v volume=%v orders=%v",
 			ErrInvalidSnapshot,
@@ -737,7 +736,7 @@ func (b *BookRestoreBuilder) Abort() {
 	b.ob.unlockWrite()
 }
 
-func validateRestoreOrder(snapshot OrderSnapshot, bid bool, price float64) error {
+func validateRestoreOrder(snapshot OrderSnapshot, bid bool, price PriceTicks) error {
 	if snapshot.ID == 0 {
 		return fmt.Errorf("%w: order ID is zero", ErrInvalidSnapshot)
 	}
@@ -747,10 +746,10 @@ func validateRestoreOrder(snapshot OrderSnapshot, bid bool, price float64) error
 	if snapshot.Price != price {
 		return fmt.Errorf("%w: order %d price mismatch", ErrInvalidSnapshot, snapshot.ID)
 	}
-	if snapshot.Size <= 0 || math.IsNaN(snapshot.Size) || math.IsInf(snapshot.Size, 0) {
+	if snapshot.Size <= 0 {
 		return fmt.Errorf("%w: order %d has invalid size %v", ErrInvalidSnapshot, snapshot.ID, snapshot.Size)
 	}
-	if snapshot.OriginalSize <= 0 || math.IsNaN(snapshot.OriginalSize) || math.IsInf(snapshot.OriginalSize, 0) {
+	if snapshot.OriginalSize <= 0 {
 		return fmt.Errorf(
 			"%w: order %d has invalid original size %v",
 			ErrInvalidSnapshot,
@@ -758,7 +757,7 @@ func validateRestoreOrder(snapshot OrderSnapshot, bid bool, price float64) error
 			snapshot.OriginalSize,
 		)
 	}
-	if snapshot.FilledSize < 0 || math.IsNaN(snapshot.FilledSize) || math.IsInf(snapshot.FilledSize, 0) {
+	if snapshot.FilledSize < 0 {
 		return fmt.Errorf(
 			"%w: order %d has invalid filled size %v",
 			ErrInvalidSnapshot,
@@ -766,7 +765,7 @@ func validateRestoreOrder(snapshot OrderSnapshot, bid bool, price float64) error
 			snapshot.FilledSize,
 		)
 	}
-	if math.Abs(snapshot.OriginalSize-snapshot.FilledSize-snapshot.Size) > 1e-9 {
+	if snapshot.OriginalSize-snapshot.FilledSize != snapshot.Size {
 		return fmt.Errorf(
 			"%w: order %d quantity invariant original=%v filled=%v remaining=%v",
 			ErrInvalidSnapshot,

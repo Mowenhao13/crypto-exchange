@@ -73,7 +73,7 @@ func NewOrderPool(capacity int) *OrderPool {
     return p
 }
 
-func (p *OrderPool) Acquire(id, userID int64, size float64, bid bool) *Order {
+func (p *OrderPool) Acquire(id OrderID, userID int64, size QtyLots, bid bool) *Order {
     // 实际高性能引擎中，这里会结合线程亲和性或无锁 CAS 操作
     p.mu.Lock()
     if p.head < 0 {

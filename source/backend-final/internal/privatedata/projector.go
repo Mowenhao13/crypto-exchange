@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
 
 type Projector struct {
@@ -42,8 +43,15 @@ func (p *Projector) Apply(event engine.Event) {
 				Market:         event.Market,
 				Side:           "buy",
 				LiquidityRole:  bidRole,
-				Price:          event.Trade.Price,
-				Size:           event.Trade.Size,
+				Price:          fixedpoint.FormatInt64(int64(event.Trade.Price), event.PriceScale),
+				Size:           fixedpoint.FormatInt64(int64(event.Trade.Size), event.QtyScale),
+				PriceTicks:     strconv.FormatInt(int64(event.Trade.Price), 10),
+				QtyLots:        strconv.FormatInt(int64(event.Trade.Size), 10),
+				QuoteUnits:     strconv.FormatInt(int64(event.Trade.QuoteUnits), 10),
+				PriceScale:     event.PriceScale,
+				QtyScale:       event.QtyScale,
+				QuoteScale:     event.QuoteScale,
+				ScaleVersion:   event.ScaleVersion,
 				EngineSequence: event.Sequence,
 				Timestamp:      event.Trade.Timestamp,
 			})
@@ -55,8 +63,15 @@ func (p *Projector) Apply(event engine.Event) {
 				Market:         event.Market,
 				Side:           "sell",
 				LiquidityRole:  askRole,
-				Price:          event.Trade.Price,
-				Size:           event.Trade.Size,
+				Price:          fixedpoint.FormatInt64(int64(event.Trade.Price), event.PriceScale),
+				Size:           fixedpoint.FormatInt64(int64(event.Trade.Size), event.QtyScale),
+				PriceTicks:     strconv.FormatInt(int64(event.Trade.Price), 10),
+				QtyLots:        strconv.FormatInt(int64(event.Trade.Size), 10),
+				QuoteUnits:     strconv.FormatInt(int64(event.Trade.QuoteUnits), 10),
+				PriceScale:     event.PriceScale,
+				QtyScale:       event.QtyScale,
+				QuoteScale:     event.QuoteScale,
+				ScaleVersion:   event.ScaleVersion,
 				EngineSequence: event.Sequence,
 				Timestamp:      event.Trade.Timestamp,
 			})

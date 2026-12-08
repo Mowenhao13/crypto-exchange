@@ -15,6 +15,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	httpapi "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
@@ -120,12 +121,12 @@ func main() {
 
 	cfg := simulator.Config{
 		UserID:         8,
-		OrderSize:      10,
-		MinSpread:      20,
+		OrderSize:      engine.QtyLots(1_000_000_000),
+		MinSpread:      engine.PriceTicks(2_000_000_000),
 		MakeInterval:   1 * time.Second,
-		SeedOffset:     40,
+		SeedOffset:     engine.PriceTicks(4_000_000_000),
 		ExchangeClient: c,
-		PriceOffset:    10,
+		PriceOffset:    engine.PriceTicks(1_000_000_000),
 	}
 	maker := simulator.NewMarketMaker(cfg)
 
@@ -222,7 +223,7 @@ func marketOrderPlacer(c *simulator.Client) {
 		order := simulator.PlaceOrderParams{
 			UserID: 7,
 			Bid:    bid,
-			Size:   1,
+			Size:   engine.QtyLots(100_000_000),
 		}
 
 		_, err := c.PlaceMarketOrder(&order)

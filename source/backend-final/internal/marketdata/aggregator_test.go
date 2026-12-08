@@ -52,25 +52,25 @@ func TestAggregatorBuildsDepthTickerAndCandle(t *testing.T) {
 		t.Fatalf("unexpected best prices: %+v", snapshot.Ticker)
 	}
 
-	applyTrade(t, aggregator, 4, 101, 0.4, now)
+	applyTrade(t, aggregator, 4, 101, 4, now)
 	applyOrder(t, aggregator, 5, engine.OrderSnapshot{
 		ID:        2,
 		Price:     101,
-		Size:      0.6,
+		Size:      6,
 		Status:    engine.OrderStatusPartiallyFilled,
 		Timestamp: now.UnixMilli(),
 	})
 
 	snapshot, _ = aggregator.Snapshot("ETH-USDT", 10)
-	assertLevels(t, snapshot.Asks, []Level{{Price: 101, Quantity: 0.6}})
+	assertLevels(t, snapshot.Asks, []Level{{Price: 101, Quantity: 6}})
 	if snapshot.Ticker.LastPrice != 101 {
 		t.Fatalf("last price = %v, want 101", snapshot.Ticker.LastPrice)
 	}
-	if !almostEqual(snapshot.Ticker.BaseVolume, 0.4) {
-		t.Fatalf("base volume = %v, want 0.4", snapshot.Ticker.BaseVolume)
+	if snapshot.Ticker.BaseVolume != 4 {
+		t.Fatalf("base volume = %v, want 4", snapshot.Ticker.BaseVolume)
 	}
-	if !almostEqual(snapshot.Ticker.QuoteVolume, 40.4) {
-		t.Fatalf("quote volume = %v, want 40.4", snapshot.Ticker.QuoteVolume)
+	if snapshot.Ticker.QuoteVolume != 404 {
+		t.Fatalf("quote volume = %v, want 404", snapshot.Ticker.QuoteVolume)
 	}
 	if snapshot.Ticker.HighPrice != 101 || snapshot.Ticker.LowPrice != 101 {
 		t.Fatalf("unexpected high/low: %+v", snapshot.Ticker)
@@ -145,7 +145,7 @@ func TestAggregatorPublishesDeltaAndSnapshotIsDetached(t *testing.T) {
 	}
 	defer subscription.Close()
 
-	applyTrade(t, aggregator, 2, 100, 0.5, now)
+	applyTrade(t, aggregator, 2, 100, 5, now)
 	select {
 	case message := <-subscription.Messages():
 		if message.Type != MessageTypeDelta {
@@ -186,7 +186,7 @@ func TestAggregatorDropsForSlowSubscriberWithoutBlocking(t *testing.T) {
 	defer subscription.Close()
 
 	for sequence := uint64(1); sequence <= 3; sequence++ {
-		applyTrade(t, aggregator, sequence, float64(100+sequence), 1, now)
+		applyTrade(t, aggregator, sequence, engine.PriceTicks(100+sequence), 1, now)
 	}
 	if dropped := subscription.Dropped(); dropped == 0 {
 		t.Fatal("slow subscriber did not drop any messages")
@@ -323,7 +323,7 @@ func BenchmarkAggregatorApplyTrade(b *testing.B) {
 		Kind:   engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			Price:     100,
-			Size:      0.1,
+			Size:      1,
 			Timestamp: now.UnixMilli(),
 		},
 	}
@@ -360,8 +360,9 @@ func BenchmarkAggregatorTradesBySize(b *testing.B) {
 						Sequence: uint64(eventIndex + 1),
 						Kind:     engine.EventKindTrade,
 						Trade: engine.TradeEvent{
-							Price:        float64(100 + eventIndex%100),
-							Size:         0.01,
+							Price:        engine.PriceTicks(100 + eventIndex%100),
+							Size:         1,
+							QuoteUnits:   engine.QuoteUnits(100 + eventIndex%100),
 							AggressorBid: eventIndex%2 == 0,
 							Timestamp:    now.Add(time.Duration(eventIndex%180) * time.Minute).UnixMilli(),
 						},
@@ -404,7 +405,7 @@ func BenchmarkAggregatorDepthBySize(b *testing.B) {
 							Order: engine.OrderSnapshot{
 								ID:        engine.OrderID(eventIndex + 1),
 								Bid:       bid,
-								Price:     float64(1_000 + eventIndex),
+								Price:     engine.PriceTicks(1_000 + eventIndex),
 								Size:      1,
 								Status:    engine.OrderStatusOpen,
 								Timestamp: now.UnixMilli(),
@@ -454,18 +455,20 @@ func BenchmarkAggregatorSnapshotTopN(b *testing.B) {
 	}
 }
 
-func buildDepthBenchmarkData(size int) (*Aggregator, map[float64]float64, map[float64]float64) {
+func buildDepthBenchmarkData(
+	size int,
+) (*Aggregator, map[engine.PriceTicks]engine.QtyLots, map[engine.PriceTicks]engine.QtyLots) {
 	now := time.UnixMilli(1_700_000_000_000)
 	aggregator := NewAggregator(Options{
 		Now: func() time.Time {
 			return now
 		},
 	})
-	legacyBids := make(map[float64]float64, size/2)
-	legacyAsks := make(map[float64]float64, size/2)
+	legacyBids := make(map[engine.PriceTicks]engine.QtyLots, size/2)
+	legacyAsks := make(map[engine.PriceTicks]engine.QtyLots, size/2)
 	for eventIndex := 0; eventIndex < size; eventIndex++ {
 		bid := eventIndex%2 == 0
-		price := float64(1_000 + eventIndex)
+		price := engine.PriceTicks(1_000 + eventIndex)
 		if bid {
 			legacyBids[price] = 1
 		} else {
@@ -494,7 +497,11 @@ func buildDepthBenchmarkData(size int) (*Aggregator, map[float64]float64, map[fl
 	return aggregator, legacyBids, legacyAsks
 }
 
-func legacySortedLevels(levels map[float64]float64, bid bool, limit int) []Level {
+func legacySortedLevels(
+	levels map[engine.PriceTicks]engine.QtyLots,
+	bid bool,
+	limit int,
+) []Level {
 	result := make([]Level, 0, len(levels))
 	for price, quantity := range levels {
 		result = append(result, Level{Price: price, Quantity: quantity})
@@ -514,9 +521,13 @@ func legacySortedLevels(levels map[float64]float64, bid bool, limit int) []Level
 func applyOrder(t *testing.T, aggregator *Aggregator, sequence uint64, order engine.OrderSnapshot) {
 	t.Helper()
 	applied, err := aggregator.Apply(engine.Event{
-		Market:   "ETH-USDT",
-		Sequence: sequence,
-		Kind:     engine.EventKindOrderState,
+		Market:       "ETH-USDT",
+		Sequence:     sequence,
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindOrderState,
 		Order: engine.OrderStateEvent{
 			Order:     order,
 			Timestamp: order.Timestamp,
@@ -530,15 +541,27 @@ func applyOrder(t *testing.T, aggregator *Aggregator, sequence uint64, order eng
 	}
 }
 
-func applyTrade(t *testing.T, aggregator *Aggregator, sequence uint64, price, size float64, at time.Time) {
+func applyTrade(
+	t *testing.T,
+	aggregator *Aggregator,
+	sequence uint64,
+	price engine.PriceTicks,
+	size engine.QtyLots,
+	at time.Time,
+) {
 	t.Helper()
 	applied, err := aggregator.Apply(engine.Event{
-		Market:   "ETH-USDT",
-		Sequence: sequence,
-		Kind:     engine.EventKindTrade,
+		Market:       "ETH-USDT",
+		Sequence:     sequence,
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			Price:        price,
 			Size:         size,
+			QuoteUnits:   engine.QuoteUnits(int64(price) * int64(size)),
 			AggressorBid: true,
 			Timestamp:    at.UnixMilli(),
 		},
@@ -557,17 +580,8 @@ func assertLevels(t *testing.T, got, want []Level) {
 		t.Fatalf("levels = %+v, want %+v", got, want)
 	}
 	for i := range want {
-		if !almostEqual(got[i].Price, want[i].Price) || !almostEqual(got[i].Quantity, want[i].Quantity) {
+		if got[i].Price != want[i].Price || got[i].Quantity != want[i].Quantity {
 			t.Fatalf("level[%d] = %+v, want %+v", i, got[i], want[i])
 		}
-	}
-}
-
-func TestAlmostEqualHandlesLargeValues(t *testing.T) {
-	if !almostEqual(1e12, 1e12+1e-3) {
-		t.Fatal("relative tolerance rejected a close value")
-	}
-	if almostEqual(1, 1.1) {
-		t.Fatal("unexpected equality")
 	}
 }

@@ -17,6 +17,10 @@ All event payload fields are scalar values or detached `OrderSnapshot` values.
 No event contains `*Order`, a slice, a map, or another reference that can be
 mutated by the orderbook after publication.
 
+Prices, quantities, and quote amounts are integer ticks/lots. The event envelope
+also carries `price_scale`, `qty_scale`, `quote_scale`, and `scale_version` so an
+asynchronous consumer never needs to infer units from the market symbol.
+
 ## Lifecycle
 
 1. A command enters the orderbook and is validated.

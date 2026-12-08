@@ -148,9 +148,13 @@ func waitForCursor(t *testing.T, dispatcher *Dispatcher, want uint64) {
 
 func orderStateEvent(sequence uint64, orderID engine.OrderID) engine.Event {
 	return engine.Event{
-		Sequence: sequence,
-		Market:   "ETH",
-		Kind:     engine.EventKindOrderState,
+		Sequence:     sequence,
+		Market:       "ETH",
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindOrderState,
 		Order: engine.OrderStateEvent{
 			Order: engine.OrderSnapshot{
 				ID:           orderID,
@@ -172,9 +176,13 @@ func tradeEvent(
 	bidID engine.OrderID,
 ) engine.Event {
 	return engine.Event{
-		Sequence: sequence,
-		Market:   "ETH",
-		Kind:     engine.EventKindTrade,
+		Sequence:     sequence,
+		Market:       "ETH",
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			TradeID: tradeID,
 			AskOrder: engine.OrderSnapshot{
@@ -196,6 +204,7 @@ func tradeEvent(
 			},
 			Size:         1,
 			Price:        100,
+			QuoteUnits:   100,
 			AggressorBid: true,
 			Timestamp:    1_764_637_323_123,
 		},

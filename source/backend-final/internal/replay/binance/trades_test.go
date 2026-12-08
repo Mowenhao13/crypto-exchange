@@ -27,7 +27,7 @@ func TestReaderReadsCSV(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.AggTradeID != 1 || first.Price != 100.25 || first.SourceRow != 1 {
+	if first.AggTradeID != 1 || first.Price != 10_025_000_000 || first.SourceRow != 1 {
 		t.Fatalf("unexpected first trade: %+v", first)
 	}
 	second, err := reader.Next()

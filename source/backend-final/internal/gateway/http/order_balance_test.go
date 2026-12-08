@@ -548,8 +548,8 @@ func TestResolvedMarketProtectionDefaultsToFivePercent(t *testing.T) {
 	if got := resolvedMarketProtection(book, true, 0); got != 105 {
 		t.Fatalf("buy protection = %v, want 105", got)
 	}
-	if got := resolvedMarketProtection(book, false, 0); got != 85.5 {
-		t.Fatalf("sell protection = %v, want 85.5", got)
+	if got := resolvedMarketProtection(book, false, 0); got != 85 {
+		t.Fatalf("sell protection = %v, want 85", got)
 	}
 	if got := resolvedMarketProtection(book, true, 110); got != 110 {
 		t.Fatalf("explicit protection = %v, want 110", got)

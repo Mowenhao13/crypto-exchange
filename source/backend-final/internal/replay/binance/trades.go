@@ -10,12 +10,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
 
 type Trade struct {
 	AggTradeID   uint64
-	Price        float64
-	Quantity     float64
+	Price        engine.PriceTicks
+	Quantity     engine.QtyLots
 	FirstTradeID uint64
 	LastTradeID  uint64
 	TimestampUS  int64
@@ -89,11 +92,11 @@ func (r *Reader) Next() (Trade, error) {
 	if err != nil {
 		return Trade{}, fmt.Errorf("binance: row %d aggregate trade ID: %w", r.row, err)
 	}
-	price, err := strconv.ParseFloat(record[1], 64)
+	price, err := fixedpoint.ParseInt64(record[1], 8)
 	if err != nil || price <= 0 {
 		return Trade{}, fmt.Errorf("binance: row %d price %q is invalid", r.row, record[1])
 	}
-	quantity, err := strconv.ParseFloat(record[2], 64)
+	quantity, err := fixedpoint.ParseInt64(record[2], 8)
 	if err != nil || quantity <= 0 {
 		return Trade{}, fmt.Errorf("binance: row %d quantity %q is invalid", r.row, record[2])
 	}
@@ -120,8 +123,8 @@ func (r *Reader) Next() (Trade, error) {
 
 	return Trade{
 		AggTradeID:   aggTradeID,
-		Price:        price,
-		Quantity:     quantity,
+		Price:        engine.PriceTicks(price),
+		Quantity:     engine.QtyLots(quantity),
 		FirstTradeID: firstTradeID,
 		LastTradeID:  lastTradeID,
 		TimestampUS:  timestampUS,

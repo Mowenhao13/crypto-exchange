@@ -19,10 +19,14 @@ var (
 // Snapshot binds an orderbook image to the command WAL position represented by
 // that image.
 type Snapshot struct {
-	Market    string
-	WALIndex  uint64
-	Timestamp int64
-	Book      engine.BookSnapshot
+	Market       string
+	PriceScale   uint8
+	QtyScale     uint8
+	QuoteScale   uint8
+	ScaleVersion uint32
+	WALIndex     uint64
+	Timestamp    int64
+	Book         engine.BookSnapshot
 }
 
 type Store struct {
@@ -55,6 +59,17 @@ func (s *Store) Path() string {
 
 func (s *Store) Write(snapshot Snapshot) error {
 	book := engine.NewOrderbookWithTradeHistory(false)
+	if err := book.SetMarketRules(engine.MarketRules{
+		PriceScale:   snapshot.PriceScale,
+		QtyScale:     snapshot.QtyScale,
+		QuoteScale:   snapshot.QuoteScale,
+		PriceTick:    1,
+		BaseLotSize:  1,
+		QuoteStep:    1,
+		ScaleVersion: snapshot.ScaleVersion,
+	}); err != nil {
+		return err
+	}
 	if err := book.RestoreValidated(snapshot.Book); err != nil {
 		return err
 	}
@@ -95,10 +110,14 @@ func (s *Store) Load() (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return Snapshot{
-		Market:    header.Market,
-		WALIndex:  header.WALIndex,
-		Timestamp: header.Timestamp,
-		Book:      book.Snapshot(),
+		Market:       header.Market,
+		PriceScale:   header.PriceScale,
+		QtyScale:     header.QtyScale,
+		QuoteScale:   header.QuoteScale,
+		ScaleVersion: header.ScaleVersion,
+		WALIndex:     header.WALIndex,
+		Timestamp:    header.Timestamp,
+		Book:         book.Snapshot(),
 	}, nil
 }
 

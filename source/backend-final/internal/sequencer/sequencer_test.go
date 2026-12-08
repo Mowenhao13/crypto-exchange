@@ -49,7 +49,7 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 					OrderID:   id,
 					UserID:    int64(j + 1),
 					Size:      1,
-					Price:     float64(9_000 + i),
+					Price:     engine.PriceTicks(9_000 + i),
 					Bid:       true,
 					Timestamp: int64(id),
 				})
@@ -147,7 +147,7 @@ func TestSequencerUsesManagedOrderPoolAcrossApplyAndReplay(t *testing.T) {
 			OrderID:   id,
 			UserID:    1,
 			Size:      1,
-			Price:     float64(9_000 + id),
+			Price:     engine.PriceTicks(9_000 + id),
 			Bid:       true,
 			Timestamp: int64(id),
 		})
@@ -604,7 +604,7 @@ func TestSequencerHonorsWALByteWatermark(t *testing.T) {
 			OrderID: engine.OrderID(i + 1),
 			UserID:  1,
 			Size:    1,
-			Price:   float64(100 + i),
+			Price:   engine.PriceTicks(100 + i),
 			Bid:     true,
 		})
 		if err != nil {
@@ -656,7 +656,7 @@ func TestSequencerCloseDrainsIngressRing(t *testing.T) {
 				OrderID: engine.OrderID(i + 1),
 				UserID:  1,
 				Size:    1,
-				Price:   float64(100 + i),
+				Price:   engine.PriceTicks(100 + i),
 				Bid:     true,
 			})
 			results <- err
@@ -724,7 +724,7 @@ func BenchmarkSequencerSubmit(b *testing.B) {
 				OrderID:   id,
 				UserID:    1,
 				Size:      1,
-				Price:     float64(10_000 + sequence%1_000),
+				Price:     engine.PriceTicks(10_000 + sequence%1_000),
 				Bid:       true,
 				Timestamp: int64(sequence),
 			})

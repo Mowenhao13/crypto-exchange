@@ -1,0 +1,32 @@
+File: engine.test
+Build ID: 74e5237ef0d56bbe102f51ff2b46e6bcd4ade3cc
+Type: alloc_space
+Time: 2026-12-08 12:59:55 CST
+Showing nodes accounting for 1463.76MB, 99.31% of 1474MB total
+Dropped 58 nodes (cum <= 7.37MB)
+      flat  flat%   sum%        cum   cum%
+  725.58MB 49.23% 49.23%   725.58MB 49.23%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewOrderWithSpec (inline)
+  604.60MB 41.02% 90.24%   604.60MB 41.02%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).match
+   65.04MB  4.41% 94.66%    65.04MB  4.41%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceNodePool).acquire (inline)
+   31.80MB  2.16% 96.81%    31.80MB  2.16%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*orderArena).addChunk
+   18.83MB  1.28% 98.09%    99.41MB  6.74%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).placeLimitOrderLocked
+   15.54MB  1.05% 99.14%    15.54MB  1.05%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*limitArena).grow
+    2.37MB  0.16% 99.31%   859.16MB 58.29%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.BenchmarkOrderbookPriceLevelIndex.func1
+         0     0% 99.31%   131.21MB  8.90%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceLimitOrder
+         0     0% 99.31%   604.60MB 41.02%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).PlaceMarketOrderSpec
+         0     0% 99.31%    15.54MB  1.05%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).acquireLimit (inline)
+         0     0% 99.31%    31.80MB  2.16%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).acquireOrder
+         0     0% 99.31%   131.21MB  8.90%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).placeLimitOrderSpecWithSnapshot
+         0     0% 99.31%   604.60MB 41.02%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).placeMarketOrderLocked
+         0     0% 99.31%    15.54MB  1.05%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*limitArena).acquire
+         0     0% 99.31%    31.80MB  2.16%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*orderArena).acquire
+         0     0% 99.31%    31.80MB  2.16%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*orderArena).acquireSpec
+         0     0% 99.31%    31.80MB  2.16%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*orderArena).grow (inline)
+         0     0% 99.31%    65.04MB  4.41%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceTree).insert
+         0     0% 99.31%    65.04MB  4.41%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceTree).splitChild
+         0     0% 99.31%   604.60MB 41.02%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.BenchmarkOrderbookMarketMatchPool
+         0     0% 99.31%   725.58MB 49.23%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.NewOrderWithID
+         0     0% 99.31%   604.60MB 41.02%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.benchmarkOrderbookMarketMatch
+         0     0% 99.31%  1443.24MB 97.91%  testing.(*B).launch
+         0     0% 99.31%    20.52MB  1.39%  testing.(*B).run1.func1
+         0     0% 99.31%  1464.78MB 99.37%  testing.(*B).runN

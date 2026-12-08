@@ -236,6 +236,9 @@ func (s *ShadowSnapshotter) Run(
 }
 
 func applyShadowCommand(book *engine.Orderbook, cmd command.Command) error {
+	if err := cmd.ValidateMarketRules(book.MarketRules()); err != nil {
+		return err
+	}
 	switch cmd.Kind {
 	case command.KindPlaceLimit:
 		_, err := book.PlaceLimitOrderSpec(cmd.Price, cmd.OrderSpec())

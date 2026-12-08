@@ -109,7 +109,7 @@ func testEngineSubmitSyncLinearizable(t *testing.T, journaling bool) {
 			Kind:      CommandPlace,
 			OrderType: BenchmarkGTC,
 			Bid:       true,
-			Price:     float64(1_000 + id),
+			Price:     engine.PriceTicks(1_000 + id),
 			Size:      2,
 			Timestamp: call,
 		})
@@ -133,7 +133,7 @@ func testEngineSubmitSyncLinearizable(t *testing.T, journaling bool) {
 				Symbol:    0,
 				Kind:      CommandMove,
 				Bid:       true,
-				Price:     float64(900 + id),
+				Price:     engine.PriceTicks(900 + id),
 				Size:      2,
 				NewSize:   3,
 				Timestamp: call,

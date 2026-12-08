@@ -16,6 +16,7 @@ DDL：
 
 - `deploy/clickhouse/schema/001_market_trades.sql`
 - `source/backend-final/internal/storage/mysql/migrations/004_trade_events.sql`
+- `source/backend-final/internal/storage/mysql/migrations/008_fixed_point_trade_columns.sql`
 
 ## 2. 数据模型
 
@@ -25,7 +26,8 @@ DDL：
 
 - `trade_id`：全局唯一成交 ID。
 - `symbol`：规范化的交易对，例如 `BTCUSDT`。
-- `price`、`qty`、`quote_qty`：定点数成交价格、基础币数量和计价币总额。
+- `price_ticks`、`qty_lots`、`quote_units`：整数成交价格、基础币数量和计价币总额。
+- `price_scale`、`qty_scale`、`quote_scale`、`scale_version`：解释整数刻度的元数据。
 - `maker_order_id`、`taker_order_id`：双方订单 ID。
 - `aggressor_side`：`BUY` 或 `SELL`。
 - `created_at`：UTC 成交时间，精度为微秒。
@@ -54,7 +56,8 @@ ClickHouse 不提供关系数据库意义上的唯一约束。`trade_id` 的全�
 - `trade_id`：关联 ClickHouse 公共成交的逻辑外键。
 - `order_id`：用户订单 ID。
 - `side`、`role`：用户方向及 `MAKER` / `TAKER` 角色。
-- `price`、`qty`、`quote_qty`：成交快照，避免订单详情查询依赖远端 OLAP 库。
+- `price_ticks`、`qty_lots`、`quote_units`：整数成交快照，避免订单详情查询
+  依赖远端 OLAP 库；scale 元数据随行保存。
 - `fee`、`fee_asset`：手续费金额与币种。当前阶段手续费固定为 `0`，
   `fee_asset` 默认空字符串；未来启用收费时直接写入实际值，不需要改表。
 - `created_at`：UTC Unix 微秒。
@@ -87,9 +90,13 @@ SELECT
     symbol,
     side,
     role,
-    price,
-    qty,
-    quote_qty,
+    price_ticks,
+    qty_lots,
+    quote_units,
+    price_scale,
+    qty_scale,
+    quote_scale,
+    scale_version,
     fee,
     fee_asset,
     created_at
@@ -105,9 +112,13 @@ ORDER BY id;
 ```sql
 SELECT
     trade_id,
-    price,
-    qty,
-    quote_qty,
+    price_ticks,
+    qty_lots,
+    quote_units,
+    price_scale,
+    qty_scale,
+    quote_scale,
+    scale_version,
     maker_order_id,
     taker_order_id,
     aggressor_side,

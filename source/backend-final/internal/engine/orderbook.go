@@ -3,11 +3,16 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"math"
 	"sync"
+
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
 
 var ErrEventQueueAlreadySet = errors.New("engine: event queue already set")
+
+type PriceTicks = fixedpoint.PriceTicks
+type QtyLots = fixedpoint.QtyLots
+type QuoteUnits = fixedpoint.QuoteUnits
 
 type OrderType uint8
 
@@ -100,107 +105,120 @@ func (r TerminationReason) String() string {
 }
 
 type MarketRules struct {
-	PriceTick   float64
-	BaseLotSize float64
-	QuoteStep   float64
-
-	priceTickInv   float64
-	baseLotSizeInv float64
-	quoteStepInv   float64
+	PriceScale   uint8
+	QtyScale     uint8
+	QuoteScale   uint8
+	PriceTick    PriceTicks
+	BaseLotSize  QtyLots
+	QuoteStep    QuoteUnits
+	ScaleVersion uint32
 }
 
 func DefaultMarketRules() MarketRules {
 	return MarketRules{
-		PriceTick:   0.00000001,
-		BaseLotSize: 0.00000001,
-		QuoteStep:   0.000001,
-	}.normalized()
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		PriceTick:    1,
+		BaseLotSize:  1,
+		QuoteStep:    1,
+		ScaleVersion: 1,
+	}
 }
 
 func (r MarketRules) normalized() MarketRules {
-	r.priceTickInv = 1 / r.PriceTick
-	r.baseLotSizeInv = 1 / r.BaseLotSize
-	r.quoteStepInv = 1 / r.QuoteStep
+	if r.ScaleVersion == 0 {
+		defaults := DefaultMarketRules()
+		r.ScaleVersion = defaults.ScaleVersion
+		if r.PriceScale == 0 && r.QtyScale == 0 && r.QuoteScale == 0 {
+			r.PriceScale = defaults.PriceScale
+			r.QtyScale = defaults.QtyScale
+			r.QuoteScale = defaults.QuoteScale
+		}
+	}
 	return r
 }
 
 func (r MarketRules) Validate() error {
-	steps := []struct {
-		name  string
-		value float64
-	}{
-		{name: "price tick", value: r.PriceTick},
-		{name: "base lot", value: r.BaseLotSize},
-		{name: "quote step", value: r.QuoteStep},
+	if r.PriceScale > fixedpoint.MaxScale ||
+		r.QtyScale > fixedpoint.MaxScale ||
+		r.QuoteScale > fixedpoint.MaxScale {
+		return fmt.Errorf("market scales must not exceed %d", fixedpoint.MaxScale)
 	}
-	for _, step := range steps {
-		if step.value <= 0 || math.IsNaN(step.value) || math.IsInf(step.value, 0) {
-			return fmt.Errorf("%s must be finite and positive", step.name)
-		}
+	if r.PriceTick <= 0 {
+		return fmt.Errorf("price tick must be positive")
+	}
+	if r.BaseLotSize <= 0 {
+		return fmt.Errorf("base lot size must be positive")
+	}
+	if r.QuoteStep <= 0 {
+		return fmt.Errorf("quote step must be positive")
+	}
+	if r.ScaleVersion == 0 {
+		return fmt.Errorf("scale version must be positive")
 	}
 	return nil
 }
 
-func (r MarketRules) ValidatePrice(price float64) error {
-	if price <= 0 || math.IsNaN(price) || math.IsInf(price, 0) {
-		return fmt.Errorf("price must be finite and positive")
+func (r MarketRules) ValidateScaleMetadata(
+	priceScale uint8,
+	qtyScale uint8,
+	quoteScale uint8,
+	scaleVersion uint32,
+) error {
+	if scaleVersion == 0 {
+		return nil
 	}
-	if !alignedToStep(price, r.PriceTick, r.priceTickInv) {
+	if priceScale != r.PriceScale ||
+		qtyScale != r.QtyScale ||
+		quoteScale != r.QuoteScale ||
+		scaleVersion != r.ScaleVersion {
+		return fmt.Errorf(
+			"market scale mismatch command=(%d,%d,%d,v%d) book=(%d,%d,%d,v%d)",
+			priceScale,
+			qtyScale,
+			quoteScale,
+			scaleVersion,
+			r.PriceScale,
+			r.QtyScale,
+			r.QuoteScale,
+			r.ScaleVersion,
+		)
+	}
+	return nil
+}
+
+func (r MarketRules) ValidatePrice(price PriceTicks) error {
+	if price <= 0 {
+		return fmt.Errorf("price must be positive")
+	}
+	if price%r.PriceTick != 0 {
 		return fmt.Errorf("price %v is not aligned to tick %v", price, r.PriceTick)
 	}
 	return nil
 }
 
-func (r MarketRules) ValidateBaseQuantity(quantity float64) error {
-	if quantity <= 0 || math.IsNaN(quantity) || math.IsInf(quantity, 0) {
-		return fmt.Errorf("base quantity must be finite and positive")
+func (r MarketRules) ValidateBaseQuantity(quantity QtyLots) error {
+	if quantity <= 0 {
+		return fmt.Errorf("base quantity must be positive")
 	}
-	if !alignedToStep(quantity, r.BaseLotSize, r.baseLotSizeInv) {
+	if quantity%r.BaseLotSize != 0 {
 		return fmt.Errorf("base quantity %v is not aligned to lot %v", quantity, r.BaseLotSize)
 	}
 	return nil
 }
 
-func (r MarketRules) ValidateQuoteQuantity(quantity float64) error {
-	if quantity <= 0 || math.IsNaN(quantity) || math.IsInf(quantity, 0) {
-		return fmt.Errorf("quote quantity must be finite and positive")
+func (r MarketRules) ValidateQuoteQuantity(quantity QuoteUnits) error {
+	if quantity <= 0 {
+		return fmt.Errorf("quote quantity must be positive")
 	}
-	if !alignedToStep(quantity, r.QuoteStep, r.quoteStepInv) {
+	if quantity%r.QuoteStep != 0 {
 		return fmt.Errorf("quote quantity %v is not aligned to step %v", quantity, r.QuoteStep)
 	}
 	return nil
 }
 
-func alignedToStep(value, step, inverse float64) bool {
-	if inverse == 0 {
-		inverse = 1 / step
-	}
-	ratio := value * inverse
-	return math.Abs(ratio-math.Round(ratio)) <= math.Max(1e-9, math.Abs(ratio)*1e-12)
-}
-
-func floorToStep(value, step float64) float64 {
-	if value <= 0 {
-		return 0
-	}
-	ratio := value / step
-	return math.Round(math.Floor(ratio+1e-12)) * step
-}
-
-func floorToStepInverse(value, step, inverse float64) float64 {
-	if value <= 0 {
-		return 0
-	}
-	if inverse == 0 {
-		inverse = 1 / step
-	}
-	ratio := value * inverse
-	return math.Round(math.Floor(ratio+1e-12)) / inverse
-}
-
 type OrderStatus uint8
-
-const quantityEpsilon = 1e-12
 
 const (
 	OrderStatusNew OrderStatus = iota
@@ -239,16 +257,16 @@ func (s OrderStatus) String() string {
 type Order struct {
 	ID                OrderID
 	UserID            int64
-	Size              float64
-	OriginalSize      float64
-	FilledSize        float64
+	Size              QtyLots
+	OriginalSize      QtyLots
+	FilledSize        QtyLots
 	Bid               bool
 	Timestamp         int64
 	Status            OrderStatus
 	Type              OrderType
 	QuantityUnit      QuantityUnit
 	TimeInForce       TimeInForce
-	ProtectionPrice   float64
+	ProtectionPrice   PriceTicks
 	TerminationReason TerminationReason
 
 	// Internal arena indices are never exposed outside the engine package.
@@ -264,18 +282,22 @@ type Order struct {
 type OrderSpec struct {
 	ID              OrderID
 	UserID          int64
-	Size            float64
+	Size            QtyLots
 	Bid             bool
 	Timestamp       int64
 	Type            OrderType
 	QuantityUnit    QuantityUnit
 	TimeInForce     TimeInForce
-	ProtectionPrice float64
+	ProtectionPrice PriceTicks
+	PriceScale      uint8
+	QtyScale        uint8
+	QuoteScale      uint8
+	ScaleVersion    uint32
 }
 
 // NewOrderWithID is the deterministic constructor used by replay and tests.
 // External ingress must obtain the ID from OrderIDSequencer.
-func NewOrderWithID(id OrderID, userID int64, size float64, bid bool, timestamp int64) *Order {
+func NewOrderWithID(id OrderID, userID int64, size QtyLots, bid bool, timestamp int64) *Order {
 	return NewOrderWithSpec(OrderSpec{
 		ID:        id,
 		UserID:    userID,
@@ -305,7 +327,7 @@ func applyOrderSpec(o *Order, spec OrderSpec) {
 	o.ProtectionPrice = spec.ProtectionPrice
 }
 
-func (o *Order) prepare(id OrderID, userID int64, size float64, bid bool, timestamp int64) {
+func (o *Order) prepare(id OrderID, userID int64, size QtyLots, bid bool, timestamp int64) {
 	o.ID = id
 	o.UserID = userID
 	o.Size = size
@@ -334,7 +356,7 @@ func (o *Order) reset() {
 }
 
 func (o *Order) String() string {
-	return fmt.Sprintf("[size: %.2f] | [id: %d]", o.Size, o.ID)
+	return fmt.Sprintf("[size: %d] | [id: %d]", o.Size, o.ID)
 }
 
 func (o *Order) Side() string {
@@ -345,10 +367,10 @@ func (o *Order) Side() string {
 }
 
 func (o *Order) IsFilled() bool {
-	return o.Size <= quantityEpsilon
+	return o.Size <= 0
 }
 
-func (o *Order) fill(size float64) {
+func (o *Order) fill(size QtyLots) {
 	o.Size -= size
 	o.FilledSize += size
 }
@@ -394,8 +416,8 @@ func (o *Order) copySnapshot(snapshot OrderSnapshot) {
 // Limit is one price level. Orders are linked by uint32 indices in FIFO order,
 // while the price index stores uint32 limit slots in a fixed-fanout B-tree.
 type Limit struct {
-	Price       float64
-	TotalVolume float64
+	Price       PriceTicks
+	TotalVolume QtyLots
 
 	headIdx     uint32
 	tailIdx     uint32
@@ -404,7 +426,7 @@ type Limit struct {
 	inUse       bool
 }
 
-func (l *Limit) reset(price float64) {
+func (l *Limit) reset(price PriceTicks) {
 	l.Price = price
 	l.TotalVolume = 0
 	l.headIdx = invalidIdx
@@ -477,10 +499,10 @@ func (l *Limit) unlink(orders *orderArena, o *Order) {
 type OrderSnapshot struct {
 	ID                OrderID
 	UserID            int64
-	Price             float64
-	Size              float64
-	OriginalSize      float64
-	FilledSize        float64
+	Price             PriceTicks
+	Size              QtyLots
+	OriginalSize      QtyLots
+	FilledSize        QtyLots
 	Timestamp         int64
 	Type              OrderType
 	QuantityUnit      QuantityUnit
@@ -491,12 +513,12 @@ type OrderSnapshot struct {
 }
 
 type BookLevel struct {
-	Price       float64
-	TotalVolume float64
+	Price       PriceTicks
+	TotalVolume QtyLots
 	Orders      []OrderSnapshot
 }
 
-func snapshotOrder(o *Order, price float64) OrderSnapshot {
+func snapshotOrder(o *Order, price PriceTicks) OrderSnapshot {
 	return OrderSnapshot{
 		ID:                o.ID,
 		UserID:            o.UserID,
@@ -528,8 +550,8 @@ type Orderbook struct {
 	trades     []TradeEvent
 	keepTrades bool
 
-	askVolume float64
-	bidVolume float64
+	askVolume QtyLots
+	bidVolume QtyLots
 
 	market         string
 	events         *EventQueue
@@ -683,7 +705,7 @@ func (ob *Orderbook) orderSnapshot(idx uint32) (OrderSnapshot, bool) {
 	return snapshotOrder(order, limit.Price), true
 }
 
-func (ob *Orderbook) acquireLimit(price float64) uint32 {
+func (ob *Orderbook) acquireLimit(price PriceTicks) uint32 {
 	return ob.limits.acquire(price)
 }
 
@@ -692,6 +714,7 @@ func (ob *Orderbook) releaseLimit(idx uint32) {
 }
 
 func (ob *Orderbook) SetMarketRules(rules MarketRules) error {
+	rules = rules.normalized()
 	if err := rules.Validate(); err != nil {
 		return err
 	}
@@ -700,7 +723,7 @@ func (ob *Orderbook) SetMarketRules(rules MarketRules) error {
 	if len(ob.orders) != 0 || ob.asks.root != nil || ob.bids.root != nil {
 		return ErrBookNotEmpty
 	}
-	ob.rules = rules.normalized()
+	ob.rules = rules
 	return nil
 }
 
@@ -745,7 +768,7 @@ func (ob *Orderbook) SetEventQueue(market string, events *EventQueue) error {
 	return nil
 }
 
-func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, error) {
+func (ob *Orderbook) PlaceLimitOrder(price PriceTicks, o *Order) ([]TradeEvent, error) {
 	if err := validateOrder(o); err != nil {
 		return nil, err
 	}
@@ -757,7 +780,7 @@ func (ob *Orderbook) PlaceLimitOrder(price float64, o *Order) ([]TradeEvent, err
 }
 
 func (ob *Orderbook) placeLimitOrderLocked(
-	price float64,
+	price PriceTicks,
 	o *Order,
 	orderIdx uint32,
 	reusableLimitIdx uint32,
@@ -796,7 +819,10 @@ func (ob *Orderbook) placeLimitOrderLocked(
 		}
 		return nil, nil
 	}
-	trades, matchCount := ob.match(o, price, timestamp, collectTrades)
+	trades, matchCount, err := ob.match(o, price, timestamp, collectTrades)
+	if err != nil {
+		return nil, err
+	}
 
 	if !o.IsFilled() {
 		if o.TimeInForce == TimeInForceIOC {
@@ -858,20 +884,20 @@ func (ob *Orderbook) placeLimitOrderLocked(
 // PlaceLimitOrderSpec uses the orderbook pool for orders that may rest on the
 // book and runs terminal IOC/FOK orders on an in-place scratch slot with zero
 // heap allocations.
-func (ob *Orderbook) PlaceLimitOrderSpec(price float64, spec OrderSpec) ([]TradeEvent, error) {
+func (ob *Orderbook) PlaceLimitOrderSpec(price PriceTicks, spec OrderSpec) ([]TradeEvent, error) {
 	trades, _, err := ob.placeLimitOrderSpecWithSnapshot(price, spec, true)
 	return trades, err
 }
 
 // PlaceLimitOrderSpecNoTrades executes a limit order spec without allocating or
 // returning a TradeEvent slice. Published events and KeepTrades remain intact.
-func (ob *Orderbook) PlaceLimitOrderSpecNoTrades(price float64, spec OrderSpec) error {
+func (ob *Orderbook) PlaceLimitOrderSpecNoTrades(price PriceTicks, spec OrderSpec) error {
 	_, _, err := ob.placeLimitOrderSpecWithSnapshot(price, spec, false)
 	return err
 }
 
 func (ob *Orderbook) placeLimitOrderSpecWithSnapshot(
-	price float64,
+	price PriceTicks,
 	spec OrderSpec,
 	collectTrades bool,
 ) ([]TradeEvent, OrderSnapshot, error) {
@@ -889,14 +915,24 @@ func (ob *Orderbook) placeLimitOrderSpecWithSnapshot(
 	if spec.ID == 0 {
 		return nil, OrderSnapshot{}, fmt.Errorf("order id must be positive")
 	}
-	if spec.Size <= 0 || math.IsNaN(spec.Size) || math.IsInf(spec.Size, 0) {
-		return nil, OrderSnapshot{}, fmt.Errorf("order size must be finite and positive")
+	if spec.Size <= 0 {
+		return nil, OrderSnapshot{}, fmt.Errorf("order size must be positive")
 	}
 	if spec.Timestamp <= 0 {
 		return nil, OrderSnapshot{}, fmt.Errorf("order timestamp must be positive")
 	}
 
 	ob.lockWrite()
+	rules := ob.rules
+	if err := rules.ValidateScaleMetadata(
+		spec.PriceScale,
+		spec.QtyScale,
+		spec.QuoteScale,
+		spec.ScaleVersion,
+	); err != nil {
+		ob.unlockWrite()
+		return nil, OrderSnapshot{}, err
+	}
 	if spec.TimeInForce == TimeInForceIOC || spec.TimeInForce == TimeInForceFOK {
 		o := &ob.scratchOrder
 		applyOrderSpec(o, spec)
@@ -950,8 +986,8 @@ func (ob *Orderbook) placeLimitOrderSpecWithSnapshot(
 // book mutation, so a rejected move leaves the original order untouched.
 func (ob *Orderbook) MoveOrderByIDAt(
 	id OrderID,
-	price float64,
-	size float64,
+	price PriceTicks,
+	size QtyLots,
 	timestamp int64,
 ) ([]TradeEvent, error) {
 	ob.lockWrite()
@@ -964,8 +1000,8 @@ func (ob *Orderbook) MoveOrderByIDAt(
 // returning a TradeEvent slice.
 func (ob *Orderbook) MoveOrderByIDAtNoTrades(
 	id OrderID,
-	price float64,
-	size float64,
+	price PriceTicks,
+	size QtyLots,
 	timestamp int64,
 ) error {
 	ob.lockWrite()
@@ -976,8 +1012,8 @@ func (ob *Orderbook) MoveOrderByIDAtNoTrades(
 
 func (ob *Orderbook) moveOrderLocked(
 	id OrderID,
-	price float64,
-	size float64,
+	price PriceTicks,
+	size QtyLots,
 	timestamp int64,
 	collectTrades bool,
 ) ([]TradeEvent, error) {
@@ -1080,7 +1116,7 @@ func (ob *Orderbook) moveOrderLocked(
 	return trades, err
 }
 
-func (ob *Orderbook) canFillLimit(incoming *Order, limitPrice float64) bool {
+func (ob *Orderbook) canFillLimit(incoming *Order, limitPrice PriceTicks) bool {
 	remaining := incoming.Size
 	fillable := false
 	tree := &ob.bids
@@ -1115,17 +1151,15 @@ func (ob *Orderbook) PlaceMarketOrder(o *Order) ([]TradeEvent, error) {
 	if quantityUnit == QuantityUnitQuote && !o.Bid {
 		return nil, fmt.Errorf("quote quantity is only supported for market buys")
 	}
-	if o.ProtectionPrice < 0 ||
-		math.IsNaN(o.ProtectionPrice) ||
-		math.IsInf(o.ProtectionPrice, 0) {
-		return nil, fmt.Errorf("market protection price must be finite and non-negative")
+	if o.ProtectionPrice < 0 {
+		return nil, fmt.Errorf("market protection price must be non-negative")
 	}
 
 	ob.lockWrite()
 	defer ob.unlockWrite()
 	rules := ob.rules
 	if quantityUnit == QuantityUnitQuote {
-		if err := rules.ValidateQuoteQuantity(o.OriginalSize); err != nil {
+		if err := rules.ValidateQuoteQuantity(QuoteUnits(o.OriginalSize)); err != nil {
 			return nil, err
 		}
 	} else if err := rules.ValidateBaseQuantity(o.OriginalSize); err != nil {
@@ -1155,18 +1189,23 @@ func (ob *Orderbook) placeMarketOrderLocked(o *Order) ([]TradeEvent, error) {
 	timestamp := o.Timestamp
 	o.Status = OrderStatusNew
 	ob.emitOrderState(o, 0, OrderStatusAccepted, timestamp)
-	limitPrice := math.Inf(-1)
-	if o.Bid {
-		limitPrice = math.Inf(1)
-	}
+	var limitPrice PriceTicks
 	if o.ProtectionPrice > 0 {
 		limitPrice = o.ProtectionPrice
 	}
 	var trades []TradeEvent
 	if quantityUnit == QuantityUnitQuote {
-		trades = ob.matchQuote(o, limitPrice, timestamp)
+		var err error
+		trades, err = ob.matchQuote(o, limitPrice, timestamp)
+		if err != nil {
+			return nil, err
+		}
 	} else {
-		trades, _ = ob.match(o, limitPrice, timestamp, true)
+		var err error
+		trades, _, err = ob.match(o, limitPrice, timestamp, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if o.IsFilled() {
 		o.Status = OrderStatusFilled
@@ -1182,8 +1221,8 @@ func (ob *Orderbook) PlaceMarketOrderSpec(spec OrderSpec) ([]TradeEvent, error) 
 	if spec.ID == 0 {
 		return nil, fmt.Errorf("order id must be positive")
 	}
-	if spec.Size <= 0 || math.IsNaN(spec.Size) || math.IsInf(spec.Size, 0) {
-		return nil, fmt.Errorf("order size must be finite and positive")
+	if spec.Size <= 0 {
+		return nil, fmt.Errorf("order size must be positive")
 	}
 	if spec.Timestamp <= 0 {
 		return nil, fmt.Errorf("order timestamp must be positive")
@@ -1198,18 +1237,26 @@ func (ob *Orderbook) PlaceMarketOrderSpec(spec OrderSpec) ([]TradeEvent, error) 
 	if quantityUnit == QuantityUnitQuote && !spec.Bid {
 		return nil, fmt.Errorf("quote quantity is only supported for market buys")
 	}
-	if spec.ProtectionPrice < 0 ||
-		math.IsNaN(spec.ProtectionPrice) ||
-		math.IsInf(spec.ProtectionPrice, 0) {
-		return nil, fmt.Errorf("market protection price must be finite and non-negative")
+	if spec.ProtectionPrice < 0 {
+		return nil, fmt.Errorf("market protection price must be non-negative")
 	}
 
 	ob.lockWrite()
 	o := &ob.scratchOrder
 	applyOrderSpec(o, spec)
 	rules := ob.rules
+	if err := rules.ValidateScaleMetadata(
+		spec.PriceScale,
+		spec.QtyScale,
+		spec.QuoteScale,
+		spec.ScaleVersion,
+	); err != nil {
+		o.reset()
+		ob.unlockWrite()
+		return nil, err
+	}
 	if quantityUnit == QuantityUnitQuote {
-		if err := rules.ValidateQuoteQuantity(o.OriginalSize); err != nil {
+		if err := rules.ValidateQuoteQuantity(QuoteUnits(o.OriginalSize)); err != nil {
 			o.reset()
 			ob.unlockWrite()
 			return nil, err
@@ -1232,7 +1279,7 @@ func (ob *Orderbook) PlaceMarketOrderSpec(spec OrderSpec) ([]TradeEvent, error) 
 	return trades, err
 }
 
-func (ob *Orderbook) marketTerminationReason(incoming *Order, limitPrice float64) TerminationReason {
+func (ob *Orderbook) marketTerminationReason(incoming *Order, limitPrice PriceTicks) TerminationReason {
 	bestIdx := ob.bestOpposite(incoming.Bid)
 	best := ob.limits.slot(bestIdx)
 	if best == nil {
@@ -1242,12 +1289,14 @@ func (ob *Orderbook) marketTerminationReason(incoming *Order, limitPrice float64
 		return TerminationReasonProtectionTriggered
 	}
 	if incoming.QuantityUnit == QuantityUnitQuote && incoming.Size > 0 {
-		affordable := floorToStepInverse(
-			incoming.Size/best.Price,
-			ob.rules.BaseLotSize,
-			ob.rules.baseLotSizeInv,
+		affordable, err := fixedpoint.BaseLotsForQuote(
+			int64(incoming.Size),
+			int64(best.Price),
+			ob.rules.PriceScale,
+			ob.rules.QtyScale,
+			ob.rules.QuoteScale,
 		)
-		if affordable <= 0 {
+		if err != nil || affordable < int64(ob.rules.BaseLotSize) {
 			return TerminationReasonLotSizeRemainder
 		}
 	}
@@ -1261,7 +1310,12 @@ func (ob *Orderbook) bestOpposite(incomingBid bool) uint32 {
 	return ob.bids.best()
 }
 
-func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64, collectTrades bool) ([]TradeEvent, int) {
+func (ob *Orderbook) match(
+	incoming *Order,
+	limitPrice PriceTicks,
+	timestamp int64,
+	collectTrades bool,
+) ([]TradeEvent, int, error) {
 	var trades []TradeEvent
 	matches := 0
 	needTrade := collectTrades || ob.keepTrades || ob.events != nil
@@ -1283,13 +1337,19 @@ func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64,
 		if maker == nil {
 			break
 		}
-		size := math.Min(incoming.Size, maker.Size)
-		if size <= quantityEpsilon {
+		size := incoming.Size
+		if maker.Size < size {
+			size = maker.Size
+		}
+		if size <= 0 {
 			break
 		}
 		matchPrice := best.Price
 
-		trade := ob.applyMatch(incoming, maker, size, size, matchPrice, timestamp, needTrade)
+		trade, err := ob.applyMatch(incoming, maker, size, size, matchPrice, timestamp, needTrade)
+		if err != nil {
+			return nil, matches, err
+		}
 		matches++
 		if collectTrades {
 			trades = append(trades, trade)
@@ -1301,10 +1361,14 @@ func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64,
 		}
 	}
 
-	return trades, matches
+	return trades, matches, nil
 }
 
-func (ob *Orderbook) matchQuote(incoming *Order, limitPrice float64, timestamp int64) []TradeEvent {
+func (ob *Orderbook) matchQuote(
+	incoming *Order,
+	limitPrice PriceTicks,
+	timestamp int64,
+) ([]TradeEvent, error) {
 	var trades []TradeEvent
 
 	for !incoming.IsFilled() {
@@ -1321,28 +1385,54 @@ func (ob *Orderbook) matchQuote(incoming *Order, limitPrice float64, timestamp i
 			break
 		}
 		matchPrice := bestLevel.Price
-		tradeSize := floorToStepInverse(
-			math.Min(maker.Size, incoming.Size/matchPrice),
-			ob.rules.BaseLotSize,
-			ob.rules.baseLotSizeInv,
+		affordable, err := fixedpoint.BaseLotsForQuote(
+			int64(incoming.Size),
+			int64(matchPrice),
+			ob.rules.PriceScale,
+			ob.rules.QtyScale,
+			ob.rules.QuoteScale,
 		)
-		if tradeSize <= quantityEpsilon {
+		if err != nil {
+			return nil, err
+		}
+		tradeSize := QtyLots(affordable)
+		tradeSize -= tradeSize % ob.rules.BaseLotSize
+		if maker.Size < tradeSize {
+			tradeSize = maker.Size
+		}
+		if tradeSize <= 0 {
 			break
 		}
-		tradeQuote := tradeSize * matchPrice
-		for tradeSize > 0 && tradeQuote > incoming.Size+1e-9 {
-			tradeSize = floorToStepInverse(
-				tradeSize-ob.rules.BaseLotSize,
-				ob.rules.BaseLotSize,
-				ob.rules.baseLotSizeInv,
-			)
-			tradeQuote = tradeSize * matchPrice
+		tradeQuote, err := ob.quoteUnitsForTrade(tradeSize, matchPrice)
+		if err != nil {
+			return nil, err
+		}
+		for tradeSize > 0 && tradeQuote > QuoteUnits(incoming.Size) {
+			tradeSize -= ob.rules.BaseLotSize
+			if tradeSize <= 0 {
+				break
+			}
+			tradeQuote, err = ob.quoteUnitsForTrade(tradeSize, matchPrice)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if tradeSize <= 0 {
 			break
 		}
 
-		trade := ob.applyMatch(incoming, maker, tradeSize, tradeQuote, matchPrice, timestamp, true)
+		trade, err := ob.applyMatch(
+			incoming,
+			maker,
+			tradeSize,
+			QtyLots(tradeQuote),
+			matchPrice,
+			timestamp,
+			true,
+		)
+		if err != nil {
+			return nil, err
+		}
 		trades = append(trades, trade)
 
 		if maker.IsFilled() {
@@ -1351,26 +1441,43 @@ func (ob *Orderbook) matchQuote(incoming *Order, limitPrice float64, timestamp i
 		}
 	}
 
-	return trades
+	return trades, nil
 }
 
 func (ob *Orderbook) applyMatch(
 	incoming *Order,
 	maker *Order,
-	tradeSize float64,
-	incomingDelta float64,
-	matchPrice float64,
+	tradeSize QtyLots,
+	incomingDelta QtyLots,
+	matchPrice PriceTicks,
 	timestamp int64,
 	needTrade bool,
-) TradeEvent {
+) (TradeEvent, error) {
+	if tradeSize <= 0 || incomingDelta <= 0 || matchPrice <= 0 {
+		return TradeEvent{}, fmt.Errorf("invalid match size or price")
+	}
+	var tradeQuote QuoteUnits
+	if needTrade {
+		var err error
+		tradeQuote, err = ob.quoteUnitsForTrade(tradeSize, matchPrice)
+		if err != nil {
+			return TradeEvent{}, err
+		}
+	}
 	incoming.Size -= incomingDelta
 	incoming.FilledSize += incomingDelta
 	maker.Size -= tradeSize
 	maker.FilledSize += tradeSize
-	if incoming.Size <= quantityEpsilon {
+	if incoming.Size < 0 {
+		return TradeEvent{}, fmt.Errorf("incoming order quantity became negative")
+	}
+	if maker.Size < 0 {
+		return TradeEvent{}, fmt.Errorf("maker order quantity became negative")
+	}
+	if incoming.Size <= 0 {
 		incoming.Size = 0
 	}
-	if maker.Size <= quantityEpsilon {
+	if maker.Size <= 0 {
 		maker.Size = 0
 	}
 	makerLimit := ob.limits.slot(maker.limitIdx)
@@ -1395,6 +1502,7 @@ func (ob *Orderbook) applyMatch(
 		trade = TradeEvent{
 			Size:         tradeSize,
 			Price:        matchPrice,
+			QuoteUnits:   tradeQuote,
 			AggressorBid: incoming.Bid,
 			Timestamp:    timestamp,
 		}
@@ -1411,10 +1519,27 @@ func (ob *Orderbook) applyMatch(
 		ob.publishTrade(trade)
 	}
 	ob.emitOrderState(maker, matchPrice, maker.Status, timestamp)
-	return trade
+	return trade, nil
 }
 
-func crosses(incomingBid bool, makerPrice, limitPrice float64) bool {
+func (ob *Orderbook) quoteUnitsForTrade(tradeSize QtyLots, matchPrice PriceTicks) (QuoteUnits, error) {
+	quoteUnits, err := fixedpoint.MulDivRound(
+		int64(matchPrice),
+		int64(tradeSize),
+		ob.rules.PriceScale,
+		ob.rules.QtyScale,
+		ob.rules.QuoteScale,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return QuoteUnits(quoteUnits), nil
+}
+
+func crosses(incomingBid bool, makerPrice, limitPrice PriceTicks) bool {
+	if limitPrice == 0 {
+		return true
+	}
 	if incomingBid {
 		return makerPrice <= limitPrice
 	}
@@ -1516,7 +1641,7 @@ func (ob *Orderbook) cancelLocked(orderIdx uint32, o *Order, timestamp int64) (O
 	return snapshot, nil
 }
 
-func (ob *Orderbook) addVolume(bid bool, delta float64) {
+func (ob *Orderbook) addVolume(bid bool, delta QtyLots) {
 	if bid {
 		ob.bidVolume += delta
 	} else {
@@ -1524,14 +1649,14 @@ func (ob *Orderbook) addVolume(bid bool, delta float64) {
 	}
 }
 
-func (ob *Orderbook) limit(bid bool, price float64) uint32 {
+func (ob *Orderbook) limit(bid bool, price PriceTicks) uint32 {
 	if bid {
 		return ob.bids.find(price)
 	}
 	return ob.asks.find(price)
 }
 
-func snapshotOrderWithStatus(o *Order, price float64, status OrderStatus) OrderSnapshot {
+func snapshotOrderWithStatus(o *Order, price PriceTicks, status OrderStatus) OrderSnapshot {
 	snapshot := snapshotOrder(o, price)
 	snapshot.Price = price
 	snapshot.Status = status
@@ -1545,7 +1670,7 @@ func (ob *Orderbook) publishTrade(trade TradeEvent) {
 	})
 }
 
-func (ob *Orderbook) emitOrderState(o *Order, price float64, status OrderStatus, timestamp int64) {
+func (ob *Orderbook) emitOrderState(o *Order, price PriceTicks, status OrderStatus, timestamp int64) {
 	if ob.events == nil {
 		return
 	}
@@ -1565,6 +1690,10 @@ func (ob *Orderbook) publish(event Event) {
 	ob.nextEventIndex++
 	event.Sequence = ob.nextEventIndex
 	event.Market = ob.market
+	event.PriceScale = ob.rules.PriceScale
+	event.QtyScale = ob.rules.QtyScale
+	event.QuoteScale = ob.rules.QuoteScale
+	event.ScaleVersion = ob.rules.ScaleVersion
 	ob.events.Publish(event)
 }
 
@@ -1575,18 +1704,18 @@ func validateOrder(o *Order) error {
 	if o.ID == 0 {
 		return fmt.Errorf("order id must be positive")
 	}
-	if o.Size <= 0 || math.IsNaN(o.Size) || math.IsInf(o.Size, 0) {
-		return fmt.Errorf("order size must be finite and positive")
+	if o.Size <= 0 {
+		return fmt.Errorf("order size must be positive")
 	}
-	if o.OriginalSize <= 0 || math.IsNaN(o.OriginalSize) || math.IsInf(o.OriginalSize, 0) {
-		return fmt.Errorf("original order size must be finite and positive")
+	if o.OriginalSize <= 0 {
+		return fmt.Errorf("original order size must be positive")
 	}
-	if o.FilledSize < 0 || math.IsNaN(o.FilledSize) || math.IsInf(o.FilledSize, 0) {
-		return fmt.Errorf("filled order size must be finite and non-negative")
+	if o.FilledSize < 0 {
+		return fmt.Errorf("filled order size must be non-negative")
 	}
-	if math.Abs(o.OriginalSize-o.FilledSize-o.Size) > 1e-9 {
+	if o.OriginalSize-o.FilledSize != o.Size {
 		return fmt.Errorf(
-			"original size %.8f does not equal filled %.8f plus remaining %.8f",
+			"original size %d does not equal filled %d plus remaining %d",
 			o.OriginalSize,
 			o.FilledSize,
 			o.Size,
@@ -1598,20 +1727,20 @@ func validateOrder(o *Order) error {
 	return nil
 }
 
-func (ob *Orderbook) BidTotalVolume() float64 {
+func (ob *Orderbook) BidTotalVolume() QtyLots {
 	ob.lockRead()
 	defer ob.unlockRead()
 	return ob.bidVolume
 }
 
-func (ob *Orderbook) AskTotalVolume() float64 {
+func (ob *Orderbook) AskTotalVolume() QtyLots {
 	ob.lockRead()
 	defer ob.unlockRead()
 	return ob.askVolume
 }
 
 // BestBidPrice returns the highest resting bid without materializing the book.
-func (ob *Orderbook) BestBidPrice() (float64, bool) {
+func (ob *Orderbook) BestBidPrice() (PriceTicks, bool) {
 	ob.lockRead()
 	limit := ob.limits.slot(ob.bids.best())
 	if limit == nil {
@@ -1624,7 +1753,7 @@ func (ob *Orderbook) BestBidPrice() (float64, bool) {
 }
 
 // BestAskPrice returns the lowest resting ask without materializing the book.
-func (ob *Orderbook) BestAskPrice() (float64, bool) {
+func (ob *Orderbook) BestAskPrice() (PriceTicks, bool) {
 	ob.lockRead()
 	limit := ob.limits.slot(ob.asks.best())
 	if limit == nil {
@@ -1637,7 +1766,7 @@ func (ob *Orderbook) BestAskPrice() (float64, bool) {
 }
 
 // DepthAtPrice returns the aggregated resting quantity at one price level.
-func (ob *Orderbook) DepthAtPrice(price float64, bid bool) float64 {
+func (ob *Orderbook) DepthAtPrice(price PriceTicks, bid bool) QtyLots {
 	ob.lockRead()
 	limit := ob.limits.slot(ob.limit(bid, price))
 	if limit == nil {

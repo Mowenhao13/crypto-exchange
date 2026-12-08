@@ -10,7 +10,7 @@ const (
 
 type priceNode struct {
 	count    int
-	prices   [priceBTreeMaxKeys]float64
+	prices   [priceBTreeMaxKeys]PriceTicks
 	limits   [priceBTreeMaxKeys]uint32
 	children [priceBTreeMaxChildren]*priceNode
 }
@@ -53,7 +53,7 @@ type priceTree struct {
 	count   int
 }
 
-func (t *priceTree) find(price float64) uint32 {
+func (t *priceTree) find(price PriceTicks) uint32 {
 	node := t.root
 	for node != nil {
 		index := lowerBoundPrice(node, price, t.bid)
@@ -155,7 +155,7 @@ func (t *priceTree) splitChild(
 	parent.count++
 }
 
-func (t *priceTree) remove(pool *priceNodePool, limits *limitArena, price float64) (uint32, bool) {
+func (t *priceTree) remove(pool *priceNodePool, limits *limitArena, price PriceTicks) (uint32, bool) {
 	if t.root == nil {
 		return invalidIdx, false
 	}
@@ -311,7 +311,7 @@ func (t *priceTree) borrowFromRight(parent *priceNode, index int) {
 	removeNodeEntry(right, 0)
 }
 
-func mergePriceNodes(left, right *priceNode, separatorPrice float64, separatorLimitIdx uint32) {
+func mergePriceNodes(left, right *priceNode, separatorPrice PriceTicks, separatorLimitIdx uint32) {
 	leftIndex := left.count
 	left.prices[leftIndex] = separatorPrice
 	left.limits[leftIndex] = separatorLimitIdx
@@ -335,7 +335,7 @@ func removeChildEntry(node *priceNode, index int) {
 	node.children[node.count+1] = nil
 }
 
-func insertNodeEntry(node *priceNode, index int, price float64, limitIdx uint32) {
+func insertNodeEntry(node *priceNode, index int, price PriceTicks, limitIdx uint32) {
 	for i := node.count; i > index; i-- {
 		node.prices[i] = node.prices[i-1]
 		node.limits[i] = node.limits[i-1]
@@ -365,7 +365,7 @@ func clearPriceNodeRange(node *priceNode, start, end int) {
 	}
 }
 
-func lowerBoundPrice(node *priceNode, price float64, bid bool) int {
+func lowerBoundPrice(node *priceNode, price PriceTicks, bid bool) int {
 	if priceBTreeHybridSearch && node.count <= priceBTreeLinearLimit {
 		index := 0
 		for index < node.count && priceBefore(node.prices[index], price, bid) {
@@ -387,7 +387,7 @@ func lowerBoundPrice(node *priceNode, price float64, bid bool) int {
 	return low
 }
 
-func priceBefore(a, b float64, bid bool) bool {
+func priceBefore(a, b PriceTicks, bid bool) bool {
 	if bid {
 		return a > b
 	}
@@ -409,7 +409,7 @@ func (t *priceTree) updateBest(limits *limitArena, limitIdx uint32) {
 	}
 }
 
-func (t *priceTree) refreshBestAfterRemove(limits *limitArena, price float64) {
+func (t *priceTree) refreshBestAfterRemove(limits *limitArena, price PriceTicks) {
 	best := limits.slot(t.bestIdx)
 	if best != nil && best.Price == price {
 		t.bestIdx = t.leftmost()

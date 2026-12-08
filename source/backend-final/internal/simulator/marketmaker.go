@@ -3,25 +3,26 @@ package simulator
 import (
 	"time"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/sirupsen/logrus"
 )
 
 type Config struct {
 	UserID         int64
-	OrderSize      float64
-	MinSpread      float64
-	SeedOffset     float64
+	OrderSize      engine.QtyLots
+	MinSpread      engine.PriceTicks
+	SeedOffset     engine.PriceTicks
 	ExchangeClient *Client
 	MakeInterval   time.Duration
-	PriceOffset    float64
+	PriceOffset    engine.PriceTicks
 }
 
 type MarketMaker struct {
 	userID         int64
-	orderSize      float64
-	minSpread      float64
-	seedOffset     float64
-	priceOffset    float64
+	orderSize      engine.QtyLots
+	minSpread      engine.PriceTicks
+	seedOffset     engine.PriceTicks
+	priceOffset    engine.PriceTicks
 	exchangeClient *Client
 	makeInterval   time.Duration
 }
@@ -66,7 +67,18 @@ func (mm *MarketMaker) makerLoop() {
 			break
 		}
 
-		if bestAsk.Price == 0 && bestBid.Price == 0 {
+		bidPrice, err := ParseOrderPrice(*bestBid)
+		if err != nil {
+			logrus.Error(err)
+			break
+		}
+		askPrice, err := ParseOrderPrice(*bestAsk)
+		if err != nil {
+			logrus.Error(err)
+			break
+		}
+
+		if askPrice == 0 && bidPrice == 0 {
 			if err := mm.seedMarket(); err != nil {
 				logrus.Error(err)
 				break
@@ -74,25 +86,25 @@ func (mm *MarketMaker) makerLoop() {
 			continue
 		}
 
-		if bestBid.Price == 0 {
-			bestBid.Price = bestAsk.Price - mm.priceOffset*2
+		if bidPrice == 0 {
+			bidPrice = askPrice - mm.priceOffset*2
 		}
 
-		if bestAsk.Price == 0 {
-			bestAsk.Price = bestBid.Price + mm.priceOffset*2
+		if askPrice == 0 {
+			askPrice = bidPrice + mm.priceOffset*2
 		}
 
-		spread := bestAsk.Price - bestBid.Price
+		spread := askPrice - bidPrice
 
 		if spread <= mm.minSpread {
 			continue
 		}
 
-		if err := mm.placeOrder(true, bestBid.Price+mm.priceOffset); err != nil {
+		if err := mm.placeOrder(true, bidPrice+mm.priceOffset); err != nil {
 			logrus.Error(err)
 			break
 		}
-		if err := mm.placeOrder(false, bestAsk.Price-mm.priceOffset); err != nil {
+		if err := mm.placeOrder(false, askPrice-mm.priceOffset); err != nil {
 			logrus.Error(err)
 			break
 		}
@@ -101,7 +113,7 @@ func (mm *MarketMaker) makerLoop() {
 	}
 }
 
-func (mm *MarketMaker) placeOrder(bid bool, price float64) error {
+func (mm *MarketMaker) placeOrder(bid bool, price engine.PriceTicks) error {
 	bidOrder := &PlaceOrderParams{
 		UserID: mm.userID,
 		Size:   mm.orderSize,
@@ -144,8 +156,8 @@ func (mm *MarketMaker) seedMarket() error {
 
 // this will simulate a call to an other exchange fetching
 // the current ETH price so we can offset both for a bid and ask.
-func simulateFetchCurrentETHPrice() float64 {
+func simulateFetchCurrentETHPrice() engine.PriceTicks {
 	time.Sleep(80 * time.Millisecond)
 
-	return 1000.0
+	return engine.PriceTicks(100_000_000_000)
 }

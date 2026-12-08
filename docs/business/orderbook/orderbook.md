@@ -101,9 +101,8 @@ Limit(price)
 
 `Orderbook` 维护：
 
-- `askLimits map[float64]*Limit`：卖价到档位的 O(1) 查找。
-- `bidLimits map[float64]*Limit`：买价到档位的 O(1) 查找。
-- `orders map[OrderID]*Order`：活动订单到订单对象的 O(1) 查找。
+- `priceTree`：`PriceTicks` 到 `Limit` arena index 的有序价格索引。
+- `orders map[OrderID]uint32`：活动订单到 order arena slot 的 O(1) 查找。
 - `askVolume` / `bidVolume`：聚合量，避免每次撮合前扫描所有档位。
 
 读取 API 返回 `BookLevel`/`OrderSnapshot` 的值快照，不把内部链表头暴露给网关。
@@ -456,7 +455,8 @@ Go runtime GC；它只能降低池对象造成的分配和扫描压力。生产�
 - 当前 `Orderbook` 仍有过渡性互斥锁，下一步接入 per-symbol sequencer 后移除。
 - `Trades` 仍为无界内存切片，生产环境需要环形事件缓冲区或异步 outbox。
 - `[]Match` 仍按成交数量分配，后续应使用可复用撮合事件批次。
-- `float64` 价格/数量存在精度风险，后续切换定点整数。
+- 价格、数量和档位总量已切换为 `PriceTicks/QtyLots`；基准或扩展协议也必须使用
+  同一套整数刻度，不能再把 `float64` 引入撮合数据面。
 - 自定义池要求显式 shard ownership 和显式归还；生产路径已接入，原有直接传入
   `*Order` 的测试/调试接口仍由调用方管理生命周期。
 - 跨 goroutine 归还尚未实现；下一阶段使用 bounded MPSC 回收到 sequencer，禁止
