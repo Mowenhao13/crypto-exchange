@@ -170,7 +170,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum(rate(crypto_exchange_itch_batch_duration_seconds_bucket[5m])) by (le)) * 1000",
+          "expr": "histogram_quantile(0.99, sum(rate(crypto_exchange_itch_batch_duration_seconds_bucket[5m])) by (le)) * 1000 or vector(0)",
           "legendFormat": "p99 submission",
           "range": true,
           "refId": "A"
@@ -1382,7 +1382,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "1 - max(rate(crypto_exchange_itch_batch_duration_seconds_bucket{le=~\"10(\\\\.0)?\"}[5m])) / max(rate(crypto_exchange_itch_batch_duration_seconds_bucket{le=\"+Inf\"}[5m]))",
+          "expr": "1 - max(rate(crypto_exchange_itch_batch_duration_seconds_bucket{le=~\"10(\\\\.0)?\"}[5m])) / max(rate(crypto_exchange_itch_batch_duration_seconds_bucket{le=\"+Inf\"}[5m])) or vector(0)",
           "legendFormat": "commands > 10s",
           "range": true,
           "refId": "A"
