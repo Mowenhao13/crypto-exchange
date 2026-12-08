@@ -393,6 +393,161 @@ func (s *AccountBatchStore) ReleaseReservations(
 	return amounts, errs
 }
 
+func (s *AccountBatchStore) ApplyMutations(
+	ctx context.Context,
+	mutations []account.Mutation,
+) []error {
+	results := make([]error, len(mutations))
+	if len(mutations) == 0 {
+		return results
+	}
+	err := s.submit(ctx, func(opCtx context.Context, tx *sqlx.Tx) error {
+		for i, mutation := range mutations {
+			savepoint := fmt.Sprintf("account_mutation_%d", i)
+			if _, err := tx.ExecContext(opCtx, "SAVEPOINT "+savepoint); err != nil {
+				return err
+			}
+			applyErr := applyAccountMutationTx(opCtx, tx, mutation)
+			if applyErr != nil && account.IsDomainError(applyErr) {
+				if _, err := tx.ExecContext(
+					opCtx,
+					"ROLLBACK TO SAVEPOINT "+savepoint,
+				); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(opCtx, "RELEASE SAVEPOINT "+savepoint); err != nil {
+				return err
+			}
+			results[i] = applyErr
+			if applyErr != nil && !account.IsDomainError(applyErr) {
+				return applyErr
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		for i := range results {
+			if results[i] == nil || !account.IsDomainError(results[i]) {
+				results[i] = err
+			}
+		}
+	}
+	return results
+}
+
+func applyAccountMutationTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	mutation account.Mutation,
+) error {
+	switch mutation.Kind {
+	case account.MutationEnsureAccount:
+		_, err := ensureAccount(ctx, tx, mutation.UserID, mutation.Currency, mutation.UpdatedAt)
+		return err
+	case account.MutationEnsureAccounts:
+		for _, currency := range mutation.Currencies {
+			if _, err := ensureAccount(ctx, tx, mutation.UserID, currency, mutation.UpdatedAt); err != nil {
+				return err
+			}
+		}
+		return nil
+	case account.MutationCreditDeposit:
+		_, err := creditDepositTx(
+			ctx,
+			tx,
+			mutation.Reference,
+			mutation.UserID,
+			mutation.Currency,
+			mutation.Amount,
+			mutation.CreatedAt,
+		)
+		return err
+	case account.MutationReserve:
+		return reserveTx(
+			ctx,
+			tx,
+			mutation.ReservationID,
+			mutation.UserID,
+			mutation.Currency,
+			mutation.Amount,
+			mutation.CreatedAt,
+		)
+	case account.MutationReleaseReservation:
+		_, err := releaseReservationTx(ctx, tx, mutation.ReservationID, mutation.CreatedAt)
+		return err
+	case account.MutationSettleWithdrawal:
+		return settleWithdrawalTx(
+			ctx,
+			tx,
+			mutation.Reference,
+			mutation.ReservationID,
+			mutation.CreatedAt,
+		)
+	case account.MutationReleaseWithdrawal:
+		return releaseWithdrawalTx(
+			ctx,
+			tx,
+			mutation.Reference,
+			mutation.ReservationID,
+			mutation.CreatedAt,
+		)
+	case account.MutationSettleReservation:
+		return settleReservationTx(
+			ctx,
+			tx,
+			mutation.Reference,
+			mutation.ReservationID,
+			mutation.ToUserID,
+			mutation.Amount,
+			mutation.CreatedAt,
+		)
+	case account.MutationSettleTrade:
+		return settleTradeTx(ctx, tx, mutation.Settlement, mutation.CreatedAt)
+	case account.MutationReserveBatch:
+		results, err := reserveReservationsTx(
+			ctx,
+			tx,
+			mutation.Reservations,
+			mutation.CreatedAt,
+		)
+		if err != nil {
+			return err
+		}
+		for _, result := range results {
+			if result != nil && !account.IsDomainError(result) {
+				return result
+			}
+		}
+		return nil
+	case account.MutationReleaseReservations:
+		_, results, err := releaseReservationsTx(
+			ctx,
+			tx,
+			mutation.ReleaseReservationIDs,
+			mutation.CreatedAt,
+		)
+		if err != nil {
+			return err
+		}
+		for _, result := range results {
+			if result != nil && !account.IsDomainError(result) {
+				return result
+			}
+		}
+		return nil
+	case account.MutationSettleTrades:
+		for _, settlement := range mutation.Settlements {
+			if err := settleTradeTx(ctx, tx, settlement, mutation.CreatedAt); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("mysql account batch store: unsupported mutation kind %d", mutation.Kind)
+	}
+}
+
 func (s *AccountBatchStore) SettleWithdrawal(
 	ctx context.Context,
 	reference string,

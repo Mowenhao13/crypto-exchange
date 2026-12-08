@@ -223,6 +223,91 @@ func TestAccountBatchStoreReserveAndReleaseBatchesSetBased(t *testing.T) {
 	assertLedgerKindCount(t, ctx, db, string(account.EntryRelease), 35)
 }
 
+func TestAccountBatchStoreAppliesMutationsInOrderWithSavepoints(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	db := openIntegrationDB(t, ctx)
+	resetDatabase(t, db)
+	store, err := mysqlstorage.NewAccountBatchStore(
+		mysqlstorage.NewAccountDAO(db),
+		mysqlstorage.AccountBatchOptions{
+			QueueDepth:         256,
+			MaxBatchSize:       16,
+			MaxBatchDelay:      250 * time.Microsecond,
+			TransactionTimeout: 10 * time.Second,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close account batch store: %v", closeErr)
+		}
+	}()
+
+	results := store.ApplyMutations(ctx, []account.Mutation{
+		{
+			Kind:      account.MutationEnsureAccount,
+			UserID:    7,
+			Currency:  "USDT",
+			UpdatedAt: 1,
+		},
+		{
+			Kind:      account.MutationCreditDeposit,
+			Reference: "deposit",
+			UserID:    7,
+			Currency:  "USDT",
+			Amount:    10,
+			CreatedAt: 2,
+		},
+		{
+			Kind: account.MutationReserveBatch,
+			Reservations: []account.ReservationRequest{
+				{ReservationID: "r1", UserID: 7, Currency: "USDT", Amount: 4},
+				{ReservationID: "r2", UserID: 7, Currency: "USDT", Amount: 20},
+			},
+			CreatedAt: 3,
+		},
+		{
+			Kind:          account.MutationReleaseReservation,
+			ReservationID: "missing",
+			CreatedAt:     4,
+		},
+		{
+			Kind:          account.MutationReserve,
+			ReservationID: "r3",
+			UserID:        7,
+			Currency:      "USDT",
+			Amount:        3,
+			CreatedAt:     5,
+		},
+	})
+	for i, result := range results {
+		switch i {
+		case 3:
+			if !errors.Is(result, account.ErrReservationNotFound) {
+				t.Fatalf("mutation %d error=%v", i, result)
+			}
+		default:
+			if result != nil {
+				t.Fatalf("mutation %d: %v", i, result)
+			}
+		}
+	}
+
+	accounts := account.NewService(store)
+	balance, err := accounts.Balance(ctx, 7, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance.Available != 3 || balance.Frozen != 7 {
+		t.Fatalf("unexpected balance: %+v", balance)
+	}
+	assertTableCount(t, ctx, db, "account_reservations", 2)
+}
+
 func assertTableCount(t *testing.T, ctx context.Context, db *sqlx.DB, table string, want int) {
 	t.Helper()
 	var count int

@@ -24,6 +24,7 @@ const (
 	defaultAccountProjectionLag         = 8_192
 	defaultAccountProjectionDrain       = 30 * time.Second
 	defaultAccountWALAppendTimeout      = 15 * time.Second
+	defaultAccountProjectionBatchSize   = 64
 )
 
 var ErrClosed = errors.New("account durable: closed")
@@ -36,6 +37,7 @@ type Config struct {
 	MaxBatchDelay             time.Duration
 	SnapshotInterval          time.Duration
 	ProjectionCursorInterval  time.Duration
+	ProjectionBatchSize       int
 	MaxProjectionLag          uint64
 	ProjectionDrainTimeout    time.Duration
 	SnapshotProjectionTimeout time.Duration
@@ -121,6 +123,9 @@ func normalizeConfig(config Config) Config {
 	if config.ProjectionCursorInterval <= 0 {
 		config.ProjectionCursorInterval = defaultAccountProjectionCursorEvery
 	}
+	if config.ProjectionBatchSize <= 0 {
+		config.ProjectionBatchSize = defaultAccountProjectionBatchSize
+	}
 	if config.MaxProjectionLag == 0 {
 		config.MaxProjectionLag = defaultAccountProjectionLag
 	}
@@ -145,6 +150,9 @@ func validateConfig(config Config) error {
 	}
 	if config.SnapshotInterval <= 0 || config.ProjectionCursorInterval <= 0 {
 		return errors.New("account durable: snapshot and cursor intervals must be positive")
+	}
+	if config.ProjectionBatchSize <= 0 {
+		return errors.New("account durable: projection batch size must be positive")
 	}
 	return nil
 }
@@ -791,24 +799,38 @@ func (s *Store) runProjector() {
 	lastPersist := time.Now()
 	for {
 		durable := s.journal.DurableIndex()
-		applied, err := s.follower.Poll(s.ctx, durable, func(record wal.Record) error {
+		start := s.follower.NextIndex()
+		if durable < start {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			continue
+		}
+		maxIndex := durable
+		if count := uint64(s.config.ProjectionBatchSize); durable-start+1 > count {
+			maxIndex = start + count - 1
+		}
+		records := make([]projectionRecord, 0, s.config.ProjectionBatchSize)
+		_, pollErr := s.follower.Poll(s.ctx, maxIndex, func(record wal.Record) error {
 			op, err := decodeOperation(record.Data)
 			if err != nil {
 				return err
 			}
-			if err := op.applyProjection(s.ctx, s.projection); err != nil {
-				s.projectionErrors.Add(1)
-				return err
-			}
-			s.projectedIndex.Store(record.Index)
-			s.projectedRecords.Add(1)
-			s.signalWake()
+			records = append(records, projectionRecord{index: record.Index, operation: op})
 			return nil
 		})
+		err := pollErr
+		if err == nil && len(records) > 0 {
+			err = s.applyProjectionBatch(records)
+		}
 		if err != nil {
 			if s.ctx.Err() != nil {
 				return
 			}
+			s.projectionErrors.Add(1)
+			s.follower, _ = wal.NewFollower(s.walDir, start)
 			log.Printf("account durable: projection stopped at index %d: %v", s.follower.NextIndex()-1, err)
 			select {
 			case <-s.ctx.Done():
@@ -817,13 +839,19 @@ func (s *Store) runProjector() {
 			}
 			continue
 		}
-		if applied > 0 || time.Since(lastPersist) >= s.config.ProjectionCursorInterval {
+		if len(records) > 0 {
+			last := records[len(records)-1].index
+			s.projectedIndex.Store(last)
+			s.projectedRecords.Add(uint64(len(records)))
+			s.signalWake()
+		}
+		if len(records) > 0 || time.Since(lastPersist) >= s.config.ProjectionCursorInterval {
 			if err := s.persistCursor(s.projectedIndex.Load()); err != nil {
 				log.Printf("account durable: persist projection cursor: %v", err)
 			}
 			lastPersist = time.Now()
 		}
-		if applied == 0 {
+		if len(records) == 0 {
 			select {
 			case <-s.ctx.Done():
 				return
@@ -831,6 +859,40 @@ func (s *Store) runProjector() {
 			}
 		}
 	}
+}
+
+type projectionRecord struct {
+	index     uint64
+	operation operation
+}
+
+func (s *Store) applyProjectionBatch(records []projectionRecord) error {
+	if applier, ok := s.projection.(account.BatchMutationApplier); ok {
+		mutations := make([]account.Mutation, len(records))
+		for i, record := range records {
+			mutations[i] = account.Mutation(record.operation)
+		}
+		results := applier.ApplyMutations(s.ctx, mutations)
+		if len(results) != len(records) {
+			return fmt.Errorf(
+				"account durable: projection returned %d results for %d mutations",
+				len(results),
+				len(records),
+			)
+		}
+		for _, result := range results {
+			if result != nil && !account.IsDomainError(result) {
+				return result
+			}
+		}
+		return nil
+	}
+	for _, record := range records {
+		if err := record.operation.applyProjection(s.ctx, s.projection); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) runSnapshotter() {

@@ -217,6 +217,46 @@ func TestStoreAppliesProjectionLagBackpressure(t *testing.T) {
 	}
 }
 
+func TestStoreProjectsMultipleWALRecordsPerMutationBatch(t *testing.T) {
+	ctx := context.Background()
+	projection := &recordingBatchProjection{MemoryStore: account.NewMemoryStore()}
+	config := testConfig(t, projection)
+	config.ProjectionBatchSize = 32
+	store, err := Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close store: %v", closeErr)
+		}
+	}()
+
+	const accounts = 128
+	done := make(chan error, accounts)
+	for i := 0; i < accounts; i++ {
+		go func(userID int64) {
+			_, err := store.EnsureAccount(ctx, userID, "USDT", userID)
+			done <- err
+		}(int64(i + 100))
+	}
+	for i := 0; i < accounts; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Ledger(ctx); err != nil {
+		t.Fatal(err)
+	}
+	projection.mu.Lock()
+	batches := projection.batches
+	maxBatch := projection.maxBatch
+	projection.mu.Unlock()
+	if batches == 0 || maxBatch < 2 {
+		t.Fatalf("projection batches=%d max_batch=%d", batches, maxBatch)
+	}
+}
+
 type blockingProjection struct {
 	*account.MemoryStore
 	blocked chan struct{}
@@ -233,6 +273,33 @@ func (p *blockingProjection) EnsureAccount(
 	p.once.Do(func() { close(p.blocked) })
 	<-p.release
 	return p.MemoryStore.EnsureAccount(ctx, userID, currency, updatedAt)
+}
+
+type recordingBatchProjection struct {
+	*account.MemoryStore
+	mu       sync.Mutex
+	batches  int
+	maxBatch int
+}
+
+func (p *recordingBatchProjection) ApplyMutations(
+	ctx context.Context,
+	mutations []account.Mutation,
+) []error {
+	p.mu.Lock()
+	p.batches++
+	if len(mutations) > p.maxBatch {
+		p.maxBatch = len(mutations)
+	}
+	p.mu.Unlock()
+	results := make([]error, len(mutations))
+	for i, mutation := range mutations {
+		_, err := operation(mutation).applyMemory(ctx, p.MemoryStore)
+		if err != nil && !account.IsDomainError(err) {
+			results[i] = err
+		}
+	}
+	return results
 }
 
 func crashForTest(t *testing.T, store *Store) {
