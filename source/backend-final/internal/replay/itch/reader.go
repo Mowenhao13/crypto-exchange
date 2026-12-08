@@ -117,6 +117,17 @@ func (r *Reader) Records() uint64 {
 	return r.records
 }
 
+func (r *Reader) Stocks() map[uint16]string {
+	if r == nil {
+		return nil
+	}
+	stocks := make(map[uint16]string, len(r.stocks))
+	for locate, stock := range r.stocks {
+		stocks[locate] = stock
+	}
+	return stocks
+}
+
 func (r *Reader) Next() (Message, error) {
 	if r == nil || r.reader == nil {
 		return Message{}, io.EOF

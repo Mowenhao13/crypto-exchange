@@ -1,0 +1,10 @@
+crypto-exchange-itchmarkets -source .../S112825-v50.txt.gz -output /tmp/nasdaq-all-markets.list
+
+wrote 12056 markets
+User time (seconds): 195.10
+System time (seconds): 4.96
+Percent of CPU this job got: 97%
+Elapsed (wall clock) time: 3:24.92
+Maximum resident set size (kbytes): 10076
+Swaps: 0
+Exit status: 0

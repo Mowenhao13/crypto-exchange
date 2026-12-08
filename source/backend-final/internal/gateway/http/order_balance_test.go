@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -652,6 +654,22 @@ func TestExchangeMarketsCanBeConfigured(t *testing.T) {
 	}
 }
 
+func TestExchangeMarketsCanBeLoadedFromFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "markets.list")
+	if err := os.WriteFile(path, []byte("# nasdaq\nAAPL-USDT\nMSFT-USDT\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EXCHANGE_MARKETS", "")
+	t.Setenv("EXCHANGE_MARKETS_FILE", path)
+	markets, err := exchangeMarkets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(markets) != 2 || markets[0] != "AAPL-USDT" || markets[1] != "MSFT-USDT" {
+		t.Fatalf("unexpected markets: %v", markets)
+	}
+}
+
 func TestDynamicInstrumentMarketCanPlaceOrder(t *testing.T) {
 	t.Setenv("EXCHANGE_MARKETS", "AAPL-USDT")
 	ex := newOrderTestExchange(t)
@@ -703,6 +721,22 @@ func TestSeedCurrenciesIncludeInstrumentAssets(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("seed currencies=%v missing %s", currencies, want)
 		}
+	}
+}
+
+func TestSeedCurrenciesCanSkipLargeMarketAssetSet(t *testing.T) {
+	t.Setenv("EXCHANGE_SEED_MARKET_ASSETS", "false")
+	book := engine.NewOrderbook()
+	currencies := seedCurrencies(map[Market]*engine.Orderbook{
+		Market("AAPL-USDT"): book,
+		Market("MSFT-USDT"): book,
+	})
+	joined := strings.Join(currencies, ",")
+	if strings.Contains(joined, "AAPL") || strings.Contains(joined, "MSFT") {
+		t.Fatalf("unexpected market assets in seed set: %v", currencies)
+	}
+	if !strings.Contains(joined, "USDT") {
+		t.Fatalf("quote asset missing from seed set: %v", currencies)
 	}
 }
 

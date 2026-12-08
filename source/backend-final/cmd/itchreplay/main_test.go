@@ -58,6 +58,31 @@ func TestWorkerMapsStockToItsOwnMarket(t *testing.T) {
 	}
 }
 
+func TestWorkerMapsSpecialNasdaqSymbolToCanonicalMarket(t *testing.T) {
+	worker := &replayWorker{cfg: config{
+		quote:        "USDT",
+		markets:      []string{"AAM__14-USDT"},
+		marketByName: map[string]struct{}{"AAM__14-USDT": {}},
+	}}
+	if got := worker.marketFor("AAM+", 14); got != "AAM__14-USDT" {
+		t.Fatalf("AAM+ mapped to %s", got)
+	}
+}
+
+func TestReadMarketFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "markets.list")
+	if err := os.WriteFile(path, []byte("# markets\nAAPL-USDT\nMSFT-USDT\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	markets, err := readMarketFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(markets, []string{"AAPL-USDT", "MSFT-USDT"}) {
+		t.Fatalf("markets=%v", markets)
+	}
+}
+
 func TestPaceDoesNotBlockWhenReplayIsBehind(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()

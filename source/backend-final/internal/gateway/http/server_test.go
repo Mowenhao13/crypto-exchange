@@ -69,7 +69,7 @@ func TestExchangeOrderPoolCapacity(t *testing.T) {
 	}{
 		{name: "default", value: "", want: defaultOrderPoolCapacity},
 		{name: "valid", value: "1024", want: 1024},
-		{name: "zero", value: "0", wantErr: true},
+		{name: "zero", value: "0", want: 0},
 		{name: "negative", value: "-1", wantErr: true},
 		{name: "not numeric", value: "orders", wantErr: true},
 	}

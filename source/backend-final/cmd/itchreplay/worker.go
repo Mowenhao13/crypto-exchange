@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
@@ -441,6 +442,13 @@ func (w *replayWorker) cancelAll(ctx context.Context) {
 func (w *replayWorker) marketFor(stock string, locate uint16) string {
 	if market, ok := w.cfg.marketByStock[stock]; ok {
 		return market
+	}
+	if stock != "" && w.cfg.quote != "" {
+		if market, err := marketmodel.MarketNameForStock(stock, locate, w.cfg.quote); err == nil {
+			if _, ok := w.cfg.marketByName[market]; ok {
+				return market
+			}
+		}
 	}
 	return w.cfg.markets[int(locate)%len(w.cfg.markets)]
 }

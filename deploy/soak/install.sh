@@ -48,6 +48,9 @@ upsert_env EXCHANGE_ACCOUNT_BATCH_SIZE "512"
 upsert_env EXCHANGE_ACCOUNT_BATCH_DELAY "250us"
 upsert_env EXCHANGE_ACCOUNT_BATCH_TIMEOUT "10s"
 upsert_env EXCHANGE_ASYNC_ACCOUNT_CLEARING "true"
+upsert_env EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH "16"
+upsert_env EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE "true"
+upsert_env EXCHANGE_ORDER_POOL_CAPACITY "0"
 sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
 
 (
@@ -55,6 +58,7 @@ sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange ./cmd/exchange
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-soakload ./cmd/soakload
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchreplay ./cmd/itchreplay
+  go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchmarkets ./cmd/itchmarkets
 )
 
 install -m 0755 "$ROOT/deploy/soak/observe.sh" /usr/local/libexec/crypto-exchange-soak-observe

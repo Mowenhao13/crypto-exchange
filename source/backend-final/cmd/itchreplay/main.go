@@ -30,8 +30,11 @@ type config struct {
 	socket                  string
 	quote                   string
 	markets                 []string
+	marketsFile             string
 	marketByStock           map[string]string
+	marketByName            map[string]struct{}
 	symbols                 map[string]struct{}
+	allSymbols              bool
 	speed                   float64
 	duration                time.Duration
 	workers                 int
@@ -77,7 +80,9 @@ func parseConfig() (config, error) {
 	flag.StringVar(&cfg.source, "source", defaultSource, "Nasdaq TotalView-ITCH gzip or plain source")
 	flag.StringVar(&cfg.socket, "socket", "/var/lib/crypto-exchange/nasdaq-multisymbol-soak/ingest.sock", "exchange UDS ingress socket")
 	flag.StringVar(&marketsRaw, "markets", "", "comma-separated exchange markets; empty derives from symbols")
+	flag.StringVar(&cfg.marketsFile, "markets-file", "", "newline-separated exchange market list")
 	flag.StringVar(&symbolsRaw, "symbols", "", "optional comma-separated Nasdaq stock symbols")
+	flag.BoolVar(&cfg.allSymbols, "all-symbols", false, "replay all symbols present in the source")
 	flag.StringVar(&cfg.quote, "quote", "USDT", "quote asset for derived stock markets")
 	flag.Float64Var(&cfg.speed, "speed", 100_000, "replay speed multiplier")
 	flag.DurationVar(&cfg.duration, "duration", 8*time.Hour, "replay duration")
@@ -107,15 +112,25 @@ func parseConfig() (config, error) {
 	if cfg.workers > cfg.maxOutstanding {
 		return config{}, errors.New("workers must not exceed max-outstanding")
 	}
+	if cfg.marketsFile != "" && strings.TrimSpace(marketsRaw) == "" {
+		fileMarkets, err := readMarketFile(cfg.marketsFile)
+		if err != nil {
+			return config{}, err
+		}
+		marketsRaw = strings.Join(fileMarkets, ",")
+	}
 	markets, err := parseMarkets(marketsRaw)
 	if err != nil {
 		return config{}, err
 	}
 	cfg.symbols = parseSymbols(symbolsRaw)
+	if cfg.allSymbols {
+		cfg.symbols = nil
+	}
 	if len(markets) == 0 {
-		if len(cfg.symbols) == 0 {
+		if len(cfg.symbols) == 0 && !cfg.allSymbols {
 			markets = []string{"ETH", "BTC"}
-		} else {
+		} else if len(cfg.symbols) > 0 {
 			for symbol := range cfg.symbols {
 				market, err := marketmodel.Name(symbol, cfg.quote)
 				if err != nil {
@@ -127,17 +142,21 @@ func parseConfig() (config, error) {
 		}
 	}
 	cfg.markets = markets
+	cfg.marketByName = make(map[string]struct{}, len(markets))
 	cfg.marketByStock = make(map[string]string, len(markets))
 	for _, market := range markets {
 		pair, err := marketmodel.ParseName(market)
 		if err != nil {
 			return config{}, err
 		}
+		cfg.marketByName[market] = struct{}{}
 		cfg.marketByStock[pair.Base] = market
 	}
-	for symbol := range cfg.symbols {
-		if _, ok := cfg.marketByStock[symbol]; !ok {
-			return config{}, fmt.Errorf("symbol %s has no configured market", symbol)
+	if !cfg.allSymbols {
+		for symbol := range cfg.symbols {
+			if _, ok := cfg.marketByStock[symbol]; !ok {
+				return config{}, fmt.Errorf("symbol %s has no configured market", symbol)
+			}
 		}
 	}
 	cfg.userIDs, err = parseUserIDs(userIDsRaw)
@@ -287,6 +306,10 @@ func replaySource(
 			}
 			state.messages.Add(1)
 			metrics.recordMessages(ctx, 1)
+			if message.Stock == "" && (cfg.allSymbols || len(cfg.symbols) > 0) {
+				state.skipped.Add(1)
+				continue
+			}
 			if len(cfg.symbols) > 0 {
 				if _, ok := cfg.symbols[message.Stock]; !ok {
 					state.skipped.Add(1)
@@ -448,6 +471,25 @@ func writeHeapProfile(path string) {
 	}
 	defer file.Close()
 	_ = pprof.WriteHeapProfile(file)
+}
+
+func readMarketFile(path string) ([]string, error) {
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read markets file: %w", err)
+	}
+	markets := make([]string, 0)
+	for _, line := range strings.Split(string(contents), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		markets = append(markets, line)
+	}
+	if len(markets) == 0 {
+		return nil, fmt.Errorf("markets file %q is empty", path)
+	}
+	return markets, nil
 }
 
 func parseMarkets(raw string) ([]string, error) {

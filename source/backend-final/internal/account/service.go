@@ -271,11 +271,11 @@ func validateAccount(userID int64, currency string) (string, error) {
 		return "", ErrInvalidUserID
 	}
 	normalized := strings.ToUpper(strings.TrimSpace(currency))
-	if len(normalized) < 3 || len(normalized) > 16 {
+	if len(normalized) < 1 || len(normalized) > 16 {
 		return "", ErrInvalidCurrency
 	}
 	for _, r := range normalized {
-		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
 			return "", ErrInvalidCurrency
 		}
 	}

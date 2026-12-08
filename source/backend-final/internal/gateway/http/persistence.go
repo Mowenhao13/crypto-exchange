@@ -392,6 +392,17 @@ func openExchangeRuntime(
 		}
 		sequencerOptions.MaxInFlight = parsed
 	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH")
+		}
+		sequencerOptions.ApplyQueueDepth = parsed
+	}
+	sequencerOptions.SkipIdleMarketAdvance = envBoolOrDefault(
+		"EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE",
+		false,
+	)
 	marketSequencer, err := sequencer.New(
 		journal,
 		bookMapByName(books),
@@ -1017,14 +1028,32 @@ func exchangeOrderPoolCapacity() (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("gateway: parse EXCHANGE_ORDER_POOL_CAPACITY: %w", err)
 	}
-	if capacity <= 0 {
-		return 0, fmt.Errorf("gateway: EXCHANGE_ORDER_POOL_CAPACITY must be positive")
+	if capacity < 0 {
+		return 0, fmt.Errorf("gateway: EXCHANGE_ORDER_POOL_CAPACITY must not be negative")
 	}
 	return capacity, nil
 }
 
 func exchangeMarkets() ([]Market, error) {
 	value := strings.TrimSpace(os.Getenv("EXCHANGE_MARKETS"))
+	if value == "" {
+		if path := strings.TrimSpace(os.Getenv("EXCHANGE_MARKETS_FILE")); path != "" {
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				return nil, fmt.Errorf("gateway: read EXCHANGE_MARKETS_FILE: %w", err)
+			}
+			lines := strings.Split(string(contents), "\n")
+			filtered := make([]string, 0, len(lines))
+			for _, line := range lines {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.HasPrefix(line, "#") {
+					continue
+				}
+				filtered = append(filtered, line)
+			}
+			value = strings.Join(filtered, ",")
+		}
+	}
 	if value == "" {
 		return []Market{MarketETH, MarketBTC}, nil
 	}

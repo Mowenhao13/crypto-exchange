@@ -40,16 +40,18 @@ var (
 // keep ordering while Stage 2 coalesces several collection batches during I/O.
 // MaxBatchBytes is the soft encoded-byte trigger for the same commit batch.
 type Options struct {
-	MaxBatch          int
-	CollectBatch      int
-	MaxBatchBytes     int64
-	MaxDelay          time.Duration
-	CommitDelay       time.Duration
-	RequestQueueDepth int
-	QueueDepth        int
-	MaxInFlight       int
-	InitialIndexes    map[string]uint64
-	Now               func() time.Time // accepted-time source; tests may inject a clock
+	MaxBatch              int
+	CollectBatch          int
+	MaxBatchBytes         int64
+	MaxDelay              time.Duration
+	CommitDelay           time.Duration
+	RequestQueueDepth     int
+	QueueDepth            int
+	MaxInFlight           int
+	ApplyQueueDepth       int
+	SkipIdleMarketAdvance bool
+	InitialIndexes        map[string]uint64
+	Now                   func() time.Time // accepted-time source; tests may inject a clock
 }
 
 func (o Options) normalized() Options {
@@ -180,9 +182,12 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 		}
 	}
 
-	applyQueueSize := options.MaxBatch
-	if applyQueueSize < minimumApplyQueueSize {
-		applyQueueSize = minimumApplyQueueSize
+	applyQueueSize := options.ApplyQueueDepth
+	if applyQueueSize <= 0 {
+		applyQueueSize = options.MaxBatch
+		if applyQueueSize < minimumApplyQueueSize {
+			applyQueueSize = minimumApplyQueueSize
+		}
 	}
 	markets := make(map[string]*Market, len(books))
 	for name, book := range books {
@@ -510,9 +515,11 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 			request.finish(Result{Index: indexes[i]}, err)
 		}
 	}
-	for _, market := range s.markets {
-		if err := market.advance(maxIndex); err != nil {
-			return err
+	if !s.options.SkipIdleMarketAdvance {
+		for _, market := range s.markets {
+			if err := market.advance(maxIndex); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

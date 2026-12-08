@@ -35,8 +35,25 @@ func TestName(t *testing.T) {
 	}
 }
 
+func TestCanonicalAssetSupportsNasdaqSpecialCharacters(t *testing.T) {
+	got, err := CanonicalAsset("AAM+", 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "AAM__14" {
+		t.Fatalf("got %q", got)
+	}
+	market, err := MarketNameForStock("BRK.B", 72, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if market != "BRK_B_72-USDT" {
+		t.Fatalf("got %q", market)
+	}
+}
+
 func TestParseRejectsInvalidNames(t *testing.T) {
-	for _, name := range []string{"", "A", "AAPL_MSFT", "AAPL-USDT-EXTRA"} {
+	for _, name := range []string{"", "AAPL/MSFT", "AAPL-USDT-EXTRA"} {
 		if _, err := ParseName(name); err == nil {
 			t.Fatalf("expected %q to be rejected", name)
 		}

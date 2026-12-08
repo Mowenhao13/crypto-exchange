@@ -299,13 +299,15 @@ func seedCurrencies(books map[Market]*engine.Orderbook) []string {
 		assetETH:  {},
 		assetUSDT: {},
 	}
-	for market := range books {
-		pair, err := marketmodel.ParseName(string(market))
-		if err != nil {
-			continue
+	if envBoolOrDefault("EXCHANGE_SEED_MARKET_ASSETS", true) {
+		for market := range books {
+			pair, err := marketmodel.ParseName(string(market))
+			if err != nil {
+				continue
+			}
+			seen[pair.Base] = struct{}{}
+			seen[pair.Quote] = struct{}{}
 		}
-		seen[pair.Base] = struct{}{}
-		seen[pair.Quote] = struct{}{}
 	}
 	currencies := make([]string, 0, len(seen))
 	for currency := range seen {

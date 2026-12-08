@@ -124,6 +124,48 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 	}
 }
 
+func TestSequencerCanSkipIdleMarketAdvanceForLargeMarketSets(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequencer, err := New(journal, map[string]*engine.Orderbook{
+		"AAPL-USDT": engine.NewOrderbook(),
+		"MSFT-USDT": engine.NewOrderbook(),
+	}, Options{
+		MaxBatch:              8,
+		CollectBatch:          8,
+		ApplyQueueDepth:       2,
+		SkipIdleMarketAdvance: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+
+	result, err := sequencer.Submit(context.Background(), command.Command{
+		Kind:      command.KindPlaceLimit,
+		Market:    "AAPL-USDT",
+		OrderID:   engine.OrderID(1),
+		UserID:    1,
+		Size:      1,
+		Price:     100,
+		Bid:       true,
+		Timestamp: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aapl, _ := sequencer.Market("AAPL-USDT")
+	msft, _ := sequencer.Market("MSFT-USDT")
+	if applied, _ := aapl.LastIndex(); applied != result.Index {
+		t.Fatalf("AAPL last index=%d want=%d", applied, result.Index)
+	}
+	if applied, _ := msft.LastIndex(); applied != 0 {
+		t.Fatalf("MSFT idle last index=%d want=0", applied)
+	}
+}
+
 func TestSequencerUsesManagedOrderPoolAcrossApplyAndReplay(t *testing.T) {
 	journalDir := t.TempDir()
 	journal, err := command.Open(journalDir, wal.Options{})
