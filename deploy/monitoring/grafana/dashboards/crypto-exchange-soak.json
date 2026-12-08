@@ -377,6 +377,224 @@
       ],
       "title": "Durability Progress",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 19
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "count(crypto_exchange_market_active_orders)",
+          "legendFormat": "configured markets",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "count(crypto_exchange_market_active_orders > 0)",
+          "legendFormat": "markets with resting orders",
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum(crypto_exchange_market_active_orders)",
+          "legendFormat": "total resting orders",
+          "range": false,
+          "refId": "C"
+        },
+        {
+          "editorMode": "code",
+          "expr": "crypto_exchange_itch_live_orders",
+          "legendFormat": "ITCH logical live orders",
+          "range": false,
+          "refId": "D"
+        }
+      ],
+      "title": "NASDAQ Market Coverage",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 16,
+        "x": 8,
+        "y": 19
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "topk(10, crypto_exchange_market_active_orders)",
+          "legendFormat": "{{market}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Top Active NASDAQ Markets",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "rate(crypto_exchange_account_batches_total[1m])",
+          "legendFormat": "batches/s",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(crypto_exchange_account_commands_total[1m])",
+          "legendFormat": "commands/s",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "crypto_exchange_account_queue_depth",
+          "legendFormat": "account queue",
+          "range": true,
+          "refId": "C"
+        },
+        {
+          "editorMode": "code",
+          "expr": "crypto_exchange_account_batch_max_records",
+          "legendFormat": "max batch records",
+          "range": true,
+          "refId": "D"
+        }
+      ],
+      "title": "Account Clearing Pressure",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "count(crypto_exchange_market_depth_bid_levels > 0)",
+          "legendFormat": "markets with bid depth",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "count(crypto_exchange_market_depth_ask_levels > 0)",
+          "legendFormat": "markets with ask depth",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum(crypto_exchange_market_depth_bid_levels)",
+          "legendFormat": "bid levels",
+          "range": true,
+          "refId": "C"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum(crypto_exchange_market_depth_ask_levels)",
+          "legendFormat": "ask levels",
+          "range": true,
+          "refId": "D"
+        }
+      ],
+      "title": "NASDAQ Market Depth Coverage",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",
