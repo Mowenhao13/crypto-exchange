@@ -1,0 +1,484 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime/pprof"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
+	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
+	"github.com/sirupsen/logrus"
+)
+
+const defaultSource = "/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz"
+
+type config struct {
+	source                  string
+	socket                  string
+	markets                 []string
+	symbols                 map[string]struct{}
+	speed                   float64
+	duration                time.Duration
+	workers                 int
+	queueDepth              int
+	maxOutstanding          int
+	maxOutstandingPerWorker int
+	maxSharesPerOrder       int64
+	sizeMultiplier          int64
+	userIDs                 []int64
+	loop                    bool
+	metricsAddr             string
+	runDir                  string
+	stateRoot               string
+	statusEvery             time.Duration
+	requestTimeout          time.Duration
+}
+
+type replayResult struct {
+	FinishedAt time.Time
+	Reason     string
+	Err        string
+}
+
+func main() {
+	cfg, err := parseConfig()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(64)
+	}
+	if err := run(cfg); err != nil {
+		logrus.WithError(err).Error("NASDAQ ITCH replay stopped")
+		os.Exit(1)
+	}
+}
+
+func parseConfig() (config, error) {
+	var (
+		cfg        config
+		marketsRaw string
+		symbolsRaw string
+		userIDsRaw string
+	)
+	flag.StringVar(&cfg.source, "source", defaultSource, "Nasdaq TotalView-ITCH gzip or plain source")
+	flag.StringVar(&cfg.socket, "socket", "/var/lib/crypto-exchange/nasdaq-itch-soak/ingest.sock", "exchange UDS ingress socket")
+	flag.StringVar(&marketsRaw, "markets", "ETH,BTC", "comma-separated exchange markets")
+	flag.StringVar(&symbolsRaw, "symbols", "", "optional comma-separated Nasdaq stock symbols")
+	flag.Float64Var(&cfg.speed, "speed", 100_000, "replay speed multiplier")
+	flag.DurationVar(&cfg.duration, "duration", 8*time.Hour, "replay duration")
+	flag.IntVar(&cfg.workers, "workers", 64, "concurrent UDS replay workers")
+	flag.IntVar(&cfg.queueDepth, "queue-depth", 65_536, "bounded replay queue depth")
+	flag.IntVar(&cfg.maxOutstanding, "max-outstanding", 32_768, "maximum live exchange orders")
+	flag.Int64Var(&cfg.maxSharesPerOrder, "max-shares-per-order", 1_000, "maximum shares retained from one ITCH order")
+	flag.Int64Var(&cfg.sizeMultiplier, "size-multiplier", 1, "base quantity multiplier")
+	flag.StringVar(&userIDsRaw, "user-ids", "2000-2511", "seeded user IDs, comma-separated or ranges")
+	flag.BoolVar(&cfg.loop, "loop", true, "restart source after EOF")
+	flag.StringVar(&cfg.metricsAddr, "metrics-addr", "127.0.0.1:39091", "OpenTelemetry/Prometheus listener")
+	flag.StringVar(&cfg.runDir, "run-dir", "", "artifact directory")
+	flag.StringVar(&cfg.stateRoot, "state-root", "/var/lib/crypto-exchange/nasdaq-itch-soak", "state root")
+	flag.DurationVar(&cfg.statusEvery, "status-interval", 30*time.Second, "status sample interval")
+	flag.DurationVar(&cfg.requestTimeout, "request-timeout", 15*time.Second, "per-command UDS timeout")
+	flag.Parse()
+
+	if cfg.source == "" || cfg.socket == "" || cfg.speed <= 0 || cfg.duration <= 0 ||
+		cfg.workers <= 0 || cfg.queueDepth <= 0 || cfg.maxOutstanding <= 0 ||
+		cfg.maxSharesPerOrder <= 0 || cfg.sizeMultiplier <= 0 ||
+		cfg.statusEvery <= 0 || cfg.requestTimeout <= 0 {
+		return config{}, errors.New("source, socket, speed, duration, workers, queue-depth, max-outstanding, max-shares-per-order, size-multiplier, status-interval, and request-timeout must be positive")
+	}
+	if cfg.workers > cfg.queueDepth {
+		return config{}, errors.New("workers must not exceed queue-depth")
+	}
+	if cfg.workers > cfg.maxOutstanding {
+		return config{}, errors.New("workers must not exceed max-outstanding")
+	}
+	markets, err := parseMarkets(marketsRaw)
+	if err != nil {
+		return config{}, err
+	}
+	cfg.markets = markets
+	cfg.symbols = parseSymbols(symbolsRaw)
+	cfg.userIDs, err = parseUserIDs(userIDsRaw)
+	if err != nil {
+		return config{}, err
+	}
+	cfg.maxOutstandingPerWorker = (cfg.maxOutstanding + cfg.workers - 1) / cfg.workers
+	if cfg.maxOutstandingPerWorker < 1 {
+		cfg.maxOutstandingPerWorker = 1
+	}
+	if cfg.runDir == "" {
+		cfg.runDir = filepath.Join(
+			cfg.stateRoot,
+			"runs",
+			time.Now().UTC().Format("20060102T150405Z"),
+		)
+	}
+	return cfg, nil
+}
+
+func run(cfg config) error {
+	if err := os.MkdirAll(cfg.runDir, 0o750); err != nil {
+		return fmt.Errorf("create run directory: %w", err)
+	}
+	if err := pointCurrentRun(cfg.stateRoot, cfg.runDir); err != nil {
+		return err
+	}
+	logFile, err := os.OpenFile(filepath.Join(cfg.runDir, "itch-replay.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	if err != nil {
+		return fmt.Errorf("open replay log: %w", err)
+	}
+	defer logFile.Close()
+	logrus.SetOutput(io.MultiWriter(os.Stdout, logFile))
+	logrus.SetFormatter(&logrus.JSONFormatter{TimestampFormat: time.RFC3339Nano})
+	logrus.WithFields(logrus.Fields{
+		"source":          cfg.source,
+		"socket":          cfg.socket,
+		"markets":         cfg.markets,
+		"symbols":         len(cfg.symbols),
+		"speed":           cfg.speed,
+		"duration":        cfg.duration.String(),
+		"workers":         cfg.workers,
+		"queue_depth":     cfg.queueDepth,
+		"max_outstanding": cfg.maxOutstanding,
+		"user_count":      len(cfg.userIDs),
+		"loop":            cfg.loop,
+		"run_dir":         cfg.runDir,
+	}).Info("starting NASDAQ ITCH replay")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	runCtx, cancel := context.WithTimeout(ctx, cfg.duration)
+	defer cancel()
+
+	provider, err := observability.Setup(runCtx, observability.Config{
+		ServiceName:    "crypto-exchange-itch-replay",
+		ServiceVersion: os.Getenv("BUILD_VERSION"),
+		MetricsAddr:    cfg.metricsAddr,
+		PprofEnabled:   true,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize telemetry: %w", err)
+	}
+	defer func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+		_ = provider.Shutdown(shutdownCtx)
+	}()
+
+	state := newRunState()
+	metrics, err := newReplayMetrics(provider.Meter())
+	if err != nil {
+		return fmt.Errorf("initialize replay metrics: %w", err)
+	}
+	if err := metrics.validate(); err != nil {
+		return err
+	}
+	provider.SetChecks(
+		func() error { return nil },
+		func() error {
+			if !state.ready.Load() {
+				return errors.New("replay workers are not ready")
+			}
+			return nil
+		},
+	)
+	provider.MarkProgress()
+
+	workers, workerWG, err := runWorkers(runCtx, cfg, state, metrics)
+	if err != nil {
+		return err
+	}
+	state.ready.Store(true)
+	defer func() {
+		_ = resetWorkers(context.Background(), workers, state)
+		cancel()
+		workerWG.Wait()
+		writeHeapProfile(filepath.Join(cfg.runDir, "heap-final.pprof"))
+	}()
+
+	statusDone := startStatusWriter(runCtx, cfg, state)
+	defer func() {
+		close(statusDone)
+		writeStatus(filepath.Join(cfg.runDir, "summary.json"), state)
+	}()
+
+	result := replayResult{Reason: "duration-complete"}
+	err = replaySource(runCtx, cfg, state, metrics, workers)
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		result.Reason = "source-error"
+		result.Err = err.Error()
+	}
+	result.FinishedAt = time.Now().UTC()
+	writeResult(filepath.Join(cfg.runDir, "result.json"), result)
+	if result.Err != "" {
+		return err
+	}
+	return nil
+}
+
+func replaySource(
+	ctx context.Context,
+	cfg config,
+	state *runState,
+	metrics *replayMetrics,
+	workers []*replayWorker,
+) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		reader, err := itchreplay.Open(cfg.source)
+		if err != nil {
+			return err
+		}
+		cycleStart := time.Now()
+		var firstTimestamp uint64
+		for {
+			message, err := reader.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				_ = reader.Close()
+				return err
+			}
+			state.messages.Add(1)
+			metrics.recordMessages(ctx, 1)
+			if len(cfg.symbols) > 0 && message.Stock != "" {
+				if _, ok := cfg.symbols[message.Stock]; !ok {
+					state.skipped.Add(1)
+					continue
+				}
+			}
+			if firstTimestamp == 0 {
+				firstTimestamp = message.TimestampNanos
+				cycleStart = time.Now()
+			}
+			pace(ctx, cycleStart, firstTimestamp, message.TimestampNanos, cfg.speed)
+			state.relevant.Add(1)
+			state.lastStock.Store(message.Stock)
+			worker := workers[int(message.StockLocate)%len(workers)]
+			job := replayJob{message: message}
+			if err := enqueue(ctx, worker, job, state); err != nil {
+				_ = reader.Close()
+				return err
+			}
+		}
+		_ = reader.Close()
+		if err := resetWorkers(ctx, workers, state); err != nil {
+			return err
+		}
+		state.sourceLoops.Add(1)
+		logrus.WithFields(logrus.Fields{
+			"source_loops": state.sourceLoops.Load(),
+			"messages":     state.messages.Load(),
+			"commands":     state.commands.Load(),
+		}).Info("NASDAQ ITCH source completed one replay cycle")
+		if !cfg.loop {
+			return nil
+		}
+	}
+}
+
+func enqueue(ctx context.Context, worker *replayWorker, job replayJob, state *runState) error {
+	state.queueDepth.Add(1)
+	select {
+	case worker.queue <- job:
+		return nil
+	case <-ctx.Done():
+		state.queueDepth.Add(-1)
+		return ctx.Err()
+	}
+}
+
+func resetWorkers(ctx context.Context, workers []*replayWorker, state *runState) error {
+	resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for _, worker := range workers {
+		done := make(chan struct{})
+		job := replayJob{reset: true, done: done}
+		if err := enqueue(resetCtx, worker, job, state); err != nil {
+			return err
+		}
+		select {
+		case <-done:
+		case <-resetCtx.Done():
+			return resetCtx.Err()
+		}
+	}
+	return nil
+}
+
+func pace(ctx context.Context, started time.Time, first, current uint64, speed float64) {
+	if first == 0 || current <= first || speed <= 0 {
+		return
+	}
+	target := started.Add(time.Duration(float64(current-first) / speed))
+	wait := time.Until(target)
+	if wait <= 500*time.Microsecond {
+		return
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
+func pointCurrentRun(root, runDir string) error {
+	if err := os.MkdirAll(filepath.Join(root, "runs"), 0o750); err != nil {
+		return fmt.Errorf("create state root: %w", err)
+	}
+	current := filepath.Join(root, "current")
+	tmp := current + ".tmp"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(runDir, tmp); err != nil {
+		return fmt.Errorf("create current run symlink: %w", err)
+	}
+	if err := os.Rename(tmp, current); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("replace current run symlink: %w", err)
+	}
+	return nil
+}
+
+func startStatusWriter(ctx context.Context, cfg config, state *runState) chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(cfg.statusEvery)
+		defer ticker.Stop()
+		file, err := os.OpenFile(filepath.Join(cfg.runDir, "status.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		if err != nil {
+			logrus.WithError(err).Error("open replay status file")
+			return
+		}
+		defer file.Close()
+		encoder := json.NewEncoder(file)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-done:
+				return
+			case <-ticker.C:
+				snapshot := state.snapshot()
+				_ = encoder.Encode(snapshot)
+				logrus.WithFields(logrus.Fields{
+					"messages":    snapshot.Messages,
+					"commands":    snapshot.Commands,
+					"live_orders": snapshot.LiveOrders,
+					"p99_ms":      snapshot.P99MS,
+					"errors":      snapshot.Errors,
+				}).Info("NASDAQ replay status")
+			}
+		}
+	}()
+	return done
+}
+
+func writeStatus(path string, state *runState) {
+	file, err := os.Create(path)
+	if err != nil {
+		logrus.WithError(err).Warn("write replay summary")
+		return
+	}
+	defer file.Close()
+	_ = json.NewEncoder(file).Encode(state.snapshot())
+}
+
+func writeResult(path string, result replayResult) {
+	file, err := os.Create(path)
+	if err != nil {
+		logrus.WithError(err).Warn("write replay result")
+		return
+	}
+	defer file.Close()
+	_ = json.NewEncoder(file).Encode(result)
+}
+
+func writeHeapProfile(path string) {
+	file, err := os.Create(path)
+	if err != nil {
+		logrus.WithError(err).Warn("write replay heap profile")
+		return
+	}
+	defer file.Close()
+	_ = pprof.WriteHeapProfile(file)
+}
+
+func parseMarkets(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	markets := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		market := strings.TrimSpace(part)
+		if market == "" {
+			continue
+		}
+		if _, ok := seen[market]; ok {
+			continue
+		}
+		seen[market] = struct{}{}
+		markets = append(markets, market)
+	}
+	if len(markets) == 0 {
+		return nil, errors.New("markets must not be empty")
+	}
+	return markets, nil
+}
+
+func parseSymbols(raw string) map[string]struct{} {
+	result := make(map[string]struct{})
+	for _, part := range strings.Split(raw, ",") {
+		symbol := strings.TrimSpace(part)
+		if symbol != "" {
+			result[symbol] = struct{}{}
+		}
+	}
+	return result
+}
+
+func parseUserIDs(raw string) ([]int64, error) {
+	var result []int64
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if strings.Contains(part, "-") {
+			bounds := strings.SplitN(part, "-", 2)
+			start, err := strconv.ParseInt(bounds[0], 10, 64)
+			if err != nil || start <= 0 {
+				return nil, fmt.Errorf("invalid user id range %q", part)
+			}
+			end, err := strconv.ParseInt(bounds[1], 10, 64)
+			if err != nil || end < start {
+				return nil, fmt.Errorf("invalid user id range %q", part)
+			}
+			for value := start; value <= end; value++ {
+				result = append(result, value)
+			}
+			continue
+		}
+		value, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || value <= 0 {
+			return nil, fmt.Errorf("invalid user id %q", part)
+		}
+		result = append(result, value)
+	}
+	if len(result) == 0 {
+		return nil, errors.New("user-ids must not be empty")
+	}
+	return result, nil
+}

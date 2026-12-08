@@ -1,0 +1,25 @@
+[Unit]
+Description=NASDAQ ITCH high-rate exchange replay
+After=crypto-exchange.service
+Requires=crypto-exchange.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=crypto-exchange
+Group=crypto-exchange
+UMask=0027
+WorkingDirectory=/var/lib/crypto-exchange/nasdaq-itch-soak
+EnvironmentFile=/etc/crypto-exchange/soak.env
+ExecStart=/usr/local/bin/crypto-exchange-itchreplay -duration 8h -speed 100000 -workers 64 -queue-depth 65536 -max-outstanding 32768 -max-shares-per-order 1000 -size-multiplier 1 -socket /var/lib/crypto-exchange/nasdaq-itch-soak/ingest.sock -user-ids 2000-2511 -metrics-addr 127.0.0.1:39091 -source /var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+LimitNOFILE=200000
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

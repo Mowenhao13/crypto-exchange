@@ -1,0 +1,112 @@
+package main
+
+import (
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type runState struct {
+	started time.Time
+
+	ready       atomic.Bool
+	messages    atomic.Uint64
+	relevant    atomic.Uint64
+	commands    atomic.Uint64
+	placements  atomic.Uint64
+	executions  atomic.Uint64
+	cancels     atomic.Uint64
+	replaces    atomic.Uint64
+	skipped     atomic.Uint64
+	errors      atomic.Uint64
+	sourceLoops atomic.Uint64
+	liveOrders  atomic.Int64
+	queueDepth  atomic.Int64
+	lastStock   atomic.Value
+
+	latencyMu sync.Mutex
+	latencies []time.Duration
+	latencyAt int
+}
+
+func newRunState() *runState {
+	state := &runState{
+		started:   time.Now().UTC(),
+		latencies: make([]time.Duration, 8192),
+	}
+	state.lastStock.Store("")
+	return state
+}
+
+func (s *runState) recordLatency(value time.Duration) {
+	s.latencyMu.Lock()
+	s.latencies[s.latencyAt] = value
+	s.latencyAt = (s.latencyAt + 1) % len(s.latencies)
+	s.latencyMu.Unlock()
+}
+
+func (s *runState) latencySnapshot() (p50, p99, max time.Duration) {
+	s.latencyMu.Lock()
+	values := make([]time.Duration, 0, len(s.latencies))
+	for _, value := range s.latencies {
+		if value > 0 {
+			values = append(values, value)
+		}
+	}
+	s.latencyMu.Unlock()
+	if len(values) == 0 {
+		return 0, 0, 0
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	p50 = values[len(values)*50/100]
+	p99 = values[min(len(values)-1, len(values)*99/100)]
+	max = values[len(values)-1]
+	return p50, p99, max
+}
+
+type statusSnapshot struct {
+	Timestamp   string  `json:"timestamp"`
+	ElapsedSec  float64 `json:"elapsed_seconds"`
+	Messages    uint64  `json:"messages"`
+	Relevant    uint64  `json:"relevant_messages"`
+	Commands    uint64  `json:"commands"`
+	Placements  uint64  `json:"placements"`
+	Executions  uint64  `json:"executions"`
+	Cancels     uint64  `json:"cancels"`
+	Replaces    uint64  `json:"replaces"`
+	Skipped     uint64  `json:"skipped"`
+	Errors      uint64  `json:"errors"`
+	SourceLoops uint64  `json:"source_loops"`
+	LiveOrders  int64   `json:"live_orders"`
+	QueueDepth  int64   `json:"queue_depth"`
+	LastStock   string  `json:"last_stock"`
+	P50MS       float64 `json:"latency_p50_ms"`
+	P99MS       float64 `json:"latency_p99_ms"`
+	MaxMS       float64 `json:"latency_max_ms"`
+}
+
+func (s *runState) snapshot() statusSnapshot {
+	p50, p99, max := s.latencySnapshot()
+	lastStock, _ := s.lastStock.Load().(string)
+	return statusSnapshot{
+		Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
+		ElapsedSec:  time.Since(s.started).Seconds(),
+		Messages:    s.messages.Load(),
+		Relevant:    s.relevant.Load(),
+		Commands:    s.commands.Load(),
+		Placements:  s.placements.Load(),
+		Executions:  s.executions.Load(),
+		Cancels:     s.cancels.Load(),
+		Replaces:    s.replaces.Load(),
+		Skipped:     s.skipped.Load(),
+		Errors:      s.errors.Load(),
+		SourceLoops: s.sourceLoops.Load(),
+		LiveOrders:  s.liveOrders.Load(),
+		QueueDepth:  s.queueDepth.Load(),
+		LastStock:   lastStock,
+		P50MS:       float64(p50) / float64(time.Millisecond),
+		P99MS:       float64(p99) / float64(time.Millisecond),
+		MaxMS:       float64(max) / float64(time.Millisecond),
+	}
+}
