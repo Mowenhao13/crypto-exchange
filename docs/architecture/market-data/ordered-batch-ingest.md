@@ -173,6 +173,7 @@ Lane 规则：
 默认配置：
 
 ```text
+-speed 90000
 -workers 1023
 -worker-pool-capacity 4096
 -worker-pool-burst 2048
