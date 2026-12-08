@@ -27,7 +27,7 @@ func (d *APIKeyDAO) Create(ctx context.Context, key auth.APIKey) error {
 	const query = `
 		INSERT INTO api_keys (
 			api_key_id, user_id, name, secret_hash, permissions, created_at, revoked_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?)`
+		) VALUES (?, ?, ?, ?, CONVERT(? USING utf8mb4), ?, ?)`
 	if _, err := d.db.ExecContext(ctx, query,
 		key.ID,
 		key.UserID,
