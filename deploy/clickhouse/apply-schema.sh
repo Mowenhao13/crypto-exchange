@@ -20,8 +20,10 @@ if [[ -z "${CLICKHOUSE_PASSWORD:-}" ]]; then
     exit 1
 fi
 
-clickhouse-client \
-    --host "$CLICKHOUSE_HOST" \
-    --port "$CLICKHOUSE_TCP_PORT" \
-    --user "$CLICKHOUSE_USER" \
-    --multiquery <"${script_dir}/schema/001_market_trades.sql"
+while IFS= read -r schema_file; do
+    clickhouse-client \
+        --host "$CLICKHOUSE_HOST" \
+        --port "$CLICKHOUSE_TCP_PORT" \
+        --user "$CLICKHOUSE_USER" \
+        --multiquery <"$schema_file"
+done < <(find "${script_dir}/schema" -maxdepth 1 -type f -name '*.sql' | sort)
