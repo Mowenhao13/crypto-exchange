@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -400,9 +401,10 @@ type Exchange struct {
 	Client *ethclient.Client
 	mu     sync.RWMutex
 	Users  map[int64]*User
-	// Orders maps a user to his orders.
-	Orders       map[int64][]UserOrder
+	// Orders maps each user's active order IDs to their markets.
+	Orders       map[int64]map[engine.OrderID]Market
 	orderMarkets map[engine.OrderID]Market
+	orderOwners  map[engine.OrderID]int64
 	PrivateKey   *ecdsa.PrivateKey
 	orderbooks   map[Market]*engine.Orderbook
 	orderIDs     *engine.OrderIDSequencer
@@ -413,6 +415,13 @@ type Exchange struct {
 	runtime      *exchangeRuntime
 	marketData   *marketdata.Aggregator
 	privateData  *privatedata.Hub
+
+	batchPoolMu  sync.Mutex
+	batchPool    *batchExecutor
+	batchPoolErr error
+
+	accountCacheMu sync.Mutex
+	ensuredAssets  map[int64]map[string]struct{}
 
 	tradeCount        atomic.Uint64
 	tradeQuantityLots atomic.Int64
@@ -463,23 +472,25 @@ func NewExchange(
 	if err != nil {
 		return nil, err
 	}
-	orders, orderMarkets := rebuildOrderIndexes(orderbooks)
+	orders, orderMarkets, orderOwners := rebuildOrderIndexes(orderbooks)
 
 	exchange := &Exchange{
-		Client:       client,
-		Users:        make(map[int64]*User),
-		Orders:       orders,
-		orderMarkets: orderMarkets,
-		PrivateKey:   pk,
-		orderbooks:   orderbooks,
-		orderIDs:     orderIDs,
-		users:        users,
-		accounts:     accounts,
-		authService:  authService,
-		funding:      fundingService,
-		runtime:      runtime,
-		marketData:   runtime.marketData,
-		privateData:  privateData,
+		Client:        client,
+		Users:         make(map[int64]*User),
+		Orders:        orders,
+		orderMarkets:  orderMarkets,
+		orderOwners:   orderOwners,
+		PrivateKey:    pk,
+		orderbooks:    orderbooks,
+		orderIDs:      orderIDs,
+		users:         users,
+		accounts:      accounts,
+		authService:   authService,
+		funding:       fundingService,
+		runtime:       runtime,
+		marketData:    runtime.marketData,
+		privateData:   privateData,
+		ensuredAssets: make(map[int64]map[string]struct{}),
 	}
 	if err := runtime.startIngest(exchangeDataDir(), exchange); err != nil {
 		_ = runtime.close()
@@ -489,6 +500,13 @@ func NewExchange(
 }
 
 func (ex *Exchange) Close() error {
+	ex.batchPoolMu.Lock()
+	batchPool := ex.batchPool
+	ex.batchPool = nil
+	ex.batchPoolMu.Unlock()
+	if batchPool != nil {
+		batchPool.close()
+	}
 	ex.mu.Lock()
 	if ex.runtime == nil {
 		ex.mu.Unlock()
@@ -498,6 +516,30 @@ func (ex *Exchange) Close() error {
 	ex.runtime = nil
 	ex.mu.Unlock()
 	return runtime.close()
+}
+
+func (ex *Exchange) ensureBatchPool() (*batchExecutor, error) {
+	ex.batchPoolMu.Lock()
+	defer ex.batchPoolMu.Unlock()
+	if ex.batchPool != nil || ex.batchPoolErr != nil {
+		return ex.batchPool, ex.batchPoolErr
+	}
+	config, err := batchPoolConfigFromEnv()
+	if err != nil {
+		ex.batchPoolErr = err
+		return nil, err
+	}
+	ex.batchPool = newBatchExecutor(config)
+	return ex.batchPool, nil
+}
+
+func (ex *Exchange) batchPoolSnapshot() batchPoolStats {
+	ex.batchPoolMu.Lock()
+	defer ex.batchPoolMu.Unlock()
+	if ex.batchPool == nil {
+		return batchPoolStats{}
+	}
+	return ex.batchPool.stats()
 }
 
 func sequencerNodeID() (uint16, error) {
@@ -560,8 +602,14 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 	}
 
 	ex.mu.RLock()
-	orderRefs := append([]UserOrder(nil), ex.Orders[int64(userID)]...)
+	orderRefs := make([]UserOrder, 0, len(ex.Orders[int64(userID)]))
+	for id, market := range ex.Orders[int64(userID)] {
+		orderRefs = append(orderRefs, UserOrder{Market: market, ID: id})
+	}
 	ex.mu.RUnlock()
+	sort.Slice(orderRefs, func(i, j int) bool {
+		return orderRefs[i].ID < orderRefs[j].ID
+	})
 
 	ordersResp := &GetOrdersResponse{
 		Asks: []Order{},
@@ -717,15 +765,14 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 
 	ex.mu.Lock()
 	delete(ex.orderMarkets, id)
+	delete(ex.orderOwners, id)
 	if ownerID != 0 {
-		orders := ex.Orders[ownerID]
-		filtered := orders[:0]
-		for _, order := range orders {
-			if order.ID != id {
-				filtered = append(filtered, order)
+		if orders := ex.Orders[ownerID]; orders != nil {
+			delete(orders, id)
+			if len(orders) == 0 {
+				delete(ex.Orders, ownerID)
 			}
 		}
-		ex.Orders[ownerID] = filtered
 	}
 	ex.mu.Unlock()
 
@@ -744,17 +791,14 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 func (ex *Exchange) orderMarket(id engine.OrderID) (Market, int64, bool) {
 	ex.mu.RLock()
 	market, ok := ex.orderMarkets[id]
+	ownerID, ownerOK := ex.orderOwners[id]
 	ex.mu.RUnlock()
-	if ok {
-		if book := ex.orderbooks[market]; book != nil {
-			if snapshot, found := book.OpenOrder(id); found {
-				return market, snapshot.UserID, true
-			}
-		}
+	if !ok || !ownerOK {
+		return "", 0, false
 	}
-	for market, book := range ex.orderbooks {
-		if snapshot, found := book.OpenOrder(id); found {
-			return market, snapshot.UserID, true
+	if book := ex.orderbooks[market]; book != nil {
+		if _, found := book.OpenOrder(id); found {
+			return market, ownerID, true
 		}
 	}
 	return "", 0, false
@@ -912,11 +956,12 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if kind == command.KindPlaceLimit {
 		if _, open := orderbook.OpenOrder(orderID); open {
 			ex.mu.Lock()
-			ex.Orders[placeOrderData.UserID] = append(
-				ex.Orders[placeOrderData.UserID],
-				UserOrder{Market: market, ID: orderID},
-			)
+			if ex.Orders[placeOrderData.UserID] == nil {
+				ex.Orders[placeOrderData.UserID] = make(map[engine.OrderID]Market)
+			}
+			ex.Orders[placeOrderData.UserID][orderID] = market
 			ex.orderMarkets[orderID] = market
+			ex.orderOwners[orderID] = placeOrderData.UserID
 			ex.mu.Unlock()
 		}
 	}
@@ -952,42 +997,70 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 }
 
 func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []engine.TradeEvent) error {
-	ex.recordTrades(trades)
-	if ex.runtime != nil && ex.runtime.asyncClearing {
-		ex.finalizeAsyncMatchedOrders(trades)
+	if len(trades) == 0 {
 		return nil
 	}
-	for _, trade := range trades {
-		assets, err := assetsForMarket(market)
-		if err != nil {
-			return err
+	return ex.handleMatchBatch(ctx, map[Market][]engine.TradeEvent{market: trades})
+}
+
+func (ex *Exchange) handleMatchBatch(
+	ctx context.Context,
+	tradesByMarket map[Market][]engine.TradeEvent,
+) error {
+	allTrades := make([]engine.TradeEvent, 0)
+	for _, trades := range tradesByMarket {
+		allTrades = append(allTrades, trades...)
+	}
+	if len(allTrades) == 0 {
+		return nil
+	}
+	ex.recordTrades(allTrades)
+	if ex.runtime != nil && ex.runtime.asyncClearing {
+		ex.finalizeAsyncMatchedOrders(allTrades)
+		return nil
+	}
+	settlements := make([]account.TradeSettlement, 0, len(allTrades))
+	settlementTrades := make([]engine.TradeEvent, 0, len(allTrades))
+	references := make([]string, 0, len(allTrades))
+	for market, trades := range tradesByMarket {
+		for _, trade := range trades {
+			assets, err := assetsForMarket(market)
+			if err != nil {
+				return err
+			}
+			baseAmount, err := scaledQuantity(trade.Size, assets.Rules.QtyScale, assets.BaseScale)
+			if err != nil {
+				return err
+			}
+			quoteAmount, err := scaledQuoteQuantity(
+				engine.QtyLots(trade.QuoteUnits),
+				assets.Rules.QuoteScale,
+				assets.QuoteScale,
+			)
+			if err != nil {
+				return err
+			}
+			reference := tradeSettlementReference(market, trade)
+			settlements = append(settlements, account.TradeSettlement{
+				Reference:               reference,
+				BuyerUserID:             trade.BidOrder.UserID,
+				SellerUserID:            trade.AskOrder.UserID,
+				BuyerQuoteReservationID: orderReservationID(trade.BidOrder.ID),
+				SellerBaseReservationID: orderReservationID(trade.AskOrder.ID),
+				BaseCurrency:            assets.Base,
+				QuoteCurrency:           assets.Quote,
+				BaseAmount:              baseAmount,
+				QuoteAmount:             quoteAmount,
+			})
+			settlementTrades = append(settlementTrades, trade)
+			references = append(references, reference)
 		}
-		baseAmount, err := scaledQuantity(trade.Size, assets.Rules.QtyScale, assets.BaseScale)
-		if err != nil {
-			return err
-		}
-		quoteAmount, err := scaledQuoteQuantity(
-			engine.QtyLots(trade.QuoteUnits),
-			assets.Rules.QuoteScale,
-			assets.QuoteScale,
-		)
-		if err != nil {
-			return err
-		}
-		reference := tradeSettlementReference(market, trade)
-		if err := ex.accounts.SettleTrade(ctx, account.TradeSettlement{
-			Reference:               reference,
-			BuyerUserID:             trade.BidOrder.UserID,
-			SellerUserID:            trade.AskOrder.UserID,
-			BuyerQuoteReservationID: orderReservationID(trade.BidOrder.ID),
-			SellerBaseReservationID: orderReservationID(trade.AskOrder.ID),
-			BaseCurrency:            assets.Base,
-			QuoteCurrency:           assets.Quote,
-			BaseAmount:              baseAmount,
-			QuoteAmount:             quoteAmount,
-		}); err != nil {
-			return fmt.Errorf("settle trade: %w", err)
-		}
+	}
+	if err := ex.accounts.SettleTrades(ctx, settlements); err != nil {
+		return fmt.Errorf("settle trades: %w", err)
+	}
+	for i, trade := range settlementTrades {
+		reference := references[i]
 		if ex.runtime != nil {
 			ex.runtime.settledTrades.mark(reference)
 		}
@@ -1042,14 +1115,13 @@ func (ex *Exchange) removeUserOrderReference(orderID engine.OrderID, userID int6
 	defer ex.mu.Unlock()
 
 	delete(ex.orderMarkets, orderID)
-	orders := ex.Orders[userID]
-	filtered := orders[:0]
-	for _, order := range orders {
-		if order.ID != orderID {
-			filtered = append(filtered, order)
+	delete(ex.orderOwners, orderID)
+	if orders := ex.Orders[userID]; orders != nil {
+		delete(orders, orderID)
+		if len(orders) == 0 {
+			delete(ex.Orders, userID)
 		}
 	}
-	ex.Orders[userID] = filtered
 }
 
 func transferETH(client *ethclient.Client, fromPrivKey *ecdsa.PrivateKey, to common.Address, amount *big.Int) error {

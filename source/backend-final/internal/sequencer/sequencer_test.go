@@ -124,6 +124,92 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 	}
 }
 
+func TestSequencerSubmitBatchPreservesContiguousCommandOrder(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := engine.NewOrderbook()
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": book},
+		Options{
+			MaxBatch:     16,
+			CollectBatch: 16,
+			MaxDelay:     time.Millisecond,
+			CommitDelay:  time.Millisecond,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+
+	commands := []command.Command{
+		{
+			Kind:    command.KindPlaceLimit,
+			Market:  "ETH-USDT",
+			OrderID: 1,
+			UserID:  1,
+			Size:    1,
+			Price:   100,
+			Bid:     false,
+		},
+		{
+			Kind:    command.KindPlaceLimit,
+			Market:  "ETH-USDT",
+			OrderID: 2,
+			UserID:  2,
+			Size:    1,
+			Price:   100,
+			Bid:     false,
+		},
+		{
+			Kind:    command.KindCancel,
+			Market:  "ETH-USDT",
+			OrderID: 1,
+			UserID:  1,
+		},
+		{
+			Kind:    command.KindPlaceLimit,
+			Market:  "ETH-USDT",
+			OrderID: 3,
+			UserID:  3,
+			Size:    1,
+			Price:   100,
+			Bid:     false,
+		},
+	}
+	results, err := sequencer.SubmitBatch(context.Background(), commands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != len(commands) {
+		t.Fatalf("results=%d want=%d", len(results), len(commands))
+	}
+	for i := range results {
+		if results[i].Err != nil {
+			t.Fatalf("result %d: %v", i, results[i].Err)
+		}
+		if results[i].Result.Index != uint64(i+1) {
+			t.Fatalf("result %d index=%d want=%d", i, results[i].Result.Index, i+1)
+		}
+	}
+	asks := book.Asks()
+	if len(asks) != 1 || len(asks[0].Orders) != 2 {
+		t.Fatalf("unexpected ask book: %+v", asks)
+	}
+	if asks[0].Orders[0].ID != 2 || asks[0].Orders[1].ID != 3 {
+		t.Fatalf("FIFO order=%d,%d want=2,3", asks[0].Orders[0].ID, asks[0].Orders[1].ID)
+	}
+	stats := sequencer.Stats()
+	if stats.Accepted != uint64(len(commands)) ||
+		stats.Sequenced != uint64(len(commands)) ||
+		stats.WALRecords != uint64(len(commands)) {
+		t.Fatalf("unexpected batch stats: %+v", stats)
+	}
+}
+
 func TestSequencerCanSkipIdleMarketAdvanceForLargeMarketSets(t *testing.T) {
 	journal, err := command.Open(t.TempDir(), wal.Options{})
 	if err != nil {

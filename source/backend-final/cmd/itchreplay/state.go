@@ -7,6 +7,14 @@ import (
 	"time"
 )
 
+type replayPoolStats struct {
+	Workers  int64
+	Idle     int64
+	Queued   int64
+	Pending  int64
+	Capacity int64
+}
+
 type runState struct {
 	started time.Time
 
@@ -14,6 +22,7 @@ type runState struct {
 	messages    atomic.Uint64
 	relevant    atomic.Uint64
 	commands    atomic.Uint64
+	batches     atomic.Uint64
 	placements  atomic.Uint64
 	executions  atomic.Uint64
 	cancels     atomic.Uint64
@@ -24,10 +33,25 @@ type runState struct {
 	liveOrders  atomic.Int64
 	queueDepth  atomic.Int64
 	lastStock   atomic.Value
+	poolStats   atomic.Value
 
 	latencyMu sync.Mutex
 	latencies []time.Duration
 	latencyAt int
+}
+
+func (s *runState) setPoolStatsSource(source func() replayPoolStats) {
+	if source != nil {
+		s.poolStats.Store(source)
+	}
+}
+
+func (s *runState) replayPoolStats() replayPoolStats {
+	source, _ := s.poolStats.Load().(func() replayPoolStats)
+	if source == nil {
+		return replayPoolStats{}
+	}
+	return source()
 }
 
 func newRunState() *runState {
@@ -66,47 +90,60 @@ func (s *runState) latencySnapshot() (p50, p99, max time.Duration) {
 }
 
 type statusSnapshot struct {
-	Timestamp   string  `json:"timestamp"`
-	ElapsedSec  float64 `json:"elapsed_seconds"`
-	Messages    uint64  `json:"messages"`
-	Relevant    uint64  `json:"relevant_messages"`
-	Commands    uint64  `json:"commands"`
-	Placements  uint64  `json:"placements"`
-	Executions  uint64  `json:"executions"`
-	Cancels     uint64  `json:"cancels"`
-	Replaces    uint64  `json:"replaces"`
-	Skipped     uint64  `json:"skipped"`
-	Errors      uint64  `json:"errors"`
-	SourceLoops uint64  `json:"source_loops"`
-	LiveOrders  int64   `json:"live_orders"`
-	QueueDepth  int64   `json:"queue_depth"`
-	LastStock   string  `json:"last_stock"`
-	P50MS       float64 `json:"latency_p50_ms"`
-	P99MS       float64 `json:"latency_p99_ms"`
-	MaxMS       float64 `json:"latency_max_ms"`
+	Timestamp    string  `json:"timestamp"`
+	ElapsedSec   float64 `json:"elapsed_seconds"`
+	Messages     uint64  `json:"messages"`
+	Relevant     uint64  `json:"relevant_messages"`
+	Commands     uint64  `json:"commands"`
+	Batches      uint64  `json:"batches"`
+	Placements   uint64  `json:"placements"`
+	Executions   uint64  `json:"executions"`
+	Cancels      uint64  `json:"cancels"`
+	Replaces     uint64  `json:"replaces"`
+	Skipped      uint64  `json:"skipped"`
+	Errors       uint64  `json:"errors"`
+	SourceLoops  uint64  `json:"source_loops"`
+	LiveOrders   int64   `json:"live_orders"`
+	QueueDepth   int64   `json:"queue_depth"`
+	PoolWorkers  int64   `json:"pool_workers"`
+	PoolIdle     int64   `json:"pool_idle_workers"`
+	PoolQueued   int64   `json:"pool_queued_tasks"`
+	PoolPending  int64   `json:"pool_pending_tasks"`
+	PoolCapacity int64   `json:"pool_capacity"`
+	LastStock    string  `json:"last_stock"`
+	P50MS        float64 `json:"latency_p50_ms"`
+	P99MS        float64 `json:"latency_p99_ms"`
+	MaxMS        float64 `json:"latency_max_ms"`
 }
 
 func (s *runState) snapshot() statusSnapshot {
 	p50, p99, max := s.latencySnapshot()
 	lastStock, _ := s.lastStock.Load().(string)
+	pool := s.replayPoolStats()
 	return statusSnapshot{
-		Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
-		ElapsedSec:  time.Since(s.started).Seconds(),
-		Messages:    s.messages.Load(),
-		Relevant:    s.relevant.Load(),
-		Commands:    s.commands.Load(),
-		Placements:  s.placements.Load(),
-		Executions:  s.executions.Load(),
-		Cancels:     s.cancels.Load(),
-		Replaces:    s.replaces.Load(),
-		Skipped:     s.skipped.Load(),
-		Errors:      s.errors.Load(),
-		SourceLoops: s.sourceLoops.Load(),
-		LiveOrders:  s.liveOrders.Load(),
-		QueueDepth:  s.queueDepth.Load(),
-		LastStock:   lastStock,
-		P50MS:       float64(p50) / float64(time.Millisecond),
-		P99MS:       float64(p99) / float64(time.Millisecond),
-		MaxMS:       float64(max) / float64(time.Millisecond),
+		Timestamp:    time.Now().UTC().Format(time.RFC3339Nano),
+		ElapsedSec:   time.Since(s.started).Seconds(),
+		Messages:     s.messages.Load(),
+		Relevant:     s.relevant.Load(),
+		Commands:     s.commands.Load(),
+		Batches:      s.batches.Load(),
+		Placements:   s.placements.Load(),
+		Executions:   s.executions.Load(),
+		Cancels:      s.cancels.Load(),
+		Replaces:     s.replaces.Load(),
+		Skipped:      s.skipped.Load(),
+		Errors:       s.errors.Load(),
+		SourceLoops:  s.sourceLoops.Load(),
+		LiveOrders:   s.liveOrders.Load(),
+		QueueDepth:   s.queueDepth.Load(),
+		PoolWorkers:  pool.Workers,
+		PoolIdle:     pool.Idle,
+		PoolQueued:   pool.Queued,
+		PoolPending:  pool.Pending,
+		PoolCapacity: pool.Capacity,
+		LastStock:    lastStock,
+		P50MS:        float64(p50) / float64(time.Millisecond),
+		P99MS:        float64(p99) / float64(time.Millisecond),
+		MaxMS:        float64(max) / float64(time.Millisecond),
 	}
 }

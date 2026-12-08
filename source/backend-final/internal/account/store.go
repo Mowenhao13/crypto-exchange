@@ -65,6 +65,34 @@ type MultiAccountEnsurer interface {
 	) ([]BalanceSnapshot, error)
 }
 
+// ReservationRequest is one ordered balance reservation inside a batch.
+type ReservationRequest struct {
+	ReservationID string
+	UserID        int64
+	Currency      string
+	Amount        Amount
+}
+
+// BatchReserver commits ordered reservations together when the backing store
+// supports a single-writer batch transaction.
+type BatchReserver interface {
+	ReserveBatch(
+		ctx context.Context,
+		requests []ReservationRequest,
+		createdAt int64,
+	) []error
+}
+
+// BatchReleaser releases ordered reservation IDs together when the backing
+// store supports a single-writer batch transaction.
+type BatchReleaser interface {
+	ReleaseReservations(
+		ctx context.Context,
+		reservationIDs []string,
+		createdAt int64,
+	) ([]Amount, []error)
+}
+
 type BatchTradeSettler interface {
 	SettleTrades(ctx context.Context, settlements []TradeSettlement, createdAt int64) error
 }

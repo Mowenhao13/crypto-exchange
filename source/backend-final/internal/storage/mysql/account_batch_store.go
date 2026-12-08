@@ -21,6 +21,7 @@ const (
 	defaultAccountBatchSize       = 512
 	defaultAccountBatchDelay      = 250 * time.Microsecond
 	defaultAccountBatchTimeout    = 10 * time.Second
+	maxReservationsPerTransaction = 16
 )
 
 // AccountBatchOptions controls the account single-writer executor.
@@ -110,6 +111,8 @@ type accountBatchRequest struct {
 	done  chan error
 }
 
+type accountBatchApply func(context.Context, *sqlx.Tx) error
+
 type accountBatchExecutor func(context.Context, []*accountBatchRequest) []error
 
 // AccountBatchStore serializes all account mutations through one bounded
@@ -124,8 +127,9 @@ type AccountBatchStore struct {
 	done     chan struct{}
 	execute  accountBatchExecutor
 
-	stateMu sync.RWMutex
-	closed  bool
+	enqueueMu sync.Mutex
+	stateMu   sync.RWMutex
+	closed    bool
 
 	queuedTotal        atomic.Uint64
 	canceledTotal      atomic.Uint64
@@ -284,6 +288,65 @@ func (s *AccountBatchStore) Reserve(
 	})
 }
 
+// ReserveBatch pipelines ordered reservation chunks through the account
+// single writer before waiting for any result. The writer may coalesce chunks
+// into one or adjacent bounded transactions. Domain errors are isolated per
+// request; an infrastructure error aborts its transaction and is returned for
+// every request in that transaction not already marked with a domain error.
+func (s *AccountBatchStore) ReserveBatch(
+	ctx context.Context,
+	requests []account.ReservationRequest,
+	createdAt int64,
+) []error {
+	results := make([]error, len(requests))
+	applies := make(
+		[]accountBatchApply,
+		0,
+		(len(requests)+maxReservationsPerTransaction-1)/maxReservationsPerTransaction,
+	)
+	for start := 0; start < len(requests); start += maxReservationsPerTransaction {
+		end := min(start+maxReservationsPerTransaction, len(requests))
+		start, end := start, end
+		applies = append(applies, func(opCtx context.Context, tx *sqlx.Tx) error {
+			for i := start; i < end; i++ {
+				if err := opCtx.Err(); err != nil {
+					results[i] = err
+					continue
+				}
+				request := requests[i]
+				err := reserveTx(
+					opCtx,
+					tx,
+					request.ReservationID,
+					request.UserID,
+					request.Currency,
+					request.Amount,
+					createdAt,
+				)
+				results[i] = err
+				if err != nil && !account.IsDomainError(err) {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	groupErrors := s.submitGroup(ctx, applies)
+	for chunk, groupErr := range groupErrors {
+		if groupErr == nil {
+			continue
+		}
+		start := chunk * maxReservationsPerTransaction
+		end := min(start+maxReservationsPerTransaction, len(results))
+		for i := start; i < end; i++ {
+			if results[i] == nil || !account.IsDomainError(results[i]) {
+				results[i] = groupErr
+			}
+		}
+	}
+	return results
+}
+
 func (s *AccountBatchStore) ReleaseReservation(
 	ctx context.Context,
 	reservationID string,
@@ -296,6 +359,60 @@ func (s *AccountBatchStore) ReleaseReservation(
 		return err
 	})
 	return released, err
+}
+
+// ReleaseReservations releases ordered reservation IDs in bounded chunks so
+// one caller cannot create an unbounded account transaction.
+func (s *AccountBatchStore) ReleaseReservations(
+	ctx context.Context,
+	reservationIDs []string,
+	createdAt int64,
+) ([]account.Amount, []error) {
+	amounts := make([]account.Amount, len(reservationIDs))
+	errs := make([]error, len(reservationIDs))
+	applies := make(
+		[]accountBatchApply,
+		0,
+		(len(reservationIDs)+maxReservationsPerTransaction-1)/maxReservationsPerTransaction,
+	)
+	for start := 0; start < len(reservationIDs); start += maxReservationsPerTransaction {
+		end := min(start+maxReservationsPerTransaction, len(reservationIDs))
+		start, end := start, end
+		applies = append(applies, func(opCtx context.Context, tx *sqlx.Tx) error {
+			for i := start; i < end; i++ {
+				if err := opCtx.Err(); err != nil {
+					errs[i] = err
+					continue
+				}
+				amount, err := releaseReservationTx(
+					opCtx,
+					tx,
+					reservationIDs[i],
+					createdAt,
+				)
+				amounts[i] = amount
+				errs[i] = err
+				if err != nil && !account.IsDomainError(err) {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	groupErrors := s.submitGroup(ctx, applies)
+	for chunk, groupErr := range groupErrors {
+		if groupErr == nil {
+			continue
+		}
+		start := chunk * maxReservationsPerTransaction
+		end := min(start+maxReservationsPerTransaction, len(errs))
+		for i := start; i < end; i++ {
+			if errs[i] == nil || !account.IsDomainError(errs[i]) {
+				errs[i] = groupErr
+			}
+		}
+	}
+	return amounts, errs
 }
 
 func (s *AccountBatchStore) SettleWithdrawal(
@@ -416,31 +533,72 @@ func (s *AccountBatchStore) submit(
 	ctx context.Context,
 	apply func(context.Context, *sqlx.Tx) error,
 ) error {
+	return s.submitGroup(ctx, []accountBatchApply{apply})[0]
+}
+
+// submitGroup enqueues all sub-requests before waiting. The enqueue mutex
+// keeps one caller's ordered chunks contiguous in the single-writer queue,
+// while allowing the account writer to coalesce them with adjacent work.
+func (s *AccountBatchStore) submitGroup(
+	ctx context.Context,
+	applies []accountBatchApply,
+) []error {
+	results := make([]error, len(applies))
+	if len(applies) == 0 {
+		return results
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		for i := range results {
+			results[i] = err
+		}
+		return results
 	}
-	if apply == nil {
-		return fmt.Errorf("mysql account batch store: command must not be nil")
+	for i, apply := range applies {
+		if apply == nil {
+			err := fmt.Errorf("mysql account batch store: command must not be nil")
+			for j := i; j < len(results); j++ {
+				results[j] = err
+			}
+			return results
+		}
 	}
 
-	request := &accountBatchRequest{
-		ctx:   ctx,
-		apply: apply,
-		done:  make(chan error, 1),
+	requests := make([]*accountBatchRequest, len(applies))
+	for i, apply := range applies {
+		requests[i] = &accountBatchRequest{
+			ctx:   ctx,
+			apply: apply,
+			done:  make(chan error, 1),
+		}
 	}
-	if err := s.enqueue(ctx, request); err != nil {
-		return err
+
+	s.enqueueMu.Lock()
+	for i, request := range requests {
+		if err := s.enqueue(ctx, request); err != nil {
+			requests[i] = nil
+			for j := i; j < len(results); j++ {
+				results[j] = err
+			}
+			break
+		}
 	}
-	select {
-	case err := <-request.done:
-		return err
-	case <-ctx.Done():
-		s.canceledTotal.Add(1)
-		return ctx.Err()
+	s.enqueueMu.Unlock()
+
+	for i, request := range requests {
+		if request == nil || results[i] != nil {
+			continue
+		}
+		select {
+		case results[i] = <-request.done:
+		case <-ctx.Done():
+			results[i] = ctx.Err()
+			s.canceledTotal.Add(1)
+		}
 	}
+	return results
 }
 
 func (s *AccountBatchStore) enqueue(ctx context.Context, request *accountBatchRequest) error {

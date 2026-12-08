@@ -51,3 +51,11 @@
 3. 核心撮合层（Matching Core / Engine）：纯内存运行，采用单线程串行化/单写者原则（Single-Writer Principle），维护订单簿（OrderBook），执行价格-时间优先（FIFO）算法。
 
 4. 持久化与结算层（Persistence & Clearing）：异步处理成交回报（Trade Events）、账户资产清算、落盘（WAL / 数据库）。
+
+## Agent 运维入口
+
+Grafana、NASDAQ replay、监控启动、dashboard 修改和指标速查见：
+
+```text
+docs/agent-guides/grafana-nasdaq-replay.md
+```

@@ -162,16 +162,28 @@ func tradeSettlementReference(market Market, trade engine.TradeEvent) string {
 	)
 }
 
-func (ex *Exchange) reserveOrderFunds(
-	ctx context.Context,
+type orderReservationPlan struct {
+	reservationID string
+	userID        int64
+	baseCurrency  string
+	quoteCurrency string
+	currency      string
+	amount        account.Amount
+}
+
+func prepareOrderReservation(
 	market Market,
 	orderType OrderType,
 	price engine.PriceTicks,
 	order engine.OrderSpec,
 	orderbook *engine.Orderbook,
-) (string, error) {
+) (orderReservationPlan, error) {
+	plan := orderReservationPlan{
+		reservationID: orderReservationID(order.ID),
+		userID:        order.UserID,
+	}
 	if order.ID == 0 {
-		return "", fmt.Errorf("invalid order")
+		return orderReservationPlan{}, fmt.Errorf("invalid order")
 	}
 	quantityUnit := order.QuantityUnit
 	if quantityUnit == 0 {
@@ -179,8 +191,10 @@ func (ex *Exchange) reserveOrderFunds(
 	}
 	assets, err := assetsForMarket(market)
 	if err != nil {
-		return "", err
+		return orderReservationPlan{}, err
 	}
+	plan.baseCurrency = assets.Base
+	plan.quoteCurrency = assets.Quote
 
 	currency := assets.Base
 	scale := assets.BaseScale
@@ -193,7 +207,7 @@ func (ex *Exchange) reserveOrderFunds(
 	switch orderType {
 	case LimitOrder:
 		if quantityUnit != engine.QuantityUnitBase {
-			return "", fmt.Errorf("quote quantity limit orders are not supported")
+			return orderReservationPlan{}, fmt.Errorf("quote quantity limit orders are not supported")
 		}
 		if order.Bid {
 			amount, err = scaledProduct(price, order.Size, assets.Rules, assets.QuoteScale)
@@ -223,24 +237,49 @@ func (ex *Exchange) reserveOrderFunds(
 			amount, err = scaledQuantity(order.Size, assets.Rules.QtyScale, scale)
 		}
 	default:
-		return "", fmt.Errorf("invalid order type")
+		return orderReservationPlan{}, fmt.Errorf("invalid order type")
 	}
+	if err != nil {
+		return orderReservationPlan{}, err
+	}
+	plan.currency = currency
+	plan.amount = amount
+	return plan, nil
+}
+
+func (ex *Exchange) reserveOrderFunds(
+	ctx context.Context,
+	market Market,
+	orderType OrderType,
+	price engine.PriceTicks,
+	order engine.OrderSpec,
+	orderbook *engine.Orderbook,
+) (string, error) {
+	plan, err := prepareOrderReservation(market, orderType, price, order, orderbook)
 	if err != nil {
 		return "", err
 	}
-
-	if _, err := ex.accounts.EnsureAccounts(ctx, order.UserID, assets.Base, assets.Quote); err != nil {
+	if err := ex.ensureAssetsCached(
+		ctx,
+		plan.userID,
+		plan.baseCurrency,
+		plan.quoteCurrency,
+	); err != nil {
 		return "", err
 	}
-	if amount == 0 {
+	if plan.amount == 0 {
 		return "", nil
 	}
-
-	reservationID := orderReservationID(order.ID)
-	if err := ex.accounts.Reserve(ctx, reservationID, order.UserID, currency, amount); err != nil {
+	if err := ex.accounts.Reserve(
+		ctx,
+		plan.reservationID,
+		plan.userID,
+		plan.currency,
+		plan.amount,
+	); err != nil {
 		return "", err
 	}
-	return reservationID, nil
+	return plan.reservationID, nil
 }
 
 func (ex *Exchange) releaseOrderReservation(ctx context.Context, reservationID string) (account.Amount, error) {
@@ -282,6 +321,7 @@ func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
 				}).Error("failed to create demo account batch")
 				continue
 			}
+			ex.rememberEnsuredAssets(userID, currencies[start:end])
 			for index := start; index < end; index++ {
 				currency := currencies[index]
 				balance := balances[index-start]

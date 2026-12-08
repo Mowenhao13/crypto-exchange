@@ -62,3 +62,9 @@ per-market sequencer apply queue. The exchange should be sharded across
 processes for production-scale all-symbol replay; the file/catalog path here
 removes the hardcoded two-market restriction and provides the deterministic
 symbol mapping needed for sharded deployment.
+
+## Ordered Batch Ingest
+
+The replay path now supports ordered UDS batches, adaptive preflight workers,
+ordered account reservation transactions, and sequencer batch admission. See
+[Ordered Batch Ingest and Adaptive Workers](ordered-batch-ingest.md).

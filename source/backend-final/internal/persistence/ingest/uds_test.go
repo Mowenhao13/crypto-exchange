@@ -14,6 +14,81 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 )
 
+type orderedBatchAppender struct {
+	mu       sync.Mutex
+	payloads [][]byte
+}
+
+func (a *orderedBatchAppender) Append(_ context.Context, payload []byte) (uint64, error) {
+	results, err := a.AppendBatch(context.Background(), [][]byte{payload})
+	if err != nil {
+		return 0, err
+	}
+	return results[0].Index, results[0].Err
+}
+
+func (a *orderedBatchAppender) AppendBatch(
+	_ context.Context,
+	payloads [][]byte,
+) ([]AppendResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	results := make([]AppendResult, len(payloads))
+	for i := range payloads {
+		a.payloads = append(a.payloads, append([]byte(nil), payloads[i]...))
+		results[i] = AppendResult{Index: uint64(len(a.payloads))}
+	}
+	return results, nil
+}
+
+func TestUnixSocketOrderedBatchPreservesPayloadOrder(t *testing.T) {
+	appender := &orderedBatchAppender{}
+	socketPath := filepath.Join(t.TempDir(), "ingest.sock")
+	server, err := NewServer(socketPath, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+
+	client := &Client{Path: socketPath}
+	payloads := [][]byte{[]byte("first"), []byte("second"), []byte("third")}
+	results, err := client.AppendBatch(context.Background(), payloads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	if len(results) != len(payloads) {
+		t.Fatalf("results=%d want=%d", len(results), len(payloads))
+	}
+	for i := range results {
+		if results[i].Err != nil {
+			t.Fatalf("result %d: %v", i, results[i].Err)
+		}
+		if results[i].Index != uint64(i+1) {
+			t.Fatalf("result %d index=%d want=%d", i, results[i].Index, i+1)
+		}
+	}
+	appender.mu.Lock()
+	if len(appender.payloads) != len(payloads) {
+		appender.mu.Unlock()
+		t.Fatalf("payloads=%d want=%d", len(appender.payloads), len(payloads))
+	}
+	for i := range payloads {
+		if string(appender.payloads[i]) != string(payloads[i]) {
+			appender.mu.Unlock()
+			t.Fatalf("payload %d=%q want=%q", i, appender.payloads[i], payloads[i])
+		}
+	}
+	appender.mu.Unlock()
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-serveDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnixSocketClientsConvergeOnGroupWriter(t *testing.T) {
 	const (
 		clients         = 16

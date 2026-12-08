@@ -1,0 +1,435 @@
+# Agent Guide: Grafana and NASDAQ Replay
+
+本文供 Agent 快速启动监控、运行 NASDAQ ITCH replay、调整 Grafana dashboard
+和理解常用指标。目标是让 Agent 在不破坏现有 state 的前提下完成日常监控与测试。
+
+更完整的指标说明见：
+
+```text
+docs/architecture/market-data/nasdaq-multisymbol-dashboard.md
+docs/architecture/market-data/ordered-batch-ingest.md
+docs/architecture/market-data/submission-latency-p99-diagnosis.md
+```
+
+## Quick Facts
+
+| 项目 | 值 |
+| --- | --- |
+| NASDAQ state root | `/var/lib/crypto-exchange/nasdaq-multisymbol-soak` |
+| ITCH source | `/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz` |
+| Market list | `/var/lib/crypto-exchange/nasdaq-multisymbol-soak/markets.list` |
+| Exchange metrics | `http://127.0.0.1:39090/metrics` |
+| Replay metrics | `http://127.0.0.1:39091/metrics` |
+| Prometheus | `http://127.0.0.1:9090` |
+| Grafana | `http://127.0.0.1:3001` |
+| Dashboard | `http://127.0.0.1:3001/d/crypto-exchange-soak` |
+| Dashboard UID | `crypto-exchange-soak` |
+| Dashboard source | `deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json` |
+
+Grafana 使用现有管理员账号登录。不要将密码写入仓库或本文档。
+
+## Start Monitoring
+
+只启动或检查监控栈时，不需要重启 Exchange 或 replay。
+
+```bash
+sudo systemctl start crypto-exchange-monitoring.service
+systemctl is-active crypto-exchange-monitoring.service
+
+curl -fsS http://127.0.0.1:3001/api/health | jq
+curl -fsS http://127.0.0.1:9090/-/ready
+```
+
+检查容器：
+
+```bash
+sudo docker ps \
+  --filter name=crypto-exchange-prometheus \
+  --filter name=crypto-exchange-grafana \
+  --filter name=crypto-exchange-kafka-exporter
+```
+
+监控编排文件：
+
+```text
+deploy/monitoring/compose.yaml
+/opt/crypto-exchange/monitoring/compose.yaml
+```
+
+如需完整重新安装监控、二进制和 systemd unit：
+
+```bash
+sudo bash deploy/soak/install.sh
+```
+
+注意：`install.sh` 不仅启动监控，还会构建并安装 Exchange、ITCH replay 和
+other soak binaries，并更新 `/etc/crypto-exchange/soak.env`。
+
+## Dashboard Access
+
+直接打开：
+
+```text
+http://127.0.0.1:3001/d/crypto-exchange-soak
+```
+
+默认首页是 Kafka dashboard，因此应使用上面的 direct URL，而不是只打开 Grafana 根地址。
+
+检查 Prometheus 是否成功抓取两个业务目标：
+
+```bash
+curl -fsSG http://127.0.0.1:9090/api/v1/query \
+  --data-urlencode 'query=up{job=~"crypto-exchange.*"}'
+```
+
+预期看到：
+
+```text
+crypto-exchange       1
+crypto-exchange-soak  1
+```
+
+## Start NASDAQ Replay
+
+服务关系：
+
+```text
+crypto-exchange.service
+  -> crypto-exchange-itchreplay.service
+     -> crypto-exchange-itch-observer.service
+```
+
+启动顺序必须是 Exchange、ITCH replay、observer。
+
+```bash
+sudo systemctl start crypto-exchange.service
+
+until curl -fsS http://127.0.0.1:39090/readyz >/dev/null; do
+  sleep 1
+done
+
+sudo systemctl start crypto-exchange-itchreplay.service
+
+until curl -fsS http://127.0.0.1:39091/readyz >/dev/null; do
+  sleep 1
+done
+
+sudo systemctl start crypto-exchange-itch-observer.service
+```
+
+检查状态：
+
+```bash
+systemctl is-active \
+  crypto-exchange.service \
+  crypto-exchange-itchreplay.service \
+  crypto-exchange-itch-observer.service \
+  crypto-exchange-monitoring.service
+```
+
+## Current Replay Run
+
+不要硬编码时间戳，通过 `current` symlink 获取当前 run：
+
+```bash
+run=$(sudo readlink -f /var/lib/crypto-exchange/nasdaq-multisymbol-soak/current)
+echo "$run"
+```
+
+常用文件：
+
+```text
+$run/status.jsonl
+$run/itch-replay.log
+$run/observer.jsonl
+$run/systemd-start.log
+$run/summary.json
+$run/result.json
+$run/profiles/
+```
+
+实时查看：
+
+```bash
+run=$(sudo readlink -f /var/lib/crypto-exchange/nasdaq-multisymbol-soak/current)
+sudo tail -f "$run/status.jsonl"
+sudo tail -f "$run/itch-replay.log"
+```
+
+只查看最新状态：
+
+```bash
+run=$(sudo readlink -f /var/lib/crypto-exchange/nasdaq-multisymbol-soak/current)
+sudo tail -1 "$run/status.jsonl" | jq
+```
+
+## Safe Restart From A Fresh Source
+
+ITCH loader 每次启动都会从 ITCH 文件开头重新消费。如果 Exchange 中仍保留上一轮
+的订单与 WAL index，直接重启 replay 会造成 order ref 和订单状态冲突。
+
+如果只是重启监控，不要执行本节。
+
+如果要从头重放 ITCH，必须先停止服务并归档旧 Exchange state：
+
+```bash
+sudo systemctl stop crypto-exchange-itch-observer.service
+sudo systemctl stop crypto-exchange-itchreplay.service
+sudo systemctl stop crypto-exchange.service
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+state=/var/lib/crypto-exchange/nasdaq-multisymbol-soak
+
+old_run=$(sudo readlink -f "$state/current")
+printf '%s\n' "$old_run" |
+  sudo tee "$state/previous-run-$stamp.txt" >/dev/null
+
+sudo mv "$state/exchange" "$state/exchange.archive-$stamp"
+sudo install -d \
+  -o crypto-exchange \
+  -g crypto-exchange \
+  -m 0750 \
+  "$state/exchange"
+```
+
+不要删除 archive。测试记录需要保留。
+
+然后重新执行“Start NASDAQ Replay”的启动顺序。
+
+## Replay Configuration
+
+systemd unit：
+
+```text
+deploy/systemd/crypto-exchange-itchreplay.service
+/etc/systemd/system/crypto-exchange-itchreplay.service
+```
+
+关键参数：
+
+```text
+-duration 8h
+-speed 100000
+-workers 1023
+-worker-pool-capacity 4096
+-worker-pool-burst 2048
+-queue-depth 262144
+-batch-size 2048
+-batch-delay 10ms
+-max-outstanding 32768
+-all-symbols
+-markets-file .../markets.list
+-source .../S112825-v50.txt.gz
+```
+
+运行环境变量：
+
+```text
+/etc/crypto-exchange/soak.env
+```
+
+查看生效参数：
+
+```bash
+systemctl cat crypto-exchange-itchreplay.service
+sudo grep -E '^(EXCHANGE_|BUILD_VERSION)' /etc/crypto-exchange/soak.env
+```
+
+## Modify A Dashboard
+
+仓库 JSON 是唯一 source of truth。Grafana provisioning 关闭了 UI update：
+
+```text
+allowUiUpdates: false
+```
+
+不要直接修改 `/opt` 中的 dashboard 作为最终改动。
+
+编辑：
+
+```text
+deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json
+```
+
+新增 panel 时：
+
+1. 使用唯一 `id`。
+2. 设置明确的 `gridPos.x/y/w/h`，避免重叠。
+3. datasource 使用 `uid: prometheus`。
+4. 避免无界 `market` label cardinality。
+5. 0 值计数器可加 `or vector(0)`，但不要用它掩盖错误 PromQL。
+
+验证 JSON：
+
+```bash
+jq -e . deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json >/dev/null
+```
+
+检查 panel 数量：
+
+```bash
+jq '[.panels[] | select(.type != "row")] | length' \
+  deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json
+```
+
+验证 PromQL：
+
+```bash
+curl -fsSG http://127.0.0.1:9090/api/v1/query \
+  --data-urlencode 'query=up{job=~"crypto-exchange.*"}'
+```
+
+部署 dashboard：
+
+```bash
+sudo install -m 0644 \
+  deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json \
+  /opt/crypto-exchange/monitoring/grafana/dashboards/crypto-exchange-soak.json
+
+sudo docker restart crypto-exchange-grafana
+
+curl -fsS http://127.0.0.1:3001/api/health
+```
+
+确认部署文件和仓库文件一致：
+
+```bash
+sha256sum \
+  deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json \
+  /opt/crypto-exchange/monitoring/grafana/dashboards/crypto-exchange-soak.json
+```
+
+## Panel Quick Reference
+
+| # | Panel | 含义 |
+| --- | --- | --- |
+| 1 | Metrics Targets | Prometheus 是否抓取到 Exchange 和 replay |
+| 2 | Soak Throughput and Errors | ITCH messages、commands、errors、trades 速率 |
+| 3 | Submission Latency p99 | 完整 UDS batch 端到端 p99 |
+| 4 | Matching State and Queues | 活跃订单和主要队列 |
+| 5 | Memory | RSS、runtime memory、GC goal、GOMEMLIMIT |
+| 6 | Goroutines and File Descriptors | goroutine 与 FD 数量 |
+| 7 | Durability Progress | durable WAL index 和 latest index |
+| 8 | NASDAQ Market Coverage | 配置市场、活跃市场、总挂单、ITCH logical orders |
+| 9 | Top Active NASDAQ Markets | 已发布市场中的 top 10 挂单数 |
+| 10 | Account Clearing Pressure | account 批次、命令、队列、失败与业务拒绝 |
+| 11 | NASDAQ Market Depth Coverage | 全市场 bid/ask level 总量 |
+| 12 | Sequencer Admission and Rejections | accepted、sequenced 和三类拒绝 |
+| 13 | Submission Latency Quantiles | 完整提交链路 p50/p95/p99 |
+| 14 | ITCH Command Pipeline | message/s、command/s、ITCH error/s |
+| 15 | WAL Throughput and Durability Lag | WAL batch、record、durability lag |
+| 16 | Account Batch Latency | account 事务平均与最大耗时 |
+| 17 | Process CPU, Threads and FDs | CPU cores、OS threads、FD |
+| 18 | NASDAQ Market Participation | 活跃覆盖率、已发布市场序列、平均挂单 |
+| 19 | Top Market Order Concentration | top 12 已发布市场挂单数 |
+| 20 | Top Market Depth Imbalance | bid/ask level 数量差最大的市场 |
+| 21 | Queue Saturation and Backpressure | 全链路队列水位 |
+| 22 | Error Taxonomy | sequencer、account、ITCH 错误分类 |
+| 23 | Submission Latency Overflow | 超过 10 秒的 batch 延迟样本比例 |
+
+## Important Metrics
+
+完整 UDS 提交延迟使用 v2 histogram：
+
+```text
+crypto_exchange_itch_batch_duration_seconds_bucket
+```
+
+Bucket boundaries：
+
+```text
+0.001, 0.005, 0.01, 0.025, 0.05, 0.1,
+0.25, 0.5, 1, 2.5, 5, 10, 15, 30, 60, 120, 300
+```
+
+p99：
+
+```promql
+histogram_quantile(
+  0.99,
+  sum(rate(crypto_exchange_itch_batch_duration_seconds_bucket[5m])) by (le)
+)
+```
+
+超过 10 秒 overflow ratio：
+
+```promql
+1 -
+max(rate(
+  crypto_exchange_itch_batch_duration_seconds_bucket{
+    le=~"10(\\.0)?"
+  }[5m]
+))
+/
+max(rate(
+  crypto_exchange_itch_batch_duration_seconds_bucket{
+    le="+Inf"
+  }[5m]
+))
+```
+
+注意：
+
+- `Submission Latency` 包含 batch collection、UDS、account、WAL、matching 和响应。
+- 它不是纯 matching engine latency。
+- 新版延迟 histogram 每个 UDS batch 只记录一个样本，并单独记录 batch size。
+- `status.jsonl` 的 latency 是 per-batch，数值可能低于 Prometheus command-level p99。
+
+## Common Checks
+
+### Dashboard 无数据
+
+```bash
+systemctl is-active \
+  crypto-exchange.service \
+  crypto-exchange-itchreplay.service \
+  crypto-exchange-monitoring.service
+
+curl -fsS http://127.0.0.1:39090/readyz
+curl -fsS http://127.0.0.1:39091/readyz
+
+curl -fsSG http://127.0.0.1:9090/api/v1/query \
+  --data-urlencode 'query=up{job=~"crypto-exchange.*"}'
+```
+
+### Replay queue 增长
+
+检查：
+
+```text
+crypto_exchange_itch_queue_depth
+crypto_exchange_account_queue_depth
+crypto_exchange_sequencer_in_flight
+crypto_exchange_sequencer_ingress_queue_depth
+crypto_exchange_sequencer_ordering_queue_depth
+```
+
+如果 sequencer 队列为 0 但 ITCH queue 和 account queue 高，优先检查 account
+single writer 与 MySQL，而不是 sequencer。
+
+### p99 固定在一个 bucket 边界
+
+检查：
+
+```text
+Submission Latency Overflow (>10s)
+```
+
+如果 overflow ratio 很高，表示大多数样本落入更高或 overflow bucket。不要只根据
+p50/p95/p99 判断，应同时查看 bucket 分布和该比例。
+
+### Replay 启动即出现 order not found
+
+通常表示 Exchange 仍保留上一轮订单状态，但 loader 已从 ITCH 文件开头重放。
+停止服务并按照“Safe Restart From A Fresh Source”归档 Exchange state。
+
+## Safety Rules
+
+- 不要直接删除 `exchange.archive-*`、run 目录或 state。
+- 不要在 replay 运行时替换 Exchange state。
+- 不要只重启 replay 而继续使用上一轮 Exchange orderbook。
+- 不要直接修改 `/opt` dashboard 后忘记更新仓库 JSON。
+- 不要对主数据库执行 integration test 中的 `resetDatabase`。
+- 修改配置后使用 `systemctl cat` 和 `/status` 验证实际生效值。
+- 每次测试都保留 `status.jsonl`、observer 日志和关键 Prometheus 结果。
+

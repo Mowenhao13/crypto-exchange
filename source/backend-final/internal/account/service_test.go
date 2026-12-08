@@ -439,6 +439,62 @@ func TestReleaseWithdrawalIsIdempotent(t *testing.T) {
 	assertBalance(t, balance.Frozen, 0)
 }
 
+type recordingBatchStore struct {
+	*MemoryStore
+	requests []ReservationRequest
+}
+
+func (s *recordingBatchStore) ReserveBatch(
+	ctx context.Context,
+	requests []ReservationRequest,
+	createdAt int64,
+) []error {
+	s.requests = append(s.requests, requests...)
+	results := make([]error, len(requests))
+	for i, request := range requests {
+		results[i] = s.MemoryStore.Reserve(
+			ctx,
+			request.ReservationID,
+			request.UserID,
+			request.Currency,
+			request.Amount,
+			createdAt,
+		)
+	}
+	return results
+}
+
+func TestReserveBatchPreservesOrderAndReportsPerRequestErrors(t *testing.T) {
+	store := &recordingBatchStore{MemoryStore: NewMemoryStore()}
+	service := NewService(store)
+	mustEnsureAccount(t, service, 1, "usdt")
+	mustDeposit(t, service, 1, "usdt", 50)
+
+	results := service.ReserveBatch(context.Background(), []ReservationRequest{
+		{ReservationID: "r1", UserID: 1, Currency: "USDT", Amount: 10},
+		{ReservationID: "r2", UserID: 1, Currency: "USDT", Amount: 100},
+		{ReservationID: "r3", UserID: 1, Currency: "USDT", Amount: 20},
+	})
+	if len(results) != 3 {
+		t.Fatalf("results=%d want=3", len(results))
+	}
+	if results[0] != nil || results[2] != nil {
+		t.Fatalf("unexpected reservation errors: %v", results)
+	}
+	if !errors.Is(results[1], ErrInsufficientFunds) {
+		t.Fatalf("second reservation error=%v want=%v", results[1], ErrInsufficientFunds)
+	}
+	if len(store.requests) != 3 ||
+		store.requests[0].ReservationID != "r1" ||
+		store.requests[1].ReservationID != "r2" ||
+		store.requests[2].ReservationID != "r3" {
+		t.Fatalf("reservation order=%+v", store.requests)
+	}
+	balance := mustBalance(t, service, 1, "usdt")
+	assertBalance(t, balance.Available, 20)
+	assertBalance(t, balance.Frozen, 30)
+}
+
 func mustEnsureAccount(t *testing.T, service *Service, userID int64, currency string) {
 	t.Helper()
 	if _, err := service.EnsureAccount(context.Background(), userID, currency); err != nil {

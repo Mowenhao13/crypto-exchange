@@ -14,6 +14,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sync/semaphore"
 )
 
 type replayJob struct {
@@ -41,6 +42,10 @@ type replayWorker struct {
 	client   *ingest.Client
 	orderIDs *engine.OrderIDSequencer
 
+	scheduleMu sync.Mutex
+	scheduled  bool
+	limiter    *semaphore.Weighted
+
 	orders   map[uint64]liveOrder
 	liveRefs []uint64
 	evictAt  int
@@ -60,6 +65,10 @@ func newReplayWorker(
 	if queueSize < 1 {
 		queueSize = 1
 	}
+	orderCapacity := min(cfg.maxOutstandingPerWorker*2, 256)
+	if orderCapacity < 1 {
+		orderCapacity = 1
+	}
 	return &replayWorker{
 		id:       id,
 		cfg:      cfg,
@@ -68,7 +77,7 @@ func newReplayWorker(
 		queue:    make(chan replayJob, queueSize),
 		client:   &ingest.Client{Path: cfg.socket},
 		orderIDs: orderIDs,
-		orders:   make(map[uint64]liveOrder, cfg.maxOutstandingPerWorker*2),
+		orders:   make(map[uint64]liveOrder, orderCapacity),
 	}, nil
 }
 
@@ -85,22 +94,57 @@ func (w *replayWorker) run(ctx context.Context) {
 				return
 			}
 			w.state.queueDepth.Add(-1)
-			if job.reset {
-				w.cancelAll(ctx)
-				if job.done != nil {
-					close(job.done)
-				}
-				continue
-			}
-			if err := w.handle(ctx, job.message); err != nil {
+			resetDone, err := w.processQueuedBatch(ctx, job)
+			if err != nil {
 				if errors.Is(err, context.Canceled) ||
 					errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
 					return
 				}
-				w.recordError(err, job.message)
+				w.recordError(err, itchreplay.Message{})
+			}
+			if resetDone != nil {
+				w.cancelAll(ctx)
+				close(resetDone)
 			}
 		}
 	}
+}
+
+func (w *replayWorker) processQueuedBatch(
+	ctx context.Context,
+	first replayJob,
+) (chan struct{}, error) {
+	if first.reset {
+		return first.done, nil
+	}
+	messages := make([]itchreplay.Message, 0, min(w.cfg.batchSize, 64))
+	messages = append(messages, first.message)
+	var resetDone chan struct{}
+	timer := time.NewTimer(w.cfg.batchDelay)
+	defer timer.Stop()
+	for len(messages) < w.cfg.batchSize {
+		select {
+		case job, ok := <-w.queue:
+			if !ok {
+				return nil, w.handleBatch(ctx, messages)
+			}
+			w.state.queueDepth.Add(-1)
+			if job.reset {
+				resetDone = job.done
+				break
+			}
+			messages = append(messages, job.message)
+		case <-timer.C:
+			return resetDone, w.handleBatch(ctx, messages)
+		case <-ctx.Done():
+			return resetDone, ctx.Err()
+		}
+		if resetDone != nil {
+			break
+		}
+	}
+	err := w.handleBatch(ctx, messages)
+	return resetDone, err
 }
 
 func (w *replayWorker) handle(ctx context.Context, message itchreplay.Message) error {
@@ -284,9 +328,27 @@ func (w *replayWorker) place(
 	market string,
 	timeInForce engine.TimeInForce,
 ) (liveOrder, bool) {
+	cmd, order, err := w.makePlaceCommand(userID, bid, shares, price, market, timeInForce)
+	if err != nil {
+		return liveOrder{}, false
+	}
+	if err := w.submit(ctx, cmd); err != nil {
+		return liveOrder{}, false
+	}
+	return order, true
+}
+
+func (w *replayWorker) makePlaceCommand(
+	userID int64,
+	bid bool,
+	shares uint32,
+	price engine.PriceTicks,
+	market string,
+	timeInForce engine.TimeInForce,
+) (command.Command, liveOrder, error) {
 	if shares == 0 || price == 0 {
 		w.state.skipped.Add(1)
-		return liveOrder{}, false
+		return command.Command{}, liveOrder{}, fmt.Errorf("invalid order price or size")
 	}
 	orderID, err := w.orderIDs.NextOrderID()
 	if err != nil {
@@ -295,7 +357,7 @@ func (w *replayWorker) place(
 			w.metrics.recordError(context.Background())
 		}
 		w.recordError(err, itchreplay.Message{})
-		return liveOrder{}, false
+		return command.Command{}, liveOrder{}, err
 	}
 	size := int64(shares)
 	if size > w.cfg.maxSharesPerOrder {
@@ -304,7 +366,7 @@ func (w *replayWorker) place(
 	sizeTicks := size * 100_000_000 * w.cfg.sizeMultiplier
 	if sizeTicks <= 0 || sizeTicks > 1<<62 {
 		w.state.skipped.Add(1)
-		return liveOrder{}, false
+		return command.Command{}, liveOrder{}, fmt.Errorf("invalid order size")
 	}
 	cmd := command.Command{
 		Kind:         command.KindPlaceLimit,
@@ -321,17 +383,14 @@ func (w *replayWorker) place(
 		QuoteScale:   6,
 		ScaleVersion: 1,
 	}
-	if err := w.submit(ctx, cmd); err != nil {
-		return liveOrder{}, false
-	}
-	return liveOrder{
+	return cmd, liveOrder{
 		exchangeID: orderID,
 		userID:     cmd.UserID,
 		market:     market,
 		price:      cmd.Price,
 		remaining:  uint32(size),
 		bid:        bid,
-	}, true
+	}, nil
 }
 
 func (w *replayWorker) cancel(ctx context.Context, order liveOrder) error {
@@ -424,17 +483,55 @@ func (w *replayWorker) compactLiveRefs() {
 }
 
 func (w *replayWorker) cancelAll(ctx context.Context) {
-	count := len(w.orders)
-	for ref, order := range w.orders {
-		if err := w.cancel(ctx, order); err != nil {
-			w.recordError(err, itchreplay.Message{})
-		} else {
-			w.state.cancels.Add(1)
-		}
-		delete(w.orders, ref)
+	if len(w.orders) == 0 {
+		w.liveRefs = w.liveRefs[:0]
+		w.evictAt = 0
+		return
 	}
-	w.state.liveOrders.Add(-int64(count))
-	w.orders = make(map[uint64]liveOrder, w.cfg.maxOutstandingPerWorker*2)
+	commands := make([]command.Command, 0, len(w.orders))
+	seen := make(map[uint64]struct{}, len(w.orders))
+	for _, ref := range w.liveRefs {
+		order, ok := w.orders[ref]
+		if !ok {
+			continue
+		}
+		seen[ref] = struct{}{}
+		commands = append(commands, command.Command{
+			Kind:    command.KindCancel,
+			Market:  order.market,
+			OrderID: order.exchangeID,
+			UserID:  order.userID,
+		})
+	}
+	for ref, order := range w.orders {
+		if _, ok := seen[ref]; ok {
+			continue
+		}
+		commands = append(commands, command.Command{
+			Kind:    command.KindCancel,
+			Market:  order.market,
+			OrderID: order.exchangeID,
+			UserID:  order.userID,
+		})
+	}
+	chunkSize := w.cfg.batchSize
+	if chunkSize <= 0 {
+		chunkSize = 1
+	}
+	for start := 0; start < len(commands); start += chunkSize {
+		end := min(start+chunkSize, len(commands))
+		results, err := w.submitBatch(ctx, commands[start:end])
+		if err != nil {
+			continue
+		}
+		for i := range results {
+			if results[i].Err == nil {
+				w.state.cancels.Add(1)
+			}
+		}
+	}
+	w.state.liveOrders.Add(-int64(len(w.orders)))
+	w.orders = make(map[uint64]liveOrder, min(w.cfg.maxOutstandingPerWorker*2, 256))
 	w.liveRefs = w.liveRefs[:0]
 	w.evictAt = 0
 }
@@ -486,20 +583,14 @@ func runWorkers(
 	cfg config,
 	state *runState,
 	metrics *replayMetrics,
-) ([]*replayWorker, *sync.WaitGroup, error) {
+) ([]*replayWorker, *workerScheduler, error) {
 	workers := make([]*replayWorker, cfg.workers)
-	var wg sync.WaitGroup
 	for index := range workers {
 		worker, err := newReplayWorker(index, cfg, state, metrics)
 		if err != nil {
 			return nil, nil, fmt.Errorf("create replay worker %d: %w", index, err)
 		}
 		workers[index] = worker
-		wg.Add(1)
-		go func(worker *replayWorker) {
-			defer wg.Done()
-			worker.run(ctx)
-		}(worker)
 	}
-	return workers, &wg, nil
+	return workers, newWorkerScheduler(ctx, cfg, state, workers), nil
 }

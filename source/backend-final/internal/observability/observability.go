@@ -72,6 +72,11 @@ type Snapshot struct {
 	AccountMaxBatch         uint64
 	AccountBatchDuration    uint64
 	AccountMaxBatchDuration uint64
+	BatchPoolWorkers        int64
+	BatchPoolIdleWorkers    int64
+	BatchPoolQueued         int64
+	BatchPoolPending        int64
+	BatchPoolCapacity       int64
 	TradeCount              uint64
 	TradeQuantity           float64
 	ConfiguredMarkets       int
@@ -410,6 +415,41 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 	if err != nil {
 		return err
 	}
+	batchPoolWorkers, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.batch.pool.workers",
+		metric.WithDescription("Currently active adaptive batch preflight workers."),
+	)
+	if err != nil {
+		return err
+	}
+	batchPoolIdleWorkers, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.batch.pool.idle.workers",
+		metric.WithDescription("Idle adaptive batch preflight workers."),
+	)
+	if err != nil {
+		return err
+	}
+	batchPoolQueued, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.batch.pool.queued",
+		metric.WithDescription("Batch preflight tasks waiting for a worker."),
+	)
+	if err != nil {
+		return err
+	}
+	batchPoolPending, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.batch.pool.pending",
+		metric.WithDescription("Accepted batch preflight tasks not yet completed."),
+	)
+	if err != nil {
+		return err
+	}
+	batchPoolCapacity, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.batch.pool.capacity",
+		metric.WithDescription("Configured maximum adaptive batch preflight workers."),
+	)
+	if err != nil {
+		return err
+	}
 	configuredMarkets, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.market.configured",
 		metric.WithDescription("Configured instrument markets."),
@@ -514,6 +554,11 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 				accountMaxBatchDuration,
 				float64(snapshot.AccountMaxBatchDuration)/float64(time.Second),
 			)
+			observer.ObserveInt64(batchPoolWorkers, snapshot.BatchPoolWorkers)
+			observer.ObserveInt64(batchPoolIdleWorkers, snapshot.BatchPoolIdleWorkers)
+			observer.ObserveInt64(batchPoolQueued, snapshot.BatchPoolQueued)
+			observer.ObserveInt64(batchPoolPending, snapshot.BatchPoolPending)
+			observer.ObserveInt64(batchPoolCapacity, snapshot.BatchPoolCapacity)
 			observer.ObserveInt64(configuredMarkets, int64(snapshot.ConfiguredMarkets))
 			observer.ObserveInt64(activeMarkets, int64(snapshot.ActiveMarkets))
 			observer.ObserveInt64(totalActiveOrders, int64(snapshot.TotalActiveOrders))
@@ -556,6 +601,11 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 		accountMaxBatch,
 		accountBatchDuration,
 		accountMaxBatchDuration,
+		batchPoolWorkers,
+		batchPoolIdleWorkers,
+		batchPoolQueued,
+		batchPoolPending,
+		batchPoolCapacity,
 		configuredMarkets,
 		activeMarkets,
 		totalActiveOrders,

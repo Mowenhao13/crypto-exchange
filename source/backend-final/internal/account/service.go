@@ -137,12 +137,121 @@ func (s *Service) Reserve(ctx context.Context, reservationID string, userID int6
 	return s.store.Reserve(ctx, reservationID, userID, currency, amount, s.now().UnixMilli())
 }
 
+// ReserveBatch validates reservations in slice order and preserves one result
+// per request. Stores with a native batch primitive commit all valid
+// reservations in one ordered transaction.
+func (s *Service) ReserveBatch(
+	ctx context.Context,
+	requests []ReservationRequest,
+) []error {
+	results := make([]error, len(requests))
+	if len(requests) == 0 {
+		return results
+	}
+	normalized := make([]ReservationRequest, 0, len(requests))
+	indexes := make([]int, 0, len(requests))
+	for i, request := range requests {
+		request.ReservationID = strings.TrimSpace(request.ReservationID)
+		if request.ReservationID == "" {
+			results[i] = ErrInvalidReservation
+			continue
+		}
+		currency, err := validateAccount(request.UserID, request.Currency)
+		if err != nil {
+			results[i] = err
+			continue
+		}
+		if request.Amount <= 0 {
+			results[i] = ErrInvalidAmount
+			continue
+		}
+		request.Currency = currency
+		normalized = append(normalized, request)
+		indexes = append(indexes, i)
+	}
+	if len(normalized) == 0 {
+		return results
+	}
+
+	createdAt := s.now().UnixMilli()
+	if reserver, ok := s.store.(BatchReserver); ok {
+		batchResults := reserver.ReserveBatch(ctx, normalized, createdAt)
+		for i, index := range indexes {
+			if i < len(batchResults) {
+				results[index] = batchResults[i]
+			} else {
+				results[index] = fmt.Errorf("account: missing batch reservation result")
+			}
+		}
+		return results
+	}
+	for i, index := range indexes {
+		request := normalized[i]
+		results[index] = s.store.Reserve(
+			ctx,
+			request.ReservationID,
+			request.UserID,
+			request.Currency,
+			request.Amount,
+			createdAt,
+		)
+	}
+	return results
+}
+
 func (s *Service) ReleaseReservation(ctx context.Context, reservationID string) (Amount, error) {
 	reservationID = strings.TrimSpace(reservationID)
 	if reservationID == "" {
 		return 0, ErrInvalidReservation
 	}
 	return s.store.ReleaseReservation(ctx, reservationID, s.now().UnixMilli())
+}
+
+// ReleaseReservations preserves one result per reservation ID. Stores with a
+// native batch primitive release all valid IDs in order.
+func (s *Service) ReleaseReservations(
+	ctx context.Context,
+	reservationIDs []string,
+) ([]Amount, []error) {
+	amounts := make([]Amount, len(reservationIDs))
+	errs := make([]error, len(reservationIDs))
+	normalized := make([]string, 0, len(reservationIDs))
+	indexes := make([]int, 0, len(reservationIDs))
+	for i, reservationID := range reservationIDs {
+		reservationID = strings.TrimSpace(reservationID)
+		if reservationID == "" {
+			errs[i] = ErrInvalidReservation
+			continue
+		}
+		normalized = append(normalized, reservationID)
+		indexes = append(indexes, i)
+	}
+	if len(normalized) == 0 {
+		return amounts, errs
+	}
+	createdAt := s.now().UnixMilli()
+	if releaser, ok := s.store.(BatchReleaser); ok {
+		batchAmounts, batchErrs := releaser.ReleaseReservations(ctx, normalized, createdAt)
+		for i, index := range indexes {
+			if i < len(batchAmounts) {
+				amounts[index] = batchAmounts[i]
+			}
+			if i < len(batchErrs) {
+				errs[index] = batchErrs[i]
+			} else {
+				errs[index] = fmt.Errorf("account: missing batch release result")
+			}
+		}
+		return amounts, errs
+	}
+	for i, index := range indexes {
+		amounts[index], errs[index] = s.store.ReleaseReservation(
+			ctx,
+			normalized[i],
+			createdAt,
+		)
+	}
+	return amounts, errs
 }
 
 func (s *Service) SettleWithdrawal(ctx context.Context, reference, reservationID string) error {

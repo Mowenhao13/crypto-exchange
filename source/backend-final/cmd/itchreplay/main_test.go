@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -16,10 +17,36 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 )
 
-type testAppender func(context.Context, []byte) (uint64, error)
+type batchRecordingAppender struct {
+	mu       sync.Mutex
+	payloads [][]byte
+	batches  int
+}
 
-func (a testAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
-	return a(ctx, payload)
+func (a *batchRecordingAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
+	results, err := a.AppendBatch(ctx, [][]byte{payload})
+	if err != nil {
+		return 0, err
+	}
+	return results[0].Index, results[0].Err
+}
+
+func (a *batchRecordingAppender) AppendBatch(
+	_ context.Context,
+	payloads [][]byte,
+) ([]ingest.AppendResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.batches++
+	results := make([]ingest.AppendResult, len(payloads))
+	for i := range payloads {
+		if _, err := command.Decode(payloads[i]); err != nil {
+			return nil, err
+		}
+		a.payloads = append(a.payloads, append([]byte(nil), payloads[i]...))
+		results[i] = ingest.AppendResult{Index: uint64(len(a.payloads))}
+	}
+	return results, nil
 }
 
 func TestParseUserIDsSupportsRanges(t *testing.T) {
@@ -93,6 +120,30 @@ func TestPaceDoesNotBlockWhenReplayIsBehind(t *testing.T) {
 	}
 }
 
+func TestRunWorkersDoesNotStartGoroutinePerColdLane(t *testing.T) {
+	before := runtime.NumGoroutine()
+	cfg := config{
+		workers:                 1_023,
+		workerPoolCapacity:      4_096,
+		workerPoolBurst:         2_048,
+		queueDepth:              65_536,
+		batchSize:               2_048,
+		batchDelay:              time.Millisecond,
+		maxInflightCommands:     4_096,
+		maxOutstandingPerWorker: 512,
+		markets:                 []string{"AAPL-USDT"},
+	}
+	_, scheduler, err := runWorkers(context.Background(), cfg, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := runtime.NumGoroutine()
+	scheduler.close()
+	if delta := after - before; delta > 64 {
+		t.Fatalf("cold lanes started %d goroutines, want bounded pool overhead", delta)
+	}
+}
+
 func TestOrderNotFoundIsAnExpectedLifecycleDrift(t *testing.T) {
 	if !isOrderNotFound(errors.New("ingest: remote append failed: gateway: order not found")) {
 		t.Fatal("expected order-not-found classification")
@@ -127,19 +178,8 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(t.TempDir(), "ingest.sock")
-	var (
-		mu       sync.Mutex
-		payloads [][]byte
-	)
-	server, err := ingest.NewServer(socket, testAppender(func(_ context.Context, payload []byte) (uint64, error) {
-		if _, err := command.Decode(payload); err != nil {
-			return 0, err
-		}
-		mu.Lock()
-		payloads = append(payloads, append([]byte(nil), payload...))
-		mu.Unlock()
-		return uint64(len(payloads)), nil
-	}))
+	appender := &batchRecordingAppender{}
+	server, err := ingest.NewServer(socket, appender)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +193,12 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 		userIDs:                 []int64{7},
 		source:                  source,
 		workers:                 1,
+		workerPoolCapacity:      4,
+		workerPoolBurst:         4,
 		queueDepth:              16,
+		batchSize:               16,
+		batchDelay:              25 * time.Millisecond,
+		maxInflightCommands:     4_096,
 		maxOutstandingPerWorker: 8,
 		maxSharesPerOrder:       1_000,
 		sizeMultiplier:          1,
@@ -164,26 +209,29 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 	state := newRunState()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	workers, workerWG, err := runWorkers(ctx, cfg, state, nil)
+	workers, scheduler, err := runWorkers(ctx, cfg, state, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replaySource(ctx, cfg, state, nil, workers); err != nil && !errors.Is(err, context.Canceled) {
+	if err := replaySource(ctx, cfg, state, nil, workers, scheduler); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	cancel()
-	workerWG.Wait()
+	scheduler.close()
 
-	mu.Lock()
-	defer mu.Unlock()
-	if len(payloads) != 2 {
-		t.Fatalf("payloads=%d want=2 state=%+v", len(payloads), state.snapshot())
+	appender.mu.Lock()
+	defer appender.mu.Unlock()
+	if appender.batches != 1 {
+		t.Fatalf("batches=%d want=1", appender.batches)
 	}
-	first, err := command.Decode(payloads[0])
+	if len(appender.payloads) != 2 {
+		t.Fatalf("payloads=%d want=2 state=%+v", len(appender.payloads), state.snapshot())
+	}
+	first, err := command.Decode(appender.payloads[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := command.Decode(payloads[1])
+	second, err := command.Decode(appender.payloads[1])
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ func (ex *Exchange) Ready() error {
 }
 
 func (ex *Exchange) ObservabilitySnapshot() observability.Snapshot {
+	batchPool := ex.batchPoolSnapshot()
 	ex.mu.RLock()
 	defer ex.mu.RUnlock()
 
@@ -27,7 +28,12 @@ func (ex *Exchange) ObservabilitySnapshot() observability.Snapshot {
 		metrics observability.MarketSnapshot
 	}
 	snapshot := observability.Snapshot{
-		Markets: make(map[string]observability.MarketSnapshot, min(256, len(ex.orderbooks))),
+		Markets:              make(map[string]observability.MarketSnapshot, min(256, len(ex.orderbooks))),
+		BatchPoolWorkers:     batchPool.RunningWorkers,
+		BatchPoolIdleWorkers: batchPool.IdleWorkers,
+		BatchPoolQueued:      batchPool.QueuedTasks,
+		BatchPoolPending:     batchPool.PendingTasks,
+		BatchPoolCapacity:    batchPool.Capacity,
 	}
 	published := make([]publishedMarket, 0, len(ex.orderbooks))
 	snapshot.ConfiguredMarkets = len(ex.orderbooks)

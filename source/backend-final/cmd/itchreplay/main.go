@@ -38,7 +38,12 @@ type config struct {
 	speed                   float64
 	duration                time.Duration
 	workers                 int
+	workerPoolCapacity      int64
+	workerPoolBurst         int
 	queueDepth              int
+	batchSize               int
+	batchDelay              time.Duration
+	maxInflightCommands     int64
 	maxOutstanding          int
 	maxOutstandingPerWorker int
 	maxSharesPerOrder       int64
@@ -86,8 +91,13 @@ func parseConfig() (config, error) {
 	flag.StringVar(&cfg.quote, "quote", "USDT", "quote asset for derived stock markets")
 	flag.Float64Var(&cfg.speed, "speed", 100_000, "replay speed multiplier")
 	flag.DurationVar(&cfg.duration, "duration", 8*time.Hour, "replay duration")
-	flag.IntVar(&cfg.workers, "workers", 64, "concurrent UDS replay workers")
+	flag.IntVar(&cfg.workers, "workers", 1_023, "ordered stock-lane count")
+	flag.Int64Var(&cfg.workerPoolCapacity, "worker-pool-capacity", 4_096, "maximum adaptive replay workers")
+	flag.IntVar(&cfg.workerPoolBurst, "worker-pool-burst", 2_048, "adaptive replay workers started by a cold burst")
 	flag.IntVar(&cfg.queueDepth, "queue-depth", 65_536, "bounded replay queue depth")
+	flag.IntVar(&cfg.batchSize, "batch-size", 2_048, "maximum ordered commands submitted per UDS batch")
+	flag.DurationVar(&cfg.batchDelay, "batch-delay", 10*time.Millisecond, "maximum wait to fill an ordered UDS batch")
+	flag.Int64Var(&cfg.maxInflightCommands, "max-inflight-commands", 4_096, "global weighted command limit across replay lanes")
 	flag.IntVar(&cfg.maxOutstanding, "max-outstanding", 32_768, "maximum live exchange orders")
 	flag.Int64Var(&cfg.maxSharesPerOrder, "max-shares-per-order", 1_000, "maximum shares retained from one ITCH order")
 	flag.Int64Var(&cfg.sizeMultiplier, "size-multiplier", 1, "base quantity multiplier")
@@ -101,16 +111,24 @@ func parseConfig() (config, error) {
 	flag.Parse()
 
 	if cfg.source == "" || cfg.socket == "" || cfg.speed <= 0 || cfg.duration <= 0 ||
-		cfg.workers <= 0 || cfg.queueDepth <= 0 || cfg.maxOutstanding <= 0 ||
+		cfg.workers <= 0 || cfg.workerPoolCapacity <= 0 || cfg.workerPoolBurst <= 0 ||
+		cfg.queueDepth <= 0 || cfg.batchSize <= 0 || cfg.batchDelay <= 0 ||
+		cfg.maxInflightCommands <= 0 || cfg.maxOutstanding <= 0 ||
 		cfg.maxSharesPerOrder <= 0 || cfg.sizeMultiplier <= 0 ||
 		cfg.statusEvery <= 0 || cfg.requestTimeout <= 0 {
-		return config{}, errors.New("source, socket, speed, duration, workers, queue-depth, max-outstanding, max-shares-per-order, size-multiplier, status-interval, and request-timeout must be positive")
+		return config{}, errors.New("source, socket, speed, duration, workers, worker-pool-capacity, worker-pool-burst, queue-depth, batch-size, batch-delay, max-inflight-commands, max-outstanding, max-shares-per-order, size-multiplier, status-interval, and request-timeout must be positive")
 	}
 	if cfg.workers > cfg.queueDepth {
 		return config{}, errors.New("workers must not exceed queue-depth")
 	}
+	if cfg.workers > 1_023 {
+		return config{}, errors.New("workers must not exceed 1023 to preserve unique order-ID node prefixes")
+	}
 	if cfg.workers > cfg.maxOutstanding {
 		return config{}, errors.New("workers must not exceed max-outstanding")
+	}
+	if cfg.maxInflightCommands < int64(cfg.batchSize) {
+		return config{}, errors.New("max-inflight-commands must be at least batch-size")
 	}
 	if cfg.marketsFile != "" && strings.TrimSpace(marketsRaw) == "" {
 		fileMarkets, err := readMarketFile(cfg.marketsFile)
@@ -167,6 +185,12 @@ func parseConfig() (config, error) {
 	if cfg.maxOutstandingPerWorker < 1 {
 		cfg.maxOutstandingPerWorker = 1
 	}
+	if cfg.maxOutstanding >= 512 && cfg.maxOutstandingPerWorker < 512 {
+		cfg.maxOutstandingPerWorker = 512
+	}
+	if int64(cfg.workerPoolBurst) > cfg.workerPoolCapacity {
+		cfg.workerPoolBurst = int(cfg.workerPoolCapacity)
+	}
 	if cfg.runDir == "" {
 		cfg.runDir = filepath.Join(
 			cfg.stateRoot,
@@ -192,19 +216,24 @@ func run(cfg config) error {
 	logrus.SetOutput(io.MultiWriter(os.Stdout, logFile))
 	logrus.SetFormatter(&logrus.JSONFormatter{TimestampFormat: time.RFC3339Nano})
 	logrus.WithFields(logrus.Fields{
-		"source":          cfg.source,
-		"socket":          cfg.socket,
-		"markets":         cfg.markets,
-		"quote":           cfg.quote,
-		"symbols":         len(cfg.symbols),
-		"speed":           cfg.speed,
-		"duration":        cfg.duration.String(),
-		"workers":         cfg.workers,
-		"queue_depth":     cfg.queueDepth,
-		"max_outstanding": cfg.maxOutstanding,
-		"user_count":      len(cfg.userIDs),
-		"loop":            cfg.loop,
-		"run_dir":         cfg.runDir,
+		"source":                cfg.source,
+		"socket":                cfg.socket,
+		"markets":               cfg.markets,
+		"quote":                 cfg.quote,
+		"symbols":               len(cfg.symbols),
+		"speed":                 cfg.speed,
+		"duration":              cfg.duration.String(),
+		"workers":               cfg.workers,
+		"worker_pool_capacity":  cfg.workerPoolCapacity,
+		"worker_pool_burst":     cfg.workerPoolBurst,
+		"queue_depth":           cfg.queueDepth,
+		"batch_size":            cfg.batchSize,
+		"batch_delay":           cfg.batchDelay,
+		"max_inflight_commands": cfg.maxInflightCommands,
+		"max_outstanding":       cfg.maxOutstanding,
+		"user_count":            len(cfg.userIDs),
+		"loop":                  cfg.loop,
+		"run_dir":               cfg.runDir,
 	}).Info("starting NASDAQ ITCH replay")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -226,6 +255,7 @@ func run(cfg config) error {
 		defer shutdownCancel()
 		_ = provider.Shutdown(shutdownCtx)
 	}()
+	go markProviderProgress(runCtx, provider)
 
 	state := newRunState()
 	metrics, err := newReplayMetrics(provider.Meter(), state)
@@ -246,15 +276,17 @@ func run(cfg config) error {
 	)
 	provider.MarkProgress()
 
-	workers, workerWG, err := runWorkers(runCtx, cfg, state, metrics)
+	workers, scheduler, err := runWorkers(runCtx, cfg, state, metrics)
 	if err != nil {
 		return err
 	}
 	state.ready.Store(true)
 	defer func() {
-		_ = resetWorkers(context.Background(), workers, state)
+		if runCtx.Err() == nil {
+			_ = resetWorkers(context.Background(), workers, scheduler, state)
+		}
 		cancel()
-		workerWG.Wait()
+		scheduler.close()
 		writeHeapProfile(filepath.Join(cfg.runDir, "heap-final.pprof"))
 	}()
 
@@ -265,7 +297,7 @@ func run(cfg config) error {
 	}()
 
 	result := replayResult{Reason: "duration-complete"}
-	err = replaySource(runCtx, cfg, state, metrics, workers)
+	err = replaySource(runCtx, cfg, state, metrics, workers, scheduler)
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		result.Reason = "source-error"
 		result.Err = err.Error()
@@ -278,12 +310,29 @@ func run(cfg config) error {
 	return nil
 }
 
+func markProviderProgress(ctx context.Context, provider *observability.Provider) {
+	if provider == nil {
+		return
+	}
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			provider.MarkProgress()
+		}
+	}
+}
+
 func replaySource(
 	ctx context.Context,
 	cfg config,
 	state *runState,
 	metrics *replayMetrics,
 	workers []*replayWorker,
+	scheduler *workerScheduler,
 ) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -325,13 +374,13 @@ func replaySource(
 			state.lastStock.Store(message.Stock)
 			worker := workers[int(message.StockLocate)%len(workers)]
 			job := replayJob{message: message}
-			if err := enqueue(ctx, worker, job, state); err != nil {
+			if err := scheduler.enqueue(ctx, worker, job); err != nil {
 				_ = reader.Close()
 				return err
 			}
 		}
 		_ = reader.Close()
-		if err := resetWorkers(ctx, workers, state); err != nil {
+		if err := resetWorkers(ctx, workers, scheduler, state); err != nil {
 			return err
 		}
 		state.sourceLoops.Add(1)
@@ -346,26 +395,24 @@ func replaySource(
 	}
 }
 
-func enqueue(ctx context.Context, worker *replayWorker, job replayJob, state *runState) error {
-	state.queueDepth.Add(1)
-	select {
-	case worker.queue <- job:
-		return nil
-	case <-ctx.Done():
-		state.queueDepth.Add(-1)
-		return ctx.Err()
-	}
-}
-
-func resetWorkers(ctx context.Context, workers []*replayWorker, state *runState) error {
+func resetWorkers(
+	ctx context.Context,
+	workers []*replayWorker,
+	scheduler *workerScheduler,
+	state *runState,
+) error {
 	resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	for _, worker := range workers {
+	dones := make([]chan struct{}, len(workers))
+	for i, worker := range workers {
 		done := make(chan struct{})
+		dones[i] = done
 		job := replayJob{reset: true, done: done}
-		if err := enqueue(resetCtx, worker, job, state); err != nil {
+		if err := scheduler.enqueue(resetCtx, worker, job); err != nil {
 			return err
 		}
+	}
+	for _, done := range dones {
 		select {
 		case <-done:
 		case <-resetCtx.Done():
@@ -431,11 +478,15 @@ func startStatusWriter(ctx context.Context, cfg config, state *runState) chan st
 				snapshot := state.snapshot()
 				_ = encoder.Encode(snapshot)
 				logrus.WithFields(logrus.Fields{
-					"messages":    snapshot.Messages,
-					"commands":    snapshot.Commands,
-					"live_orders": snapshot.LiveOrders,
-					"p99_ms":      snapshot.P99MS,
-					"errors":      snapshot.Errors,
+					"messages":     snapshot.Messages,
+					"commands":     snapshot.Commands,
+					"batches":      snapshot.Batches,
+					"live_orders":  snapshot.LiveOrders,
+					"queue_depth":  snapshot.QueueDepth,
+					"pool_workers": snapshot.PoolWorkers,
+					"pool_queued":  snapshot.PoolQueued,
+					"p99_ms":       snapshot.P99MS,
+					"errors":       snapshot.Errors,
 				}).Info("NASDAQ replay status")
 			}
 		}

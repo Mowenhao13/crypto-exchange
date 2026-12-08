@@ -106,7 +106,14 @@ type submitResponse struct {
 }
 
 type sequenceRequest struct {
-	submit submitRequest
+	submits []submitRequest
+}
+
+// BatchResult is the terminal result for one command submitted through
+// SubmitBatch. Commands are accepted and sequenced in slice order.
+type BatchResult struct {
+	Result Result
+	Err    error
 }
 
 // Stats is an inexpensive runtime snapshot intended for admission control,
@@ -147,6 +154,7 @@ type Sequencer struct {
 
 	lastAcceptedTimestamp int64
 	inFlight              int64
+	ingressCommands       int64
 	accepted              uint64
 	sequenced             uint64
 	rejectedOverload      uint64
@@ -215,64 +223,90 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 }
 
 func (s *Sequencer) Submit(ctx context.Context, cmd command.Command) (Result, error) {
+	results, err := s.SubmitBatch(ctx, []command.Command{cmd})
+	if err != nil {
+		return Result{}, err
+	}
+	return results[0].Result, results[0].Err
+}
+
+// SubmitBatch admits and sequences all commands as one ordered unit. The
+// response order always matches commands. A top-level error means the complete
+// batch was rejected before sequencing; per-command domain failures are
+// returned in BatchResult.Err after durable sequencing.
+func (s *Sequencer) SubmitBatch(
+	ctx context.Context,
+	commands []command.Command,
+) ([]BatchResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := cmd.ValidateIngress(); err != nil {
-		return Result{}, err
+	if len(commands) == 0 {
+		return []BatchResult{}, nil
 	}
-	if _, ok := s.markets[cmd.Market]; !ok {
-		return Result{}, fmt.Errorf("sequencer: unknown market %q", cmd.Market)
+	for i := range commands {
+		if err := commands[i].ValidateIngress(); err != nil {
+			return nil, fmt.Errorf("sequencer: batch command %d: %w", i, err)
+		}
+		if _, ok := s.markets[commands[i].Market]; !ok {
+			return nil, fmt.Errorf("sequencer: batch command %d: unknown market %q", i, commands[i].Market)
+		}
 	}
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return nil, err
 	}
-	if !s.tryAcquireInFlight() {
-		atomic.AddUint64(&s.rejectedOverload, 1)
-		atomic.AddUint64(&s.rejectedInFlight, 1)
-		return Result{}, fmt.Errorf("%w: in-flight limit reached", ErrOverloaded)
+	if !s.tryAcquireInFlightN(len(commands)) {
+		atomic.AddUint64(&s.rejectedOverload, uint64(len(commands)))
+		atomic.AddUint64(&s.rejectedInFlight, uint64(len(commands)))
+		return nil, fmt.Errorf("%w: in-flight limit reached", ErrOverloaded)
 	}
 
-	request := submitRequest{
-		ctx:      ctx,
-		command:  cmd,
-		response: s.acquireResponse(),
-		inFlight: &s.inFlight,
+	requests := make([]submitRequest, len(commands))
+	for i := range commands {
+		requests[i] = submitRequest{
+			ctx:      ctx,
+			command:  commands[i],
+			response: s.acquireResponse(),
+			inFlight: &s.inFlight,
+		}
 	}
 	s.stateMu.RLock()
 	if s.closed {
 		s.stateMu.RUnlock()
-		s.releaseInFlight()
-		s.releaseResponse(request.response)
-		return Result{}, ErrClosed
+		s.releasePreAdmission(requests)
+		return nil, ErrClosed
 	}
 	select {
 	case <-s.failed:
 		s.stateMu.RUnlock()
-		s.releaseInFlight()
-		s.releaseResponse(request.response)
-		return Result{}, ErrUnavailable
+		s.releasePreAdmission(requests)
+		return nil, ErrUnavailable
 	case <-s.done:
 		s.stateMu.RUnlock()
-		s.releaseInFlight()
-		s.releaseResponse(request.response)
-		return Result{}, ErrClosed
+		s.releasePreAdmission(requests)
+		return nil, ErrClosed
 	default:
 	}
-	if !s.requests.TryEnqueue(sequenceRequest{submit: request}) {
+	ingressCount := int64(len(requests))
+	atomic.AddInt64(&s.ingressCommands, ingressCount)
+	if !s.requests.TryEnqueue(sequenceRequest{submits: requests}) {
 		s.stateMu.RUnlock()
-		s.releaseInFlight()
-		s.releaseResponse(request.response)
-		atomic.AddUint64(&s.rejectedOverload, 1)
-		atomic.AddUint64(&s.rejectedIngressFull, 1)
-		return Result{}, fmt.Errorf("%w: ingress queue full", ErrOverloaded)
+		atomic.AddInt64(&s.ingressCommands, -ingressCount)
+		s.releasePreAdmission(requests)
+		atomic.AddUint64(&s.rejectedOverload, uint64(len(requests)))
+		atomic.AddUint64(&s.rejectedIngressFull, uint64(len(requests)))
+		return nil, fmt.Errorf("%w: ingress queue full", ErrOverloaded)
 	}
 	s.stateMu.RUnlock()
-	atomic.AddUint64(&s.accepted, 1)
+	atomic.AddUint64(&s.accepted, uint64(len(requests)))
 
-	response := <-request.response
-	s.releaseResponse(request.response)
-	return response.result, response.err
+	results := make([]BatchResult, len(requests))
+	for i := range requests {
+		response := <-requests[i].response
+		results[i] = BatchResult{Result: response.result, Err: response.err}
+		s.releaseResponse(requests[i].response)
+	}
+	return results, nil
 }
 
 // Append accepts command-encoded bytes from the UDS collector.
@@ -302,7 +336,7 @@ func (s *Sequencer) Stats() Stats {
 		WALRecords:            atomic.LoadUint64(&s.walRecords),
 		MaxObservedBatch:      atomic.LoadUint64(&s.maxObservedBatch),
 		MaxObservedBatchBytes: atomic.LoadUint64(&s.maxObservedBatchBytes),
-		IngressQueueSize:      int(s.requests.Len()),
+		IngressQueueSize:      int(atomic.LoadInt64(&s.ingressCommands)),
 		OrderingQueueSize:     len(s.ordered),
 		LastProgressUnix:      atomic.LoadInt64(&s.lastProgressUnix),
 	}
@@ -328,10 +362,13 @@ func (s *Sequencer) run() {
 			<-s.walDone
 			return
 		}
+		atomic.AddInt64(&s.ingressCommands, -int64(len(first.submits)))
 
 		batch := s.acquireBatch()
-		if s.sequence(&first.submit) {
-			batch = append(batch, first.submit)
+		for i := range first.submits {
+			if s.sequence(&first.submits[i]) {
+				batch = append(batch, first.submits[i])
+			}
 		}
 		closeAfterBatch := s.collect(&batch)
 		if len(batch) > 0 {
@@ -361,9 +398,11 @@ func (s *Sequencer) collect(batch *[]submitRequest) bool {
 		request, status := s.requests.TryDequeue()
 		switch status {
 		case mpsc.DequeueReady:
-			submit := request.submit
-			if s.sequence(&submit) {
-				*batch = append(*batch, submit)
+			atomic.AddInt64(&s.ingressCommands, -int64(len(request.submits)))
+			for i := range request.submits {
+				if s.sequence(&request.submits[i]) {
+					*batch = append(*batch, request.submits[i])
+				}
 			}
 			continue
 		case mpsc.DequeueEmpty:
@@ -559,12 +598,19 @@ func (s *Sequencer) closeMarkets() {
 }
 
 func (s *Sequencer) tryAcquireInFlight() bool {
+	return s.tryAcquireInFlightN(1)
+}
+
+func (s *Sequencer) tryAcquireInFlightN(count int) bool {
+	if count <= 0 {
+		return true
+	}
 	for {
 		current := atomic.LoadInt64(&s.inFlight)
-		if current >= int64(s.options.MaxInFlight) {
+		if current+int64(count) > int64(s.options.MaxInFlight) {
 			return false
 		}
-		if atomic.CompareAndSwapInt64(&s.inFlight, current, current+1) {
+		if atomic.CompareAndSwapInt64(&s.inFlight, current, current+int64(count)) {
 			return true
 		}
 	}
@@ -572,6 +618,13 @@ func (s *Sequencer) tryAcquireInFlight() bool {
 
 func (s *Sequencer) releaseInFlight() {
 	atomic.AddInt64(&s.inFlight, -1)
+}
+
+func (s *Sequencer) releasePreAdmission(requests []submitRequest) {
+	for i := range requests {
+		s.releaseInFlight()
+		s.releaseResponse(requests[i].response)
+	}
 }
 
 func (s *Sequencer) stopAndDrain() {
@@ -588,7 +641,8 @@ func (s *Sequencer) stopAndDrain() {
 		request, status := s.requests.TryDequeue()
 		switch status {
 		case mpsc.DequeueReady:
-			request.submit.finish(Result{}, err)
+			atomic.AddInt64(&s.ingressCommands, -int64(len(request.submits)))
+			finishBatch(request.submits, err)
 			continue
 		case mpsc.DequeueEmpty:
 			return

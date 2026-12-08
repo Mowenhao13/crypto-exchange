@@ -120,7 +120,8 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 		t.Fatalf("unexpected recovered order: %+v", snapshot)
 	}
 	refs := recovered.Orders[1]
-	if len(refs) != 1 || refs[0].Market != MarketETH || refs[0].ID != placed.OrderID {
+	market, ok := refs[placed.OrderID]
+	if len(refs) != 1 || !ok || market != MarketETH {
 		t.Fatalf("recovered user order index: %+v", refs)
 	}
 }

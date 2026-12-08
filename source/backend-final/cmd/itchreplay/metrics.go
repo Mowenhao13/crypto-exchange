@@ -9,12 +9,18 @@ import (
 )
 
 type replayMetrics struct {
-	messages   metric.Int64Counter
-	commands   metric.Int64Counter
-	errors     metric.Int64Counter
-	latency    metric.Float64Histogram
-	liveOrders metric.Int64ObservableGauge
-	queueDepth metric.Int64ObservableGauge
+	messages     metric.Int64Counter
+	commands     metric.Int64Counter
+	errors       metric.Int64Counter
+	batchLatency metric.Float64Histogram
+	batchSize    metric.Int64Histogram
+	liveOrders   metric.Int64ObservableGauge
+	queueDepth   metric.Int64ObservableGauge
+	poolWorkers  metric.Int64ObservableGauge
+	poolIdle     metric.Int64ObservableGauge
+	poolQueued   metric.Int64ObservableGauge
+	poolPending  metric.Int64ObservableGauge
+	poolCapacity metric.Int64ObservableGauge
 }
 
 func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, error) {
@@ -39,9 +45,9 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 	if err != nil {
 		return nil, err
 	}
-	latency, err := meter.Float64Histogram(
-		"crypto.exchange.itch.command.duration",
-		metric.WithDescription("UDS command append latency."),
+	batchLatency, err := meter.Float64Histogram(
+		"crypto.exchange.itch.batch.duration",
+		metric.WithDescription("End-to-end ordered UDS batch completion latency."),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(
 			0.001,
@@ -56,7 +62,19 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 			2.5,
 			5,
 			10,
+			15,
+			30,
+			60,
+			120,
+			300,
 		),
+	)
+	if err != nil {
+		return nil, err
+	}
+	batchSize, err := meter.Int64Histogram(
+		"crypto.exchange.itch.batch.size",
+		metric.WithDescription("Commands carried by one ordered UDS batch."),
 	)
 	if err != nil {
 		return nil, err
@@ -75,24 +93,76 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 	if err != nil {
 		return nil, err
 	}
+	poolWorkers, err := meter.Int64ObservableGauge(
+		"crypto.exchange.itch.pool.workers",
+		metric.WithDescription("Currently active adaptive ITCH replay workers."),
+	)
+	if err != nil {
+		return nil, err
+	}
+	poolIdle, err := meter.Int64ObservableGauge(
+		"crypto.exchange.itch.pool.idle.workers",
+		metric.WithDescription("Idle adaptive ITCH replay workers."),
+	)
+	if err != nil {
+		return nil, err
+	}
+	poolQueued, err := meter.Int64ObservableGauge(
+		"crypto.exchange.itch.pool.queued",
+		metric.WithDescription("Active stock-lane tasks waiting for an adaptive worker."),
+	)
+	if err != nil {
+		return nil, err
+	}
+	poolPending, err := meter.Int64ObservableGauge(
+		"crypto.exchange.itch.pool.pending",
+		metric.WithDescription("Accepted stock-lane tasks not yet completed."),
+	)
+	if err != nil {
+		return nil, err
+	}
+	poolCapacity, err := meter.Int64ObservableGauge(
+		"crypto.exchange.itch.pool.capacity",
+		metric.WithDescription("Configured maximum adaptive ITCH replay workers."),
+	)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := meter.RegisterCallback(
 		func(_ context.Context, observer metric.Observer) error {
+			pool := state.replayPoolStats()
 			observer.ObserveInt64(liveOrders, state.liveOrders.Load())
 			observer.ObserveInt64(queueDepth, state.queueDepth.Load())
+			observer.ObserveInt64(poolWorkers, pool.Workers)
+			observer.ObserveInt64(poolIdle, pool.Idle)
+			observer.ObserveInt64(poolQueued, pool.Queued)
+			observer.ObserveInt64(poolPending, pool.Pending)
+			observer.ObserveInt64(poolCapacity, pool.Capacity)
 			return nil
 		},
 		liveOrders,
 		queueDepth,
+		poolWorkers,
+		poolIdle,
+		poolQueued,
+		poolPending,
+		poolCapacity,
 	); err != nil {
 		return nil, err
 	}
 	return &replayMetrics{
-		messages:   messages,
-		commands:   commands,
-		errors:     errorsCounter,
-		latency:    latency,
-		liveOrders: liveOrders,
-		queueDepth: queueDepth,
+		messages:     messages,
+		commands:     commands,
+		errors:       errorsCounter,
+		batchLatency: batchLatency,
+		batchSize:    batchSize,
+		liveOrders:   liveOrders,
+		queueDepth:   queueDepth,
+		poolWorkers:  poolWorkers,
+		poolIdle:     poolIdle,
+		poolQueued:   poolQueued,
+		poolPending:  poolPending,
+		poolCapacity: poolCapacity,
 	}, nil
 }
 
@@ -107,7 +177,19 @@ func (m *replayMetrics) recordCommand(ctx context.Context, elapsed time.Duration
 		return
 	}
 	m.commands.Add(ctx, 1)
-	m.latency.Record(ctx, elapsed.Seconds())
+	m.batchLatency.Record(ctx, elapsed.Seconds())
+	m.batchSize.Record(ctx, 1)
+}
+
+func (m *replayMetrics) recordBatch(ctx context.Context, commands int, elapsed time.Duration) {
+	if m == nil {
+		return
+	}
+	if commands > 0 {
+		m.commands.Add(ctx, int64(commands))
+	}
+	m.batchLatency.Record(ctx, elapsed.Seconds())
+	m.batchSize.Record(ctx, int64(commands))
 }
 
 func (m *replayMetrics) recordMessages(ctx context.Context, count int64) {
@@ -121,9 +203,15 @@ func (m *replayMetrics) validate() error {
 		m.messages == nil ||
 		m.commands == nil ||
 		m.errors == nil ||
-		m.latency == nil ||
+		m.batchLatency == nil ||
+		m.batchSize == nil ||
 		m.liveOrders == nil ||
-		m.queueDepth == nil {
+		m.queueDepth == nil ||
+		m.poolWorkers == nil ||
+		m.poolIdle == nil ||
+		m.poolQueued == nil ||
+		m.poolPending == nil ||
+		m.poolCapacity == nil {
 		return fmt.Errorf("itch replay metrics are not initialized")
 	}
 	return nil

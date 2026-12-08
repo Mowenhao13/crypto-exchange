@@ -108,6 +108,58 @@ func TestAccountBatchStoreHonorsCanceledCommand(t *testing.T) {
 	}
 }
 
+func TestAccountBatchStoreSubmitGroupEnqueuesBeforeWaiting(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startedOnce sync.Once
+	var releaseOnce sync.Once
+	unblock := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	store := newAccountBatchStore(AccountBatchOptions{
+		QueueDepth:         16,
+		MaxBatchSize:       1,
+		MaxBatchDelay:      time.Millisecond,
+		TransactionTimeout: time.Second,
+	}, func(_ context.Context, requests []*accountBatchRequest) []error {
+		startedOnce.Do(func() { close(started) })
+		<-release
+		results := make([]error, len(requests))
+		for i, request := range requests {
+			results[i] = request.apply(context.Background(), nil)
+		}
+		return results
+	})
+	go store.run()
+	defer store.Close()
+	defer unblock()
+
+	const groupSize = 4
+	applies := make([]accountBatchApply, groupSize)
+	for i := range applies {
+		applies[i] = func(context.Context, *sqlx.Tx) error { return nil }
+	}
+	done := make(chan []error, 1)
+	go func() {
+		done <- store.submitGroup(context.Background(), applies)
+	}()
+
+	<-started
+	deadline := time.Now().Add(time.Second)
+	for store.queuedTotal.Load() < groupSize && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := store.queuedTotal.Load(); got != groupSize {
+		t.Fatalf("queued requests=%d want=%d before first waits", got, groupSize)
+	}
+	unblock()
+	for i, err := range <-done {
+		if err != nil {
+			t.Fatalf("group result %d: %v", i, err)
+		}
+	}
+}
+
 func makeErrors(count int, err error) []error {
 	results := make([]error, count)
 	for i := range results {

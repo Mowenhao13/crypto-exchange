@@ -64,3 +64,25 @@ go test -race -count=1 ./...
 ```
 
 Both passed before the full ITCH catalog scan.
+
+## Grafana Coverage
+
+The `Crypto Exchange Soak` dashboard was extended for the all-symbol run:
+
+- submission admission, rejection, quantization, and ITCH pipeline panels;
+- WAL throughput and durability lag, account batch latency, and process pressure;
+- active-market participation, top order concentration, and market-depth imbalance;
+- queue backpressure and a consolidated error taxonomy.
+
+Per-market series remain bounded to the 256 busiest non-empty markets. Aggregate
+metrics continue to cover all configured markets, and the participation panel
+shows both the full active-market count and the number of published market
+series so that the cardinality boundary is explicit.
+
+See
+[NASDAQ Multi-Symbol Dashboard Panel Reference](../../architecture/market-data/nasdaq-multisymbol-dashboard.md)
+for the meaning, PromQL definition, interpretation, and limitations of all 23
+dashboard panels.
+
+The replay throughput follow-up is documented in
+[Ordered Batch Ingest Validation](../2026-12-08-ordered-batch-ingest/README.md).

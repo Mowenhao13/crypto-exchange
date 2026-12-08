@@ -3,6 +3,7 @@ module github.com/Mowenhao13/crypto-exchange/source/backend-final
 go 1.26.0
 
 require (
+	github.com/Yiming1997/agilePool/v2 v2.1.7
 	github.com/anishathalye/porcupine v1.3.1
 	github.com/ethereum/go-ethereum v1.10.25
 	github.com/go-sql-driver/mysql v1.7.1
@@ -23,6 +24,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	golang.org/x/crypto v0.59.0
+	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 )
 

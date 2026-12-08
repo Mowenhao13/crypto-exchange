@@ -1114,21 +1114,29 @@ func bookMapByName(books map[Market]*engine.Orderbook) map[string]*engine.Orderb
 	return result
 }
 
-func rebuildOrderIndexes(books map[Market]*engine.Orderbook) (map[int64][]UserOrder, map[engine.OrderID]Market) {
-	orders := make(map[int64][]UserOrder)
+func rebuildOrderIndexes(
+	books map[Market]*engine.Orderbook,
+) (
+	map[int64]map[engine.OrderID]Market,
+	map[engine.OrderID]Market,
+	map[engine.OrderID]int64,
+) {
+	orders := make(map[int64]map[engine.OrderID]Market)
 	orderMarkets := make(map[engine.OrderID]Market)
+	orderOwners := make(map[engine.OrderID]int64)
 	for market, book := range books {
 		for _, level := range append(book.Asks(), book.Bids()...) {
 			for _, order := range level.Orders {
-				orders[order.UserID] = append(orders[order.UserID], UserOrder{
-					Market: market,
-					ID:     order.ID,
-				})
+				if orders[order.UserID] == nil {
+					orders[order.UserID] = make(map[engine.OrderID]Market)
+				}
+				orders[order.UserID][order.ID] = market
 				orderMarkets[order.ID] = market
+				orderOwners[order.ID] = order.UserID
 			}
 		}
 	}
-	return orders, orderMarkets
+	return orders, orderMarkets, orderOwners
 }
 
 func exchangeDataDir() string {
@@ -1328,11 +1336,12 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if cmd.Kind == command.KindPlaceLimit {
 		if _, open := book.OpenOrder(cmd.OrderID); open {
 			ex.mu.Lock()
-			ex.Orders[cmd.UserID] = append(ex.Orders[cmd.UserID], UserOrder{
-				Market: Market(cmd.Market),
-				ID:     cmd.OrderID,
-			})
+			if ex.Orders[cmd.UserID] == nil {
+				ex.Orders[cmd.UserID] = make(map[engine.OrderID]Market)
+			}
+			ex.Orders[cmd.UserID][cmd.OrderID] = Market(cmd.Market)
 			ex.orderMarkets[cmd.OrderID] = Market(cmd.Market)
+			ex.orderOwners[cmd.OrderID] = cmd.UserID
 			ex.mu.Unlock()
 		}
 	}
@@ -1368,14 +1377,13 @@ func (ex *Exchange) appendCancel(ctx context.Context, cmd command.Command) (uint
 	}
 	ex.mu.Lock()
 	delete(ex.orderMarkets, cmd.OrderID)
-	orders := ex.Orders[ownerID]
-	filtered := orders[:0]
-	for _, order := range orders {
-		if order.ID != cmd.OrderID {
-			filtered = append(filtered, order)
+	delete(ex.orderOwners, cmd.OrderID)
+	if orders := ex.Orders[ownerID]; orders != nil {
+		delete(orders, cmd.OrderID)
+		if len(orders) == 0 {
+			delete(ex.Orders, ownerID)
 		}
 	}
-	ex.Orders[ownerID] = filtered
 	ex.mu.Unlock()
 	return result.Index, nil
 }
