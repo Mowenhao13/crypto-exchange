@@ -116,6 +116,9 @@ func openExchangeRuntime(
 	tradePublisher kafka.EventPublisher,
 	privateData *privatedata.Hub,
 ) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
+	if envBoolOrDefault("EXCHANGE_LIGHTWEIGHT_MARKETS", false) {
+		return openLightweightExchangeRuntime(orderIDs, privateData)
+	}
 	dataDir := exchangeDataDir()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("gateway: create data directory: %w", err)
@@ -478,6 +481,189 @@ func runTradeDispatcher(ctx context.Context, market Market, dispatcher *kafka.Di
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// openLightweightExchangeRuntime is the all-symbol mode for a single process.
+// It keeps the command WAL, matching engine, account clearing, and live
+// market-data aggregator, but avoids per-market snapshot and outbox workers.
+// Production all-symbol deployments should shard symbols across processes.
+func openLightweightExchangeRuntime(
+	orderIDs *engine.OrderIDSequencer,
+	privateData *privatedata.Hub,
+) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
+	dataDir := exchangeDataDir()
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, nil, fmt.Errorf("gateway: create lightweight data directory: %w", err)
+	}
+	walOptions, err := exchangeWALOptions()
+	if err != nil {
+		return nil, nil, err
+	}
+	journal, err := command.Open(filepath.Join(dataDir, "wal", "commands"), walOptions)
+	if err != nil {
+		return nil, nil, err
+	}
+	runtime := &exchangeRuntime{
+		journal:       journal,
+		outboxes:      make(map[Market]*outbox.Outbox),
+		snapshots:     make(map[Market]*snapshotstore.Store),
+		marketData:    marketdata.NewAggregator(marketdata.Options{}),
+		settledTrades: newTradeSettlementCache(65_536),
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = runtime.close()
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.cancel = cancel
+
+	markets, err := exchangeMarkets()
+	if err != nil {
+		return nil, nil, err
+	}
+	orderPoolCapacity, err := exchangeOrderPoolCapacity()
+	if err != nil {
+		return nil, nil, err
+	}
+	eventCapacity, err := lightweightEventQueueCapacity()
+	if err != nil {
+		return nil, nil, err
+	}
+	books := make(map[Market]*engine.Orderbook, len(markets))
+	for _, market := range markets {
+		book := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
+			KeepTrades:        envBoolOrDefault("EXCHANGE_KEEP_TRADES", false),
+			OrderPoolCapacity: orderPoolCapacity,
+		})
+		if err := book.SetMarketRules(defaultMarketRules()); err != nil {
+			return nil, nil, err
+		}
+		books[market] = book
+	}
+
+	baseIndex, err := journal.BaseIndex()
+	if err != nil {
+		return nil, nil, err
+	}
+	if baseIndex > 1 {
+		return nil, nil, fmt.Errorf(
+			"gateway: lightweight mode requires WAL base 1, got %d",
+			baseIndex,
+		)
+	}
+	if err := journal.ReplayFrom(1, func(_ uint64, cmd command.Command) error {
+		return orderIDs.Observe(cmd.OrderID)
+	}); err != nil {
+		return nil, nil, fmt.Errorf("gateway: observe lightweight order IDs: %w", err)
+	}
+	for _, market := range markets {
+		if err := journal.ReplayMarketFrom(
+			baseIndex,
+			string(market),
+			books[market],
+			nil,
+		); err != nil {
+			return nil, nil, fmt.Errorf("gateway: replay lightweight %s: %w", market, err)
+		}
+	}
+	lastIndex, err := journal.LastIndex()
+	if err != nil {
+		return nil, nil, err
+	}
+	initialIndexes := make(map[string]uint64, len(markets))
+	for _, market := range markets {
+		initialIndexes[string(market)] = lastIndex
+	}
+
+	var privateProjector *privatedata.Projector
+	if privateData != nil {
+		privateProjector = privatedata.NewProjector(privateData)
+	}
+	for _, market := range markets {
+		queue := engine.NewEventQueue(eventCapacity)
+		if err := books[market].SetEventQueue(string(market), queue); err != nil {
+			return nil, nil, err
+		}
+		if err := runtime.marketData.Seed(string(market), books[market]); err != nil {
+			return nil, nil, err
+		}
+		runtime.wg.Add(1)
+		go func(market Market, queue *engine.EventQueue) {
+			defer runtime.wg.Done()
+			for {
+				event, ok := queue.Next(ctx)
+				if !ok {
+					return
+				}
+				if _, err := runtime.marketData.Apply(event); err != nil {
+					logrus.WithError(err).WithField("market", market).Error("apply lightweight market data")
+				}
+				if privateProjector != nil {
+					privateProjector.Apply(event)
+				}
+			}
+		}(market, queue)
+	}
+
+	sequencerOptions := sequencer.Options{InitialIndexes: initialIndexes}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH")
+		}
+		sequencerOptions.RequestQueueDepth = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_MAX_IN_FLIGHT")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_MAX_IN_FLIGHT")
+		}
+		sequencerOptions.MaxInFlight = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH")
+		}
+		sequencerOptions.ApplyQueueDepth = parsed
+	}
+	sequencerOptions.SkipIdleMarketAdvance = envBoolOrDefault(
+		"EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE",
+		true,
+	)
+	marketSequencer, err := sequencer.New(
+		journal,
+		bookMapByName(books),
+		sequencerOptions,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	runtime.sequencer = marketSequencer
+	if envBoolOrDefault("EXCHANGE_ASYNC_ACCOUNT_CLEARING", false) {
+		logrus.Warn("lightweight market mode disables asynchronous clearing")
+		runtime.asyncClearing = false
+	}
+	cleanup = false
+	logrus.WithFields(logrus.Fields{
+		"markets":          len(markets),
+		"event_queue_size": eventCapacity,
+	}).Info("lightweight all-symbol market runtime enabled")
+	return books, runtime, nil
+}
+
+func lightweightEventQueueCapacity() (int, error) {
+	value := strings.TrimSpace(os.Getenv("EXCHANGE_LIGHTWEIGHT_EVENT_QUEUE"))
+	if value == "" {
+		return 64, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("gateway: invalid EXCHANGE_LIGHTWEIGHT_EVENT_QUEUE")
+	}
+	return parsed, nil
 }
 
 func (r *exchangeRuntime) startIngest(dataDir string, appender ingest.Appender) error {

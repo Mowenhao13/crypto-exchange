@@ -74,6 +74,11 @@ type Snapshot struct {
 	AccountMaxBatchDuration uint64
 	TradeCount              uint64
 	TradeQuantity           float64
+	ConfiguredMarkets       int
+	ActiveMarkets           int
+	TotalActiveOrders       int
+	TotalBidLevels          int
+	TotalAskLevels          int
 	Markets                 map[string]MarketSnapshot
 }
 
@@ -405,6 +410,41 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 	if err != nil {
 		return err
 	}
+	configuredMarkets, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.market.configured",
+		metric.WithDescription("Configured instrument markets."),
+	)
+	if err != nil {
+		return err
+	}
+	activeMarkets, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.market.active",
+		metric.WithDescription("Markets with at least one resting order."),
+	)
+	if err != nil {
+		return err
+	}
+	totalActiveOrders, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.market.orders.active.total",
+		metric.WithDescription("Resting orders across all markets."),
+	)
+	if err != nil {
+		return err
+	}
+	totalBidLevels, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.market.depth.bid.levels.total",
+		metric.WithDescription("Resting bid levels across all markets."),
+	)
+	if err != nil {
+		return err
+	}
+	totalAskLevels, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.market.depth.ask.levels.total",
+		metric.WithDescription("Resting ask levels across all markets."),
+	)
+	if err != nil {
+		return err
+	}
 	activeOrders, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.market.active.orders",
 		metric.WithDescription("Resting orders in a market."),
@@ -474,6 +514,11 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 				accountMaxBatchDuration,
 				float64(snapshot.AccountMaxBatchDuration)/float64(time.Second),
 			)
+			observer.ObserveInt64(configuredMarkets, int64(snapshot.ConfiguredMarkets))
+			observer.ObserveInt64(activeMarkets, int64(snapshot.ActiveMarkets))
+			observer.ObserveInt64(totalActiveOrders, int64(snapshot.TotalActiveOrders))
+			observer.ObserveInt64(totalBidLevels, int64(snapshot.TotalBidLevels))
+			observer.ObserveInt64(totalAskLevels, int64(snapshot.TotalAskLevels))
 			observer.ObserveInt64(tradeCount, int64(snapshot.TradeCount))
 			observer.ObserveFloat64(tradeQuantity, snapshot.TradeQuantity)
 			if snapshot.LastProgressUnix > 0 {
@@ -511,6 +556,11 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 		accountMaxBatch,
 		accountBatchDuration,
 		accountMaxBatchDuration,
+		configuredMarkets,
+		activeMarkets,
+		totalActiveOrders,
+		totalBidLevels,
+		totalAskLevels,
 		activeOrders,
 		bidLevels,
 		askLevels,

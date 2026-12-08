@@ -413,21 +413,21 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "count(crypto_exchange_market_active_orders)",
+          "expr": "crypto_exchange_market_configured",
           "legendFormat": "configured markets",
           "range": false,
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "count(crypto_exchange_market_active_orders > 0)",
+          "expr": "crypto_exchange_market_active",
           "legendFormat": "markets with resting orders",
           "range": false,
           "refId": "B"
         },
         {
           "editorMode": "code",
-          "expr": "sum(crypto_exchange_market_active_orders)",
+          "expr": "crypto_exchange_market_orders_active_total",
           "legendFormat": "total resting orders",
           "range": false,
           "refId": "C"
@@ -566,31 +566,24 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "count(crypto_exchange_market_depth_bid_levels > 0)",
-          "legendFormat": "markets with bid depth",
+          "expr": "crypto_exchange_market_depth_bid_levels_total",
+          "legendFormat": "bid levels",
           "range": true,
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "count(crypto_exchange_market_depth_ask_levels > 0)",
-          "legendFormat": "markets with ask depth",
+          "expr": "crypto_exchange_market_depth_ask_levels_total",
+          "legendFormat": "ask levels",
           "range": true,
           "refId": "B"
         },
         {
           "editorMode": "code",
-          "expr": "sum(crypto_exchange_market_depth_bid_levels)",
-          "legendFormat": "bid levels",
+          "expr": "sum(crypto_exchange_market_active_orders)",
+          "legendFormat": "published active orders",
           "range": true,
           "refId": "C"
-        },
-        {
-          "editorMode": "code",
-          "expr": "sum(crypto_exchange_market_depth_ask_levels)",
-          "legendFormat": "ask levels",
-          "range": true,
-          "refId": "D"
         }
       ],
       "title": "NASDAQ Market Depth Coverage",

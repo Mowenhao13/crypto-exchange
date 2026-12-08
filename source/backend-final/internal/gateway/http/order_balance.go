@@ -318,11 +318,11 @@ func seedCurrencies(books map[Market]*engine.Orderbook) []string {
 }
 
 func demoUserIDs() []int64 {
-	users := []int64{7, 8, 666}
 	count := demoUserCount()
 	if count == 0 {
-		return users
+		return []int64{7, 8, 666}
 	}
+	users := make([]int64, 0, count)
 	start := int64(1000)
 	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SOAK_USER_START_ID")); value != "" {
 		if parsed, err := strconv.ParseInt(value, 10, 64); err == nil && parsed > 0 {
