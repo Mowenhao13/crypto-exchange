@@ -201,7 +201,7 @@ func engine_query_best_bid() C.int64_t {
 	if !ok {
 		return C.int64_t(math.MinInt64)
 	}
-	return C.int64_t(int64(math.Round(price)))
+	return C.int64_t(price)
 }
 
 //export engine_query_best_ask
@@ -210,16 +210,16 @@ func engine_query_best_ask() C.int64_t {
 	if !ok {
 		return C.int64_t(math.MaxInt64)
 	}
-	return C.int64_t(int64(math.Round(price)))
+	return C.int64_t(price)
 }
 
 //export engine_query_depth_at
 func engine_query_depth_at(priceTicks C.int64_t, side C.uint8_t) C.uint64_t {
-	depth := gBook.DepthAtPrice(float64(priceTicks), uint8(side) == 0)
+	depth := gBook.DepthAtPrice(engine.PriceTicks(priceTicks), uint8(side) == 0)
 	if depth <= 0 {
 		return 0
 	}
-	return C.uint64_t(uint64(math.Round(depth)))
+	return C.uint64_t(depth)
 }
 
 func handleNewOrder(input *C.new_order_t) {
@@ -240,26 +240,26 @@ func handleNewOrder(input *C.new_order_t) {
 	orderSpec := engine.OrderSpec{
 		ID:           engine.OrderID(orderID),
 		UserID:       1,
-		Size:         float64(quantity),
+		Size:         engine.QtyLots(quantity),
 		Bid:          bid,
 		Timestamp:    eventTimestamp(sequence),
 		Type:         engine.OrderTypeLimit,
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  timeInForce,
 	}
-	trades, err := gBook.PlaceLimitOrderSpec(float64(price), orderSpec)
+	trades, err := gBook.PlaceLimitOrderSpec(engine.PriceTicks(price), orderSpec)
 	if err != nil {
 		failOperation("new order", orderID, sequence, err)
 	}
 
 	appendAck(orderAck, sequence, orderID, input.side, price, quantity)
 	appendTrades(sequence, trades)
-	remaining := float64(quantity)
+	remaining := engine.QtyLots(quantity)
 	for _, trade := range trades {
 		remaining -= trade.Size
 	}
 	if timeInForce == engine.TimeInForceIOC && remaining > 0 {
-		appendAck(cancelAck, sequence, orderID, input.side, price, quantityFromFloat(remaining))
+		appendAck(cancelAck, sequence, orderID, input.side, price, uint32Quantity(remaining))
 	}
 }
 
@@ -288,8 +288,8 @@ func handleCancel(input *C.cancel_t) {
 		sequence,
 		orderID,
 		sideValue(open.Bid),
-		priceFromFloat(open.Price),
-		quantityFromFloat(open.Size),
+		int64(open.Price),
+		uint32Quantity(open.Size),
 	)
 }
 
@@ -305,8 +305,8 @@ func handleModify(input *C.modify_t) {
 	bid := uint8(input.side) == 0
 	trades, err := gBook.MoveOrderByIDAt(
 		engine.OrderID(orderID),
-		float64(newPrice),
-		float64(newQuantity),
+		engine.PriceTicks(newPrice),
+		engine.QtyLots(newQuantity),
 		eventTimestamp(sequence),
 	)
 	if err != nil {
@@ -336,8 +336,8 @@ func appendTrades(sequence uint64, trades []engine.TradeEvent) {
 		report.side = C.uint8_t(takerSide)
 		report.sequence_number = C.uint64_t(sequence)
 		report.order_id = C.uint64_t(makerID)
-		report.price_ticks = C.int64_t(priceFromFloat(trade.Price))
-		report.quantity = C.uint32_t(quantityFromFloat(trade.Size))
+		report.price_ticks = C.int64_t(trade.Price)
+		report.quantity = C.uint32_t(uint32Quantity(trade.Size))
 		report.maker_order_id = C.uint64_t(makerID)
 		report.taker_order_id = C.uint64_t(takerID)
 		appendReport(report)
@@ -494,18 +494,14 @@ func eventTimestamp(sequence uint64) int64 {
 	return int64(sequence) + 1
 }
 
-func priceFromFloat(price float64) int64 {
-	return int64(math.Round(price))
-}
-
-func quantityFromFloat(quantity float64) uint32 {
+func uint32Quantity(quantity engine.QtyLots) uint32 {
 	if quantity <= 0 {
 		return 0
 	}
-	if quantity >= math.MaxUint32 {
+	if quantity >= engine.QtyLots(math.MaxUint32) {
 		return math.MaxUint32
 	}
-	return uint32(math.Round(quantity))
+	return uint32(quantity)
 }
 
 func sideValue(bid bool) C.uint8_t {

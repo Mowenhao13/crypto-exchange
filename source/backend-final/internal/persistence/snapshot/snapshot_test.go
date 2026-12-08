@@ -13,7 +13,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 )
 
-func TestStoreV3RoundTrip(t *testing.T) {
+func TestStoreV4RoundTrip(t *testing.T) {
 	store, err := NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -21,10 +21,14 @@ func TestStoreV3RoundTrip(t *testing.T) {
 	defer store.Close()
 	book := newSnapshotTestBook(t)
 	snapshot := Snapshot{
-		Market:    "ETH-USDT",
-		WALIndex:  42,
-		Timestamp: 123,
-		Book:      book.Snapshot(),
+		Market:       "ETH-USDT",
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
+		WALIndex:     42,
+		Timestamp:    123,
+		Book:         book.Snapshot(),
 	}
 	if err := store.Write(snapshot); err != nil {
 		t.Fatal(err)
@@ -40,7 +44,7 @@ func TestStoreV3RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if header.Version != snapshotVersionV3 || header.WALIndex != snapshot.WALIndex {
+	if header.Version != snapshotVersionV4 || header.WALIndex != snapshot.WALIndex {
 		t.Fatalf("unexpected header: %+v", header)
 	}
 }
@@ -67,17 +71,21 @@ func TestStoreMissingAndExclusive(t *testing.T) {
 	defer reopened.Close()
 }
 
-func TestStoreCorruptV3LeavesNoLoadableSnapshot(t *testing.T) {
+func TestStoreCorruptV4LeavesNoLoadableSnapshot(t *testing.T) {
 	store, err := NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	if err := store.Write(Snapshot{
-		Market:    "ETH-USDT",
-		WALIndex:  1,
-		Timestamp: 2,
-		Book:      newSnapshotTestBook(t).Snapshot(),
+		Market:       "ETH-USDT",
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
+		WALIndex:     1,
+		Timestamp:    2,
+		Book:         newSnapshotTestBook(t).Snapshot(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +98,11 @@ func TestStoreCorruptV3LeavesNoLoadableSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.Load(); err == nil {
-		t.Fatal("expected corrupt V3 snapshot")
+		t.Fatal("expected corrupt V4 snapshot")
 	}
 }
 
-func TestManagerPeriodicCaptureWritesV3(t *testing.T) {
+func TestManagerPeriodicCaptureWritesV4(t *testing.T) {
 	journal, err := command.Open(t.TempDir(), wal.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +128,7 @@ func TestManagerPeriodicCaptureWritesV3(t *testing.T) {
 	for {
 		header, err := store.LoadHeader()
 		if err == nil {
-			if header.Version != snapshotVersionV3 {
+			if header.Version != snapshotVersionV4 {
 				t.Fatalf("version=%d", header.Version)
 			}
 			break
@@ -150,10 +158,14 @@ func TestRecoverSnapshotThenReplayRemainder(t *testing.T) {
 	book := engine.NewOrderbook()
 	appendSnapshotCommand(t, journal, book, 1, 9_999, true)
 	if err := store.Write(Snapshot{
-		Market:    "ETH-USDT",
-		WALIndex:  1,
-		Timestamp: 1,
-		Book:      book.Snapshot(),
+		Market:       "ETH-USDT",
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
+		WALIndex:     1,
+		Timestamp:    1,
+		Book:         book.Snapshot(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +189,8 @@ func newSnapshotTestBook(t *testing.T) *engine.Orderbook {
 	book := engine.NewOrderbook()
 	for _, item := range []struct {
 		id    engine.OrderID
-		size  float64
-		price float64
+		size  engine.QtyLots
+		price engine.PriceTicks
 		bid   bool
 	}{
 		{id: 1, size: 2, price: 10_000, bid: false},
@@ -199,7 +211,7 @@ func appendSnapshotCommand(
 	journal *command.Journal,
 	book *engine.Orderbook,
 	id engine.OrderID,
-	price float64,
+	price engine.PriceTicks,
 	bid bool,
 ) {
 	t.Helper()

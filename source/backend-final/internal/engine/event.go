@@ -24,11 +24,15 @@ func (k EventKind) String() string {
 // Event is the immutable value envelope emitted by the matching core.
 // Exactly one payload is populated according to Kind.
 type Event struct {
-	Sequence uint64
-	Market   string
-	Kind     EventKind
-	Order    OrderStateEvent
-	Trade    TradeEvent
+	Sequence     uint64
+	Market       string
+	PriceScale   uint8
+	QtyScale     uint8
+	QuoteScale   uint8
+	ScaleVersion uint32
+	Kind         EventKind
+	Order        OrderStateEvent
+	Trade        TradeEvent
 }
 
 // OrderStateEvent contains a detached order snapshot at the moment a state
@@ -44,8 +48,9 @@ type TradeEvent struct {
 	TradeID      uint64
 	AskOrder     OrderSnapshot
 	BidOrder     OrderSnapshot
-	Size         float64
-	Price        float64
+	Size         QtyLots
+	Price        PriceTicks
+	QuoteUnits   QuoteUnits
 	AggressorBid bool `json:"Bid"`
 	Timestamp    int64
 }

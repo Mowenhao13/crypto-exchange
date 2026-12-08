@@ -41,6 +41,25 @@ func TestSequencerNodeID(t *testing.T) {
 	}
 }
 
+func TestPlaceOrderRequestAcceptsCanonicalAndLegacyFieldNames(t *testing.T) {
+	for _, payload := range []string{
+		`{"UserID":7,"Type":"LIMIT","Bid":true,"Size":"1.25","Price":9000,"ProtectionPrice":"0","QuantityUnit":"BASE","TimeInForce":"GTC","Market":"ETH"}`,
+		`{"user_id":7,"type":"LIMIT","bid":true,"size":"1.25","price":"9000","protection_price":"0","quantity_unit":"BASE","time_in_force":"GTC","market":"ETH"}`,
+	} {
+		var request PlaceOrderRequest
+		if err := json.Unmarshal([]byte(payload), &request); err != nil {
+			t.Fatal(err)
+		}
+		if request.UserID != 7 ||
+			request.Size != "1.25" ||
+			request.Price != "9000" ||
+			request.ProtectionPrice != "0" ||
+			request.Market != MarketETH {
+			t.Fatalf("decoded request = %+v", request)
+		}
+	}
+}
+
 func TestExchangeOrderPoolCapacity(t *testing.T) {
 	tests := []struct {
 		name    string

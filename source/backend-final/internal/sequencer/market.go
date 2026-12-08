@@ -116,6 +116,9 @@ func (m *Market) close() error {
 }
 
 func applyCommand(book *engine.Orderbook, cmd command.Command) ([]engine.TradeEvent, error) {
+	if err := cmd.ValidateMarketRules(book.MarketRules()); err != nil {
+		return nil, err
+	}
 	switch cmd.Kind {
 	case command.KindPlaceLimit:
 		return book.PlaceLimitOrderSpec(cmd.Price, cmd.OrderSpec())

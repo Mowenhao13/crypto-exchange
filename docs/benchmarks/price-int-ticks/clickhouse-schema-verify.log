@@ -1,0 +1,7 @@
+price_ticks	Int64
+qty_lots	Int64
+quote_units	Decimal(38, 0)
+price_scale	UInt8
+qty_scale	UInt8
+quote_scale	UInt8
+scale_version	UInt32

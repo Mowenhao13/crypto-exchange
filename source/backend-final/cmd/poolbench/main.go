@@ -19,13 +19,20 @@ import (
 )
 
 type orderPool interface {
-	Acquire(shard int, id engine.OrderID, userID int64, size float64, bid bool, timestamp int64) *engine.Order
+	Acquire(shard int, id engine.OrderID, userID int64, size engine.QtyLots, bid bool, timestamp int64) *engine.Order
 	Release(*engine.Order) bool
 }
 
 type heapOrderPool struct{}
 
-func (heapOrderPool) Acquire(_ int, id engine.OrderID, userID int64, size float64, bid bool, timestamp int64) *engine.Order {
+func (heapOrderPool) Acquire(
+	_ int,
+	id engine.OrderID,
+	userID int64,
+	size engine.QtyLots,
+	bid bool,
+	timestamp int64,
+) *engine.Order {
 	return engine.NewOrderWithID(id, userID, size, bid, timestamp)
 }
 

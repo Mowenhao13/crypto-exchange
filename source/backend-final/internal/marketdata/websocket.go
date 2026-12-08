@@ -44,11 +44,15 @@ func (a *Aggregator) ServeWebSocket(
 	defer connection.Close()
 
 	initial := Message{
-		Type:      MessageTypeSnapshot,
-		Market:    snapshot.Market,
-		Sequence:  snapshot.Sequence,
-		Timestamp: snapshot.Timestamp,
-		Snapshot:  &snapshot,
+		Type:         MessageTypeSnapshot,
+		Market:       snapshot.Market,
+		Sequence:     snapshot.Sequence,
+		Timestamp:    snapshot.Timestamp,
+		PriceScale:   snapshot.PriceScale,
+		QtyScale:     snapshot.QtyScale,
+		QuoteScale:   snapshot.QuoteScale,
+		ScaleVersion: snapshot.ScaleVersion,
+		Snapshot:     &snapshot,
 	}
 	var writeMu sync.Mutex
 	if err := writeJSON(connection, &writeMu, initial); err != nil {
@@ -124,7 +128,7 @@ func writeJSON(connection *websocket.Conn, writeMu *sync.Mutex, message Message)
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	_ = connection.SetWriteDeadline(time.Now().Add(writeWait))
-	return connection.WriteJSON(message)
+	return connection.WriteJSON(message.Wire())
 }
 
 func sameOriginOrLocalDevelopment(r *http.Request) bool {

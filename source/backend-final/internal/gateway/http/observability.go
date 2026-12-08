@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"math"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 )
@@ -50,7 +49,7 @@ func (ex *Exchange) ObservabilitySnapshot() observability.Snapshot {
 	snapshot.OrderingQueueSize = stats.OrderingQueueSize
 	snapshot.LastProgressUnix = stats.LastProgressUnix
 	snapshot.TradeCount = ex.tradeCount.Load()
-	snapshot.TradeQuantity = math.Float64frombits(ex.tradeQuantityBits.Load())
+	snapshot.TradeQuantity = float64(ex.tradeQuantityLots.Load())
 	if runtime.journal != nil {
 		snapshot.WALDurableIndex = runtime.journal.DurableIndex()
 		if base, err := runtime.journal.BaseIndex(); err == nil {

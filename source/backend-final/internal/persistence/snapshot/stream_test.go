@@ -10,7 +10,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 )
 
-func TestStreamV3StoreRoundTripAndHeader(t *testing.T) {
+func TestStreamV4StoreRoundTripAndHeader(t *testing.T) {
 	sourceBook := newSnapshotTestBook(t)
 	store, err := NewStore(t.TempDir())
 	if err != nil {
@@ -27,15 +27,19 @@ func TestStreamV3StoreRoundTripAndHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if written <= int64(snapshotHeaderSizeV3)+streamTrailerSize {
-		t.Fatalf("unexpected V3 size %d", written)
+	if written <= int64(snapshotHeaderSizeV4)+streamTrailerSize {
+		t.Fatalf("unexpected V4 size %d", written)
 	}
 	header, err := store.LoadHeader()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if header.Version != snapshotVersionV3 ||
+	if header.Version != snapshotVersionV4 ||
 		header.Market != source.Market ||
+		header.PriceScale != 8 ||
+		header.QtyScale != 8 ||
+		header.QuoteScale != 6 ||
+		header.ScaleVersion != 1 ||
 		header.WALIndex != source.WALIndex ||
 		header.Timestamp != source.Timestamp {
 		t.Fatalf("unexpected header: %+v", header)
@@ -58,7 +62,7 @@ func TestStreamV3StoreRoundTripAndHeader(t *testing.T) {
 		t.Fatalf("restored WAL index=%d", restoredHeader.WALIndex)
 	}
 	if !reflect.DeepEqual(restored.Snapshot(), sourceBook.Snapshot()) {
-		t.Fatal("V3 stream round trip changed the orderbook")
+		t.Fatal("V4 stream round trip changed the orderbook")
 	}
 }
 
@@ -106,14 +110,14 @@ func TestBundleV2StreamRestoresWithoutSnapshotMaterialization(t *testing.T) {
 	}
 }
 
-func TestV3RestoreChecksumFailureLeavesTargetEmpty(t *testing.T) {
+func TestV4RestoreChecksumFailureLeavesTargetEmpty(t *testing.T) {
 	book := newSnapshotTestBook(t)
 	path := filepath.Join(t.TempDir(), "corrupt-v3.bin")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := EncodeBookStreamV3(
+	if _, _, err := EncodeBookStreamV4(
 		context.Background(),
 		file,
 		BookSource{Market: "ETH-USDT", WALIndex: 1, Timestamp: 2, Book: book},
@@ -129,7 +133,7 @@ func TestV3RestoreChecksumFailureLeavesTargetEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payloadOffset := int(snapshotHeaderSizeV3) + len("ETH-USDT") + 4
+	payloadOffset := int(snapshotHeaderSizeV4) + len("ETH-USDT") + 4
 	data[payloadOffset] ^= 0xff
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)

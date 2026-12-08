@@ -15,7 +15,7 @@ func BenchmarkOrderbookPriceLevelIndex(b *testing.B) {
 
 			for i := 0; i < levels; i++ {
 				nextID++
-				price := float64(10_000 + i)
+				price := PriceTicks(10_000 + i)
 				order := NewOrderWithID(nextID, 1, 1, false, int64(nextID))
 				if _, err := ob.PlaceLimitOrder(price, order); err != nil {
 					b.Fatal(err)
@@ -27,7 +27,7 @@ func BenchmarkOrderbookPriceLevelIndex(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				index := i % levels
-				price := float64(10_000 + index)
+				price := PriceTicks(10_000 + index)
 				if err := ob.CancelOrderByID(orders[index]); err != nil {
 					b.Fatal(err)
 				}

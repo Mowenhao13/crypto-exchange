@@ -165,9 +165,13 @@ func newBookExecutor(
 		}
 		book := engine.NewOrderbookWithOptions(options)
 		if err := book.SetMarketRules(engine.MarketRules{
-			PriceTick:   1,
-			BaseLotSize: 1,
-			QuoteStep:   1,
+			PriceScale:   0,
+			QtyScale:     0,
+			QuoteScale:   0,
+			PriceTick:    1,
+			BaseLotSize:  1,
+			QuoteStep:    1,
+			ScaleVersion: 1,
 		}); err != nil {
 			panic(fmt.Sprintf("benchmark: configure orderbook: %v", err))
 		}
@@ -504,7 +508,7 @@ func compilePlace(
 	benchmarkCommand Command,
 	market string,
 	timestamp int64,
-	size float64,
+	size engine.QtyLots,
 ) (persistencecommand.Command, error) {
 	timeInForce := engine.TimeInForceGTC
 	switch benchmarkCommand.OrderType {
@@ -539,12 +543,16 @@ func compilePlace(
 		Timestamp:    timestamp,
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  timeInForce,
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
 	}, nil
 }
 
 func benchmarkOrderSpec(
 	benchmarkCommand Command,
-	size float64,
+	size engine.QtyLots,
 	timestamp int64,
 ) (engine.OrderSpec, error) {
 	timeInForce := engine.TimeInForceGTC
@@ -576,6 +584,10 @@ func benchmarkOrderSpec(
 		Type:         engine.OrderTypeLimit,
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  timeInForce,
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
 	}, nil
 }
 
@@ -605,8 +617,8 @@ func (e *bookExecutor) hash() (uint64, error) {
 			)
 		}
 		writeUint64(hasher, &buffer, uint64(symbol))
-		writeFloat(hasher, &buffer, bestBid)
-		writeFloat(hasher, &buffer, bestAsk)
+		writeUint64(hasher, &buffer, uint64(bestBid))
+		writeUint64(hasher, &buffer, uint64(bestAsk))
 		writeBool(hasher, &buffer, hasBid)
 		writeBool(hasher, &buffer, hasAsk)
 
@@ -622,26 +634,21 @@ func hashBookSide(book *engine.Orderbook, bid bool, hasher hash.Hash64, buffer *
 		func(levelCount int) {
 			writeUint64(hasher, buffer, uint64(levelCount))
 		},
-		func(price, totalVolume float64, orderCount int) {
-			writeFloat(hasher, buffer, price)
-			writeFloat(hasher, buffer, totalVolume)
+		func(price engine.PriceTicks, totalVolume engine.QtyLots, orderCount int) {
+			writeUint64(hasher, buffer, uint64(price))
+			writeUint64(hasher, buffer, uint64(totalVolume))
 			writeUint64(hasher, buffer, uint64(orderCount))
 		},
 		func(order engine.OrderSnapshot) {
 			writeUint64(hasher, buffer, order.ID.Uint64())
 			writeUint64(hasher, buffer, uint64(order.UserID))
-			writeFloat(hasher, buffer, order.Size)
-			writeFloat(hasher, buffer, order.OriginalSize)
-			writeFloat(hasher, buffer, order.FilledSize)
+			writeUint64(hasher, buffer, uint64(order.Size))
+			writeUint64(hasher, buffer, uint64(order.OriginalSize))
+			writeUint64(hasher, buffer, uint64(order.FilledSize))
 			writeBool(hasher, buffer, order.Bid)
 			writeUint64(hasher, buffer, uint64(order.Status))
 		},
 	)
-}
-
-func writeFloat(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, value float64) {
-	binary.LittleEndian.PutUint64(buffer[:], math.Float64bits(value))
-	_, _ = hasher.Write(buffer[:])
 }
 
 func writeUint64(hasher interface{ Write([]byte) (int, error) }, buffer *[8]byte, value uint64) {

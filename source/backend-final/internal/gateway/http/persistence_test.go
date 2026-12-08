@@ -114,7 +114,9 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	if !ok {
 		t.Fatal("recovered order missing")
 	}
-	if snapshot.Price != 9_000 || snapshot.Size != 2 || !snapshot.Bid {
+	if snapshot.Price != 900_000_000_000 ||
+		snapshot.Size != 200_000_000 ||
+		!snapshot.Bid {
 		t.Fatalf("unexpected recovered order: %+v", snapshot)
 	}
 	refs := recovered.Orders[1]
@@ -376,7 +378,7 @@ func TestExchangeSnapshotTruncatesOldSegments(t *testing.T) {
 			OrderID:   engine.OrderID(i),
 			UserID:    1,
 			Size:      1,
-			Price:     float64(9_000 + i),
+			Price:     engine.PriceTicks(9_000 + i),
 			Bid:       true,
 			Timestamp: int64(i),
 		}); err != nil {

@@ -9,7 +9,7 @@ import (
 
 // WriteBundle is the materialized Snapshot API for callers that already own a
 // detached BookSnapshot. The persisted representation is always Bundle V2
-// containing V3 entries.
+// containing V4 entries.
 func WriteBundle(path string, snapshots []Snapshot) (int64, error) {
 	sources, err := snapshotSources(snapshots)
 	if err != nil {
@@ -38,6 +38,17 @@ func snapshotSources(snapshots []Snapshot) ([]BookSource, error) {
 			return nil, err
 		}
 		book := engine.NewOrderbookWithTradeHistory(false)
+		if err := book.SetMarketRules(engine.MarketRules{
+			PriceScale:   snapshot.PriceScale,
+			QtyScale:     snapshot.QtyScale,
+			QuoteScale:   snapshot.QuoteScale,
+			PriceTick:    1,
+			BaseLotSize:  1,
+			QuoteStep:    1,
+			ScaleVersion: snapshot.ScaleVersion,
+		}); err != nil {
+			return nil, err
+		}
 		if err := book.RestoreValidated(snapshot.Book); err != nil {
 			return nil, err
 		}
@@ -51,7 +62,7 @@ func snapshotSources(snapshots []Snapshot) ([]BookSource, error) {
 	return sources, nil
 }
 
-// ReadBundle restores Bundle V2/V3 into detached Snapshot values.
+// ReadBundle restores Bundle V2/V4 into detached Snapshot values.
 func ReadBundle(path string, expectedEntries int) ([]Snapshot, int64, error) {
 	books := make(map[string]*engine.Orderbook)
 	headers, read, err := ReadBundleStream(
@@ -78,10 +89,14 @@ func ReadBundle(path string, expectedEntries int) ([]Snapshot, int64, error) {
 			return nil, read, fmt.Errorf("snapshot: missing restored market %q", header.Market)
 		}
 		result = append(result, Snapshot{
-			Market:    header.Market,
-			WALIndex:  header.WALIndex,
-			Timestamp: header.Timestamp,
-			Book:      book.Snapshot(),
+			Market:       header.Market,
+			PriceScale:   header.PriceScale,
+			QtyScale:     header.QtyScale,
+			QuoteScale:   header.QuoteScale,
+			ScaleVersion: header.ScaleVersion,
+			WALIndex:     header.WALIndex,
+			Timestamp:    header.Timestamp,
+			Book:         book.Snapshot(),
 		})
 	}
 	return result, read, nil

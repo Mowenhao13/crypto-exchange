@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 
@@ -15,8 +14,8 @@ import (
 )
 
 const (
-	snapshotVersionV3       uint16 = 3
-	snapshotHeaderSizeV3    uint16 = 40
+	snapshotVersionV4       uint16 = 4
+	snapshotHeaderSizeV4    uint16 = 48
 	streamTrailerSize              = 40
 	streamTrailerMagic      uint32 = 0x54535843
 	bundleMagic             uint32 = 0x4c425358
@@ -63,6 +62,10 @@ func (o StreamOptions) normalized() (StreamOptions, error) {
 type Header struct {
 	Version        uint16
 	Market         string
+	PriceScale     uint8
+	QtyScale       uint8
+	QuoteScale     uint8
+	ScaleVersion   uint32
 	WALIndex       uint64
 	Timestamp      int64
 	OrderCountHint uint64
@@ -80,7 +83,7 @@ func validateBookSource(source BookSource) error {
 	if source.Market == "" {
 		return fmt.Errorf("snapshot: market must not be empty")
 	}
-	if len(source.Market) > math.MaxUint16 {
+	if len(source.Market) > int(^uint16(0)) {
 		return fmt.Errorf("snapshot: market is too long")
 	}
 	if source.Book == nil {
@@ -106,12 +109,12 @@ func appendLevelRecord(buf *[levelHeaderSize]byte, bid bool, limit *engine.BookL
 	if bid {
 		buf[0] = 1
 	}
-	binary.LittleEndian.PutUint64(buf[1:9], math.Float64bits(limit.Price))
-	binary.LittleEndian.PutUint64(buf[9:17], math.Float64bits(limit.TotalVolume))
+	binary.LittleEndian.PutUint64(buf[1:9], uint64(limit.Price))
+	binary.LittleEndian.PutUint64(buf[9:17], uint64(limit.TotalVolume))
 	binary.LittleEndian.PutUint32(buf[17:21], uint32(orderCount))
 }
 
-type v3ChunkWriter struct {
+type v4ChunkWriter struct {
 	dst       *countingWriter
 	chunkSize int
 	buf       []byte
@@ -120,12 +123,12 @@ type v3ChunkWriter struct {
 	payload   int64
 }
 
-func newV3ChunkWriter(
+func newV4ChunkWriter(
 	dst *countingWriter,
 	chunkSize int,
 	seed []byte,
 	scratch []byte,
-) (*v3ChunkWriter, error) {
+) (*v4ChunkWriter, error) {
 	buffer := scratch
 	frameCapacity := chunkSize + 8
 	if cap(buffer) < frameCapacity {
@@ -133,7 +136,7 @@ func newV3ChunkWriter(
 	} else {
 		buffer = buffer[:frameCapacity]
 	}
-	writer := &v3ChunkWriter{
+	writer := &v4ChunkWriter{
 		dst:       dst,
 		chunkSize: chunkSize,
 		buf:       buffer,
@@ -142,7 +145,7 @@ func newV3ChunkWriter(
 	return writer, nil
 }
 
-func (w *v3ChunkWriter) append(data []byte) error {
+func (w *v4ChunkWriter) append(data []byte) error {
 	for len(data) > 0 {
 		if w.used == w.chunkSize {
 			if err := w.flush(); err != nil {
@@ -157,7 +160,7 @@ func (w *v3ChunkWriter) append(data []byte) error {
 	return nil
 }
 
-func (w *v3ChunkWriter) flush() error {
+func (w *v4ChunkWriter) flush() error {
 	if w.used == 0 {
 		return nil
 	}
@@ -174,7 +177,7 @@ func (w *v3ChunkWriter) flush() error {
 	return nil
 }
 
-func (w *v3ChunkWriter) finish(
+func (w *v4ChunkWriter) finish(
 	askLevels uint64,
 	bidLevels uint64,
 	orders uint64,
@@ -202,7 +205,7 @@ func (w *v3ChunkWriter) finish(
 	return nil
 }
 
-func writeV3BookStream(
+func writeV4BookStream(
 	ctx context.Context,
 	out *countingWriter,
 	source BookSource,
@@ -214,7 +217,7 @@ func writeV3BookStream(
 	}
 	start := out.n
 	var (
-		chunks       *v3ChunkWriter
+		chunks       *v4ChunkWriter
 		expectedAsk  int
 		expectedBid  int
 		expectedOrds int
@@ -226,17 +229,25 @@ func writeV3BookStream(
 	err := source.Book.VisitBook(
 		ctx,
 		func(meta engine.BookMeta) error {
-			var header [snapshotHeaderSizeV3]byte
+			rules := source.Book.MarketRules()
+			if err := rules.Validate(); err != nil {
+				return err
+			}
+			var header [snapshotHeaderSizeV4]byte
 			binary.LittleEndian.PutUint32(header[0:4], snapshotMagic)
-			binary.LittleEndian.PutUint16(header[4:6], snapshotVersionV3)
-			binary.LittleEndian.PutUint16(header[6:8], snapshotHeaderSizeV3)
+			binary.LittleEndian.PutUint16(header[4:6], snapshotVersionV4)
+			binary.LittleEndian.PutUint16(header[6:8], snapshotHeaderSizeV4)
 			binary.LittleEndian.PutUint16(header[10:12], uint16(len(source.Market)))
-			binary.LittleEndian.PutUint64(header[12:20], source.WALIndex)
-			binary.LittleEndian.PutUint64(header[20:28], uint64(source.Timestamp))
-			binary.LittleEndian.PutUint64(header[28:36], uint64(meta.ActiveOrders))
-			headerCRC := crc32.Update(0, crc32.IEEETable, header[:36])
+			header[12] = rules.PriceScale
+			header[13] = rules.QtyScale
+			header[14] = rules.QuoteScale
+			binary.LittleEndian.PutUint32(header[16:20], rules.ScaleVersion)
+			binary.LittleEndian.PutUint64(header[20:28], source.WALIndex)
+			binary.LittleEndian.PutUint64(header[28:36], uint64(source.Timestamp))
+			binary.LittleEndian.PutUint64(header[36:44], uint64(meta.ActiveOrders))
+			headerCRC := crc32.Update(0, crc32.IEEETable, header[:44])
 			headerCRC = crc32.Update(headerCRC, crc32.IEEETable, []byte(source.Market))
-			binary.LittleEndian.PutUint32(header[36:40], headerCRC)
+			binary.LittleEndian.PutUint32(header[44:48], headerCRC)
 
 			if err := out.write(header[:]); err != nil {
 				return err
@@ -244,11 +255,11 @@ func writeV3BookStream(
 			if err := out.write([]byte(source.Market)); err != nil {
 				return err
 			}
-			seed := make([]byte, 0, 36+len(source.Market))
-			seed = append(seed, header[:36]...)
+			seed := make([]byte, 0, 44+len(source.Market))
+			seed = append(seed, header[:44]...)
 			seed = append(seed, source.Market...)
 			var err error
-			chunks, err = newV3ChunkWriter(out, options.ChunkSize, seed, scratch)
+			chunks, err = newV4ChunkWriter(out, options.ChunkSize, seed, scratch)
 			if err != nil {
 				return err
 			}
@@ -257,7 +268,7 @@ func writeV3BookStream(
 			expectedOrds = meta.ActiveOrders
 			return nil
 		},
-		func(bid bool, price, totalVolume float64, orderCount int) error {
+		func(bid bool, price engine.PriceTicks, totalVolume engine.QtyLots, orderCount int) error {
 			level := engine.BookLevel{
 				Price:       price,
 				TotalVolume: totalVolume,
@@ -282,11 +293,11 @@ func writeV3BookStream(
 		return 0, 0, err
 	}
 	if chunks == nil {
-		return 0, 0, fmt.Errorf("snapshot: V3 stream did not initialize")
+		return 0, 0, fmt.Errorf("snapshot: V4 stream did not initialize")
 	}
 	if actualAsk != expectedAsk || actualBid != expectedBid || actualOrds != expectedOrds {
 		return 0, 0, fmt.Errorf(
-			"snapshot: streamed counts ask=%d/%d bid=%d/%d orders=%d/%d",
+			"snapshot: V4 streamed counts ask=%d/%d bid=%d/%d orders=%d/%d",
 			actualAsk,
 			expectedAsk,
 			actualBid,
@@ -352,7 +363,7 @@ func writeBundleV2(
 	entryCRCs := make([]uint32, 0, len(sources))
 	scratch := make([]byte, options.ChunkSize+8)
 	for _, source := range sources {
-		_, streamCRC, err := writeV3BookStream(ctx, out, source, options, scratch)
+		_, streamCRC, err := writeV4BookStream(ctx, out, source, options, scratch)
 		if err != nil {
 			return 0, fmt.Errorf("snapshot: write bundle market=%s: %w", source.Market, err)
 		}
@@ -389,7 +400,7 @@ func writeBundleV2(
 	return out.n, nil
 }
 
-// WriteBundleStream writes V3 book streams in a forward-only Bundle V2.
+// WriteBundleStream writes V4 book streams in a forward-only Bundle V2.
 func WriteBundleStream(
 	ctx context.Context,
 	path string,
@@ -403,8 +414,8 @@ func WriteBundleStream(
 	return writeBundleV2(ctx, path, sources, normalized)
 }
 
-// EncodeBookStreamV3 writes one forward-only V3 stream to w.
-func EncodeBookStreamV3(
+// EncodeBookStreamV4 writes one forward-only V4 stream to w.
+func EncodeBookStreamV4(
 	ctx context.Context,
 	w io.Writer,
 	source BookSource,
@@ -416,8 +427,8 @@ func EncodeBookStreamV3(
 	}
 	file, ok := w.(*os.File)
 	if !ok {
-		return 0, 0, fmt.Errorf("snapshot: V3 streaming encoder requires *os.File")
+		return 0, 0, fmt.Errorf("snapshot: V4 streaming encoder requires *os.File")
 	}
 	out := &countingWriter{file: file}
-	return writeV3BookStream(ctx, out, source, normalized, nil)
+	return writeV4BookStream(ctx, out, source, normalized, nil)
 }

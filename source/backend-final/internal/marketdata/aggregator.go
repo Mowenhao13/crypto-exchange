@@ -3,12 +3,12 @@ package marketdata
 import (
 	"errors"
 	"fmt"
-	"math"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
 
 var ErrUnknownMarket = errors.New("marketdata: unknown market")
@@ -62,8 +62,9 @@ type marketState struct {
 	orders  map[engine.OrderID]restingOrder
 	bids    *priceBook
 	asks    *priceBook
-	bestBid float64
-	bestAsk float64
+	bestBid engine.PriceTicks
+	bestAsk engine.PriceTicks
+	rules   engine.MarketRules
 
 	ticker       Ticker
 	candles      map[int64]*Candle
@@ -72,8 +73,8 @@ type marketState struct {
 
 type restingOrder struct {
 	side     Side
-	price    float64
-	quantity float64
+	price    engine.PriceTicks
+	quantity engine.QtyLots
 }
 
 func NewAggregator(options Options) *Aggregator {
@@ -94,6 +95,7 @@ func (a *Aggregator) Seed(market string, book *engine.Orderbook) error {
 	}
 
 	state := newMarketState(market, a.options.Now().UnixMilli())
+	state.rules = book.MarketRules()
 	bookSnapshot := book.Snapshot()
 	for _, level := range bookSnapshot.Bids {
 		state.bids.set(level.Price, level.TotalVolume)
@@ -118,7 +120,9 @@ func (a *Aggregator) Seed(market string, book *engine.Orderbook) error {
 	}
 	state.bestAsk = state.asks.bestPrice()
 	for _, trade := range book.TradesSnapshot() {
-		state.applyTradeLocked(trade, a.options.Now, a.options.MaxCandles)
+		if err := state.applyTradeLocked(trade, a.options.Now, a.options.MaxCandles); err != nil {
+			return err
+		}
 	}
 
 	a.markets.Store(market, &marketAggregator{state: *state})
@@ -151,6 +155,17 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 	if event.Sequence != 0 {
 		state.sequence = event.Sequence
 	}
+	if event.ScaleVersion != 0 {
+		state.rules = engine.MarketRules{
+			PriceScale:   event.PriceScale,
+			QtyScale:     event.QtyScale,
+			QuoteScale:   event.QuoteScale,
+			PriceTick:    1,
+			BaseLotSize:  1,
+			QuoteStep:    1,
+			ScaleVersion: event.ScaleVersion,
+		}
+	}
 
 	var (
 		depthDeltas []DepthDelta
@@ -160,19 +175,26 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 	case engine.EventKindOrderState:
 		depthDeltas = state.applyOrderLocked(event.Order.Order)
 	case engine.EventKindTrade:
-		state.applyTradeLocked(event.Trade, a.options.Now, a.options.MaxCandles)
+		if err := state.applyTradeLocked(event.Trade, a.options.Now, a.options.MaxCandles); err != nil {
+			marketState.mu.Unlock()
+			return false, err
+		}
 		trade = publicTrade(event.Trade, timestamp)
 	}
 
 	ticker := state.currentTickerLocked()
 	message := Message{
-		Type:      MessageTypeDelta,
-		Market:    state.market,
-		Sequence:  state.sequence,
-		Timestamp: state.timestamp,
-		Ticker:    &ticker,
-		Depth:     depthDeltas,
-		Trade:     trade,
+		Type:         MessageTypeDelta,
+		Market:       state.market,
+		Sequence:     state.sequence,
+		Timestamp:    state.timestamp,
+		PriceScale:   state.rules.PriceScale,
+		QtyScale:     state.rules.QtyScale,
+		QuoteScale:   state.rules.QuoteScale,
+		ScaleVersion: state.rules.ScaleVersion,
+		Ticker:       &ticker,
+		Depth:        depthDeltas,
+		Trade:        trade,
 	}
 	market := state.market
 	marketState.mu.Unlock()
@@ -260,6 +282,7 @@ func newMarketState(market string, timestamp int64) *marketState {
 		bids:      newPriceBook(true),
 		asks:      newPriceBook(false),
 		candles:   make(map[int64]*Candle),
+		rules:     engine.DefaultMarketRules(),
 	}
 }
 
@@ -283,7 +306,7 @@ func (s *marketState) applyOrderLocked(order engine.OrderSnapshot) []DepthDelta 
 			price:    order.Price,
 			quantity: order.Size,
 		}
-		if almostEqual(oldOrder.quantity, order.Size) {
+		if oldOrder.quantity == order.Size {
 			return nil
 		}
 		s.adjustLevelLocked(newSide, order.Price, order.Size-oldOrder.quantity)
@@ -325,13 +348,13 @@ func (s *marketState) applyOrderLocked(order engine.OrderSnapshot) []DepthDelta 
 	return deltas
 }
 
-func (s *marketState) adjustLevelLocked(side Side, price, delta float64) {
+func (s *marketState) adjustLevelLocked(side Side, price engine.PriceTicks, delta engine.QtyLots) {
 	book := s.bids
 	if side == SideAsk {
 		book = s.asks
 	}
-	quantity := book.quantity(price) + delta
-	if quantity <= 1e-12 {
+	quantity, err := fixedpoint.AddInt64(int64(book.quantity(price)), int64(delta))
+	if err != nil || quantity <= 0 {
 		book.remove(price)
 		if side == SideBid && price == s.bestBid {
 			s.bestBid = s.bids.bestPrice()
@@ -341,7 +364,7 @@ func (s *marketState) adjustLevelLocked(side Side, price, delta float64) {
 		}
 		return
 	}
-	book.set(price, quantity)
+	book.set(price, engine.QtyLots(quantity))
 	if side == SideBid && (s.bestBid == 0 || price > s.bestBid) {
 		s.bestBid = price
 	}
@@ -350,16 +373,20 @@ func (s *marketState) adjustLevelLocked(side Side, price, delta float64) {
 	}
 }
 
-func (s *marketState) levelQuantityLocked(side Side, price float64) float64 {
+func (s *marketState) levelQuantityLocked(side Side, price engine.PriceTicks) engine.QtyLots {
 	if side == SideBid {
 		return s.bids.quantity(price)
 	}
 	return s.asks.quantity(price)
 }
 
-func (s *marketState) applyTradeLocked(trade engine.TradeEvent, now func() time.Time, maxCandles int) {
+func (s *marketState) applyTradeLocked(
+	trade engine.TradeEvent,
+	now func() time.Time,
+	maxCandles int,
+) error {
 	if trade.Price <= 0 || trade.Size <= 0 {
-		return
+		return nil
 	}
 	timestamp := timestampMillis(trade.Timestamp)
 	if timestamp <= 0 {
@@ -375,8 +402,16 @@ func (s *marketState) applyTradeLocked(trade engine.TradeEvent, now func() time.
 	if s.ticker.LowPrice == 0 || trade.Price < s.ticker.LowPrice {
 		s.ticker.LowPrice = trade.Price
 	}
-	s.ticker.BaseVolume += trade.Size
-	s.ticker.QuoteVolume += trade.Price * trade.Size
+	baseVolume, err := fixedpoint.AddInt64(int64(s.ticker.BaseVolume), int64(trade.Size))
+	if err != nil {
+		return err
+	}
+	quoteVolume, err := fixedpoint.AddInt64(int64(s.ticker.QuoteVolume), int64(trade.QuoteUnits))
+	if err != nil {
+		return err
+	}
+	s.ticker.BaseVolume = engine.QtyLots(baseVolume)
+	s.ticker.QuoteVolume = engine.QuoteUnits(quoteVolume)
 	s.ticker.UpdatedAt = timestamp
 	if timestamp > s.timestamp {
 		s.timestamp = timestamp
@@ -401,9 +436,18 @@ func (s *marketState) applyTradeLocked(trade engine.TradeEvent, now func() time.
 		candle.Low = trade.Price
 	}
 	candle.Close = trade.Price
-	candle.BaseVolume += trade.Size
-	candle.QuoteVolume += trade.Price * trade.Size
+	candleBaseVolume, err := fixedpoint.AddInt64(int64(candle.BaseVolume), int64(trade.Size))
+	if err != nil {
+		return err
+	}
+	candleQuoteVolume, err := fixedpoint.AddInt64(int64(candle.QuoteVolume), int64(trade.QuoteUnits))
+	if err != nil {
+		return err
+	}
+	candle.BaseVolume = engine.QtyLots(candleBaseVolume)
+	candle.QuoteVolume = engine.QuoteUnits(candleQuoteVolume)
 	s.trimCandlesLocked(maxCandles)
+	return nil
 }
 
 func (s *marketState) insertCandleStartLocked(start int64) {
@@ -440,13 +484,18 @@ func (s *marketState) snapshotLocked(depth int) Snapshot {
 	}
 
 	return Snapshot{
-		Market:    s.market,
-		Sequence:  s.sequence,
-		Timestamp: s.timestamp,
-		Ticker:    s.currentTickerLocked(),
-		Bids:      s.bids.levels(depth),
-		Asks:      s.asks.levels(depth),
-		Candles:   candles,
+		Version:      SnapshotVersion,
+		Market:       s.market,
+		PriceScale:   s.rules.PriceScale,
+		QtyScale:     s.rules.QtyScale,
+		QuoteScale:   s.rules.QuoteScale,
+		ScaleVersion: s.rules.ScaleVersion,
+		Sequence:     s.sequence,
+		Timestamp:    s.timestamp,
+		Ticker:       s.currentTickerLocked(),
+		Bids:         s.bids.levels(depth),
+		Asks:         s.asks.levels(depth),
+		Candles:      candles,
 	}
 }
 
@@ -459,6 +508,7 @@ func publicTrade(trade engine.TradeEvent, timestamp int64) *Trade {
 		TradeID:       trade.TradeID,
 		Price:         trade.Price,
 		Quantity:      trade.Size,
+		QuoteUnits:    trade.QuoteUnits,
 		AggressorSide: side,
 		Timestamp:     timestamp,
 	}
@@ -487,9 +537,4 @@ func timestampMillis(timestamp int64) int64 {
 	default:
 		return timestamp
 	}
-}
-
-func almostEqual(left, right float64) bool {
-	scale := math.Max(1, math.Max(math.Abs(left), math.Abs(right)))
-	return math.Abs(left-right) <= scale*1e-12
 }

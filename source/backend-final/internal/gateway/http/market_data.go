@@ -22,7 +22,7 @@ func (ex *Exchange) handleMarketSnapshot(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusNotFound, APIError{Error: "market not found"})
 	}
-	return c.JSON(http.StatusOK, snapshot)
+	return c.JSON(http.StatusOK, snapshot.Wire())
 }
 
 func (ex *Exchange) handleMarketWebSocket(c echo.Context) error {

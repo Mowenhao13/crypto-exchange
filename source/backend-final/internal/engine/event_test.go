@@ -26,13 +26,13 @@ func TestEventDTOValueSizeBudget(t *testing.T) {
 		unsafe.Sizeof(TradeEvent{}),
 		unsafe.Sizeof(OrderStateEvent{}),
 	)
-	// The envelope carries both union members by value. TradeID adds eight bytes
-	// while preserving pointer-free asynchronous delivery.
-	if size := unsafe.Sizeof(Event{}); size > 272 {
-		t.Fatalf("event envelope is %d bytes, want at most 272", size)
+	// The envelope carries both union members and explicit scale metadata by
+	// value while preserving pointer-free asynchronous delivery.
+	if size := unsafe.Sizeof(Event{}); size > 304 {
+		t.Fatalf("event envelope is %d bytes, want at most 304", size)
 	}
-	if size := unsafe.Sizeof(TradeEvent{}); size > 168 {
-		t.Fatalf("trade event is %d bytes, want at most 168", size)
+	if size := unsafe.Sizeof(TradeEvent{}); size > 184 {
+		t.Fatalf("trade event is %d bytes, want at most 184", size)
 	}
 	if size := unsafe.Sizeof(OrderStateEvent{}); size > 72 {
 		t.Fatalf("order state event is %d bytes, want at most 72", size)
@@ -286,7 +286,7 @@ func TestOrderbookPoolConcurrentEventIsolation(t *testing.T) {
 			defer producers.Done()
 			for i := 0; i < iterations; i++ {
 				id := OrderID(worker*iterations + i + 1)
-				price := float64(100_000 + worker*1_000 + i)
+				price := PriceTicks(100_000 + worker*1_000 + i)
 				order := pool.Acquire(worker, id, 1, 1, true, int64(id))
 				if order == nil {
 					t.Errorf("worker %d exhausted its pool shard", worker)
@@ -350,7 +350,7 @@ func BenchmarkOrderbookEventQueuePool(b *testing.B) {
 		if order == nil {
 			b.Fatal("pool exhausted")
 		}
-		if _, err := ob.PlaceLimitOrder(float64(100_000+i), order); err != nil {
+		if _, err := ob.PlaceLimitOrder(PriceTicks(100_000+i), order); err != nil {
 			b.Fatal(err)
 		}
 		if err := ob.CancelOrderByID(id); err != nil {

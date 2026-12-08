@@ -61,9 +61,9 @@ type Command struct {
 	Kind      CommandKind
 	OrderType BenchmarkOrderType
 	Bid       bool
-	Price     float64
-	Size      float64
-	NewSize   float64
+	Price     engine.PriceTicks
+	Size      engine.QtyLots
+	NewSize   engine.QtyLots
 	Timestamp int64
 }
 
@@ -93,10 +93,10 @@ func ExchangeCoreMix() CommandMix {
 type GeneratorConfig struct {
 	Plan         DataPlan
 	Seed         int64
-	PriceStart   float64
-	PriceRange   float64
-	StableDepth  float64
-	LifecycleGap float64
+	PriceStart   engine.PriceTicks
+	PriceRange   int
+	StableDepth  int
+	LifecycleGap engine.PriceTicks
 	Mix          CommandMix
 }
 
@@ -134,8 +134,8 @@ type generatedOrder struct {
 	userID      int64
 	symbol      int
 	bid         bool
-	price       float64
-	size        float64
+	price       engine.PriceTicks
+	size        engine.QtyLots
 	activeIndex int
 	active      bool
 }
@@ -211,22 +211,22 @@ func (g *workloadGenerator) newPrefillOrder(symbol int, stable bool) Command {
 	g.sequence++
 	g.nextOrderID++
 	bid := g.rng.Intn(2) == 0
-	mid := g.cfg.PriceStart + float64(symbol%1000)
-	var price float64
+	mid := g.cfg.PriceStart + engine.PriceTicks(symbol%1000)
+	var price engine.PriceTicks
 	if stable {
 		if bid {
-			price = mid - 1 - float64(g.rng.Intn(int(g.cfg.StableDepth)+1))
+			price = mid - 1 - engine.PriceTicks(g.rng.Intn(g.cfg.StableDepth+1))
 		} else {
-			price = mid + 1 + float64(g.rng.Intn(int(g.cfg.StableDepth)+1))
+			price = mid + 1 + engine.PriceTicks(g.rng.Intn(g.cfg.StableDepth+1))
 		}
 	} else {
 		if bid {
-			price = mid - g.cfg.LifecycleGap - float64(g.rng.Intn(int(g.cfg.PriceRange)))
+			price = mid - g.cfg.LifecycleGap - engine.PriceTicks(g.rng.Intn(g.cfg.PriceRange))
 		} else {
-			price = mid + g.cfg.LifecycleGap + float64(g.rng.Intn(int(g.cfg.PriceRange)))
+			price = mid + g.cfg.LifecycleGap + engine.PriceTicks(g.rng.Intn(g.cfg.PriceRange))
 		}
 	}
-	size := float64(1 + g.rng.Intn(36))
+	size := engine.QtyLots(1 + g.rng.Intn(36))
 	g.stats.GTC++
 
 	return Command{
@@ -277,8 +277,8 @@ func (g *workloadGenerator) newInstantOrder(fokBudget bool) Command {
 	g.nextOrderID++
 	symbol := g.pickSymbol()
 	bid := g.rng.Intn(2) == 0
-	mid := g.cfg.PriceStart + float64(symbol%1000)
-	size := float64(1 + g.rng.Intn(36))
+	mid := g.cfg.PriceStart + engine.PriceTicks(symbol%1000)
+	size := engine.QtyLots(1 + g.rng.Intn(36))
 	orderType := BenchmarkIOC
 	price := mid + 10
 	if !bid {
@@ -310,7 +310,7 @@ func (g *workloadGenerator) avalancheCommand() Command {
 	g.nextOrderID++
 	symbol := g.pickSymbol()
 	bid := g.rng.Intn(2) == 0
-	mid := g.cfg.PriceStart + float64(symbol%1000)
+	mid := g.cfg.PriceStart + engine.PriceTicks(symbol%1000)
 	price := mid + 100
 	if !bid {
 		price = mid - 100
@@ -326,7 +326,7 @@ func (g *workloadGenerator) avalancheCommand() Command {
 		OrderType: BenchmarkIOC,
 		Bid:       bid,
 		Price:     price,
-		Size:      float64(100 + g.rng.Intn(901)),
+		Size:      engine.QtyLots(100 + g.rng.Intn(901)),
 		Timestamp: int64(g.sequence),
 	}
 }
@@ -355,11 +355,11 @@ func (g *workloadGenerator) moveCommand() Command {
 		return g.newLifecycleOrder()
 	}
 	g.sequence++
-	mid := g.cfg.PriceStart + float64(order.symbol%1000)
+	mid := g.cfg.PriceStart + engine.PriceTicks(order.symbol%1000)
 	if order.bid {
-		order.price = mid - g.cfg.LifecycleGap - float64(g.rng.Intn(int(g.cfg.PriceRange)))
+		order.price = mid - g.cfg.LifecycleGap - engine.PriceTicks(g.rng.Intn(g.cfg.PriceRange))
 	} else {
-		order.price = mid + g.cfg.LifecycleGap + float64(g.rng.Intn(int(g.cfg.PriceRange)))
+		order.price = mid + g.cfg.LifecycleGap + engine.PriceTicks(g.rng.Intn(g.cfg.PriceRange))
 	}
 	g.stats.Move++
 	return Command{
@@ -383,7 +383,7 @@ func (g *workloadGenerator) reduceCommand() Command {
 	}
 	g.sequence++
 	reduceBy := 1 + g.rng.Intn(maxInt(1, int(order.size)-1))
-	if float64(reduceBy) >= order.size {
+	if engine.QtyLots(reduceBy) >= order.size {
 		reduceBy = int(order.size) - 1
 	}
 	if reduceBy < 1 {
@@ -399,7 +399,7 @@ func (g *workloadGenerator) reduceCommand() Command {
 			Timestamp: int64(g.sequence),
 		}
 	}
-	order.size -= float64(reduceBy)
+	order.size -= engine.QtyLots(reduceBy)
 	g.stats.Reduce++
 	return Command{
 		Seq:       g.sequence,
@@ -409,7 +409,7 @@ func (g *workloadGenerator) reduceCommand() Command {
 		Kind:      CommandReduce,
 		Bid:       order.bid,
 		Price:     order.price,
-		Size:      float64(reduceBy),
+		Size:      engine.QtyLots(reduceBy),
 		NewSize:   order.size,
 		Timestamp: int64(g.sequence),
 	}

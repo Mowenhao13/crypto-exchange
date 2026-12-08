@@ -1,0 +1,26 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkOrderbookPriceLevelIndex/levels-100-32         	 1316565	       906.4 ns/op	     127 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-100-32         	 1284500	       911.1 ns/op	     127 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-100-32         	 1319630	       921.8 ns/op	     127 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-1000-32        	 1206650	       951.1 ns/op	     115 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-1000-32        	 1230733	       966.0 ns/op	     115 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-1000-32        	 1255365	       946.7 ns/op	     115 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-10000-32       	 1000000	      1086 ns/op	     113 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-10000-32       	 1000000	      1094 ns/op	     113 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-10000-32       	 1000000	      1089 ns/op	     113 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-65536-32       	  991880	      1249 ns/op	     120 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-65536-32       	  963583	      1299 ns/op	     120 B/op	       1 allocs/op
+BenchmarkOrderbookPriceLevelIndex/levels-65536-32       	  971821	      1225 ns/op	     120 B/op	       1 allocs/op
+BenchmarkOrderbookMarketMatchPool-32                    	 3568197	       345.1 ns/op	     176 B/op	       1 allocs/op
+BenchmarkOrderbookMarketMatchPool-32                    	 3457796	       343.1 ns/op	     176 B/op	       1 allocs/op
+BenchmarkOrderbookMarketMatchPool-32                    	 3460952	       347.3 ns/op	     176 B/op	       1 allocs/op
+BenchmarkOrderbookTerminalIncomingPool-32               	11253937	       106.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkOrderbookTerminalIncomingPool-32               	10946839	       109.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkOrderbookTerminalIncomingPool-32               	11173946	       107.9 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	29.372s

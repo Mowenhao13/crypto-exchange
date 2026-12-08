@@ -1,0 +1,73 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+=== RUN   TestAPIKeyDAOAndFrozenUserStatus
+--- PASS: TestAPIKeyDAOAndFrozenUserStatus (1.84s)
+=== RUN   TestFundingStateMachinePersistsAndIsIdempotentInMySQL
+--- PASS: TestFundingStateMachinePersistsAndIsIdempotentInMySQL (0.78s)
+=== RUN   TestConcurrentFundingIdempotencyInMySQL
+--- PASS: TestConcurrentFundingIdempotencyInMySQL (0.76s)
+=== RUN   TestUserAndAccountDAOs
+--- PASS: TestUserAndAccountDAOs (0.57s)
+=== RUN   TestDemoWalletsCanOwnPersistentAccounts
+--- PASS: TestDemoWalletsCanOwnPersistentAccounts (0.34s)
+=== RUN   TestConcurrentReservationsNeverOverdrawInMySQL
+    integration_test.go:195: reservation 30 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 24 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 0 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 12 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 20 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 23 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 13 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 16 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 22 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 25 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 28 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 14 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 18 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 26 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 47 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 1 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 31 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 43 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 35 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 21 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 46 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 45 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 44 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 38 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 11 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 39 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 42 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 29 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 19 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 33 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 10 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 36 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 48 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 41 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 27 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 4 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 32 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 37 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 40 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 34 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 17 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 15 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 3 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 7 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 8 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 6 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:195: reservation 5 failed: Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction
+    integration_test.go:202: expected 25 successful reservations, got 3
+--- FAIL: TestConcurrentReservationsNeverOverdrawInMySQL (0.63s)
+=== RUN   TestSettleTradeIsAtomicAndIdempotentInMySQL
+--- PASS: TestSettleTradeIsAtomicAndIdempotentInMySQL (0.64s)
+=== RUN   TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields
+    integration_test.go:357: Error 1364 (HY000): Field 'price_ticks' doesn't have a default value
+--- FAIL: TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields (0.38s)
+=== RUN   TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery
+    integration_test.go:461: delivery 1: invalid trade event: scale metadata is invalid
+--- FAIL: TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery (0.37s)
+FAIL
+FAIL	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	6.319s
+FAIL

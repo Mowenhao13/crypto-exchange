@@ -349,10 +349,23 @@ func TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields(t *testing.T) {
 			price,
 			qty,
 			quote_qty,
+			price_ticks,
+			qty_lots,
+			quote_units,
+			price_scale,
+			qty_scale,
+			quote_scale,
+			scale_version,
 			created_at
 		) VALUES
-			(7, 9001, 8001, 'BTCUSDT', 'BUY', 'TAKER', 100000.125, 0.5, 50000.0625, 1764547200000000),
-			(8, 9001, 8002, 'BTCUSDT', 'SELL', 'MAKER', 100000.125, 0.5, 50000.0625, 1764547200000000)`
+			(7, 9001, 8001, 'BTCUSDT', 'BUY', 'TAKER',
+			 100000.125, 0.5, 50000.0625,
+			 10000012500000, 50000000, 50000062500, 8, 8, 6, 1,
+			 1764547200000000),
+			(8, 9001, 8002, 'BTCUSDT', 'SELL', 'MAKER',
+			 100000.125, 0.5, 50000.0625,
+			 10000012500000, 50000000, 50000062500, 8, 8, 6, 1,
+			 1764547200000000)`
 	if _, err := db.ExecContext(ctx, insertUserTrades); err != nil {
 		t.Fatal(err)
 	}
@@ -361,19 +374,26 @@ func TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields(t *testing.T) {
 	}
 
 	type userTradeRow struct {
-		ID        uint64 `db:"id"`
-		UserID    int64  `db:"user_id"`
-		TradeID   uint64 `db:"trade_id"`
-		OrderID   uint64 `db:"order_id"`
-		Symbol    string `db:"symbol"`
-		Side      string `db:"side"`
-		Role      string `db:"role"`
-		Price     string `db:"price"`
-		Qty       string `db:"qty"`
-		QuoteQty  string `db:"quote_qty"`
-		Fee       string `db:"fee"`
-		FeeAsset  string `db:"fee_asset"`
-		CreatedAt int64  `db:"created_at"`
+		ID           uint64 `db:"id"`
+		UserID       int64  `db:"user_id"`
+		TradeID      uint64 `db:"trade_id"`
+		OrderID      uint64 `db:"order_id"`
+		Symbol       string `db:"symbol"`
+		Side         string `db:"side"`
+		Role         string `db:"role"`
+		Price        string `db:"price"`
+		Qty          string `db:"qty"`
+		QuoteQty     string `db:"quote_qty"`
+		PriceTicks   int64  `db:"price_ticks"`
+		QtyLots      int64  `db:"qty_lots"`
+		QuoteUnits   string `db:"quote_units"`
+		PriceScale   uint8  `db:"price_scale"`
+		QtyScale     uint8  `db:"qty_scale"`
+		QuoteScale   uint8  `db:"quote_scale"`
+		ScaleVersion uint32 `db:"scale_version"`
+		Fee          string `db:"fee"`
+		FeeAsset     string `db:"fee_asset"`
+		CreatedAt    int64  `db:"created_at"`
 	}
 	var rows []userTradeRow
 	if err := db.SelectContext(ctx, &rows, `
@@ -388,6 +408,13 @@ func TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields(t *testing.T) {
 			price,
 			qty,
 			quote_qty,
+			price_ticks,
+			qty_lots,
+			quote_units,
+			price_scale,
+			qty_scale,
+			quote_scale,
+			scale_version,
 			fee,
 			fee_asset,
 			created_at
@@ -405,6 +432,14 @@ func TestUserTradesSchemaSupportsOrderLookupAndReservesFeeFields(t *testing.T) {
 	row := rows[0]
 	if row.TradeID != 9001 || row.Side != "BUY" || row.Role != "TAKER" {
 		t.Fatalf("unexpected trade identity: %+v", row)
+	}
+	if row.PriceTicks != 10_000_012_500_000 ||
+		row.QtyLots != 50_000_000 ||
+		row.PriceScale != 8 ||
+		row.QtyScale != 8 ||
+		row.QuoteScale != 6 ||
+		row.ScaleVersion != 1 {
+		t.Fatalf("unexpected fixed-point columns: %+v", row)
 	}
 	if row.Fee != "0.000000000000000000" || row.FeeAsset != "" {
 		t.Fatalf("fee fields were not initialized for zero-fee mode: %+v", row)
@@ -449,6 +484,13 @@ func TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery(t *testing.T) {
 		Price:         "100000.12500000",
 		Qty:           "0.50000000",
 		QuoteQty:      "50000.06250000",
+		PriceTicks:    "10000012500000",
+		QtyLots:       "50000000",
+		QuoteUnits:    "50000062500",
+		PriceScale:    8,
+		QtyScale:      8,
+		QuoteScale:    6,
+		ScaleVersion:  1,
 		MakerUserID:   7,
 		MakerOrderID:  8001,
 		TakerUserID:   8,
@@ -466,6 +508,9 @@ func TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery(t *testing.T) {
 	}
 	conflicting := event
 	conflicting.Price = "100001.00000000"
+	conflicting.QuoteQty = "50000.500000"
+	conflicting.PriceTicks = "10000100000000"
+	conflicting.QuoteUnits = "50000500000"
 	if err := handler.HandleBatch(ctx, []trade.Event{conflicting}); !errors.Is(err, trade.ErrIdempotencyConflict) {
 		t.Fatalf("conflicting delivery error = %v", err)
 	}

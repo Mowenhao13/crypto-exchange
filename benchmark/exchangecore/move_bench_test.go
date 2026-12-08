@@ -126,7 +126,7 @@ func newMoveBenchmarkWorkload(tb testing.TB, scale moveBenchmarkScale) Workload 
 
 	config := DefaultGeneratorConfig(plan, 23)
 	config.PriceStart = 1_000_000
-	config.PriceRange = float64(scale.priceRange)
+	config.PriceRange = scale.priceRange
 	config.Mix = CommandMix{Move: 1}
 	workload, err := GenerateWorkload(config)
 	if err != nil {

@@ -63,11 +63,16 @@ func (m *Manager) captureConsistent() (Snapshot, error) {
 	if m.Now != nil {
 		now = m.Now
 	}
+	rules := m.Book.MarketRules()
 	return Snapshot{
-		Market:    m.Market,
-		WALIndex:  walIndex,
-		Timestamp: now().UnixNano(),
-		Book:      m.Book.Snapshot(),
+		Market:       m.Market,
+		PriceScale:   rules.PriceScale,
+		QtyScale:     rules.QtyScale,
+		QuoteScale:   rules.QuoteScale,
+		ScaleVersion: rules.ScaleVersion,
+		WALIndex:     walIndex,
+		Timestamp:    now().UnixNano(),
+		Book:         m.Book.Snapshot(),
 	}, nil
 }
 
@@ -137,6 +142,17 @@ func Recover(
 	}
 	if snapshot.WALIndex == math.MaxUint64 {
 		return Snapshot{}, false, fmt.Errorf("snapshot: WAL index exhausted")
+	}
+	if err := book.SetMarketRules(engine.MarketRules{
+		PriceScale:   snapshot.PriceScale,
+		QtyScale:     snapshot.QtyScale,
+		QuoteScale:   snapshot.QuoteScale,
+		PriceTick:    1,
+		BaseLotSize:  1,
+		QuoteStep:    1,
+		ScaleVersion: snapshot.ScaleVersion,
+	}); err != nil {
+		return Snapshot{}, false, fmt.Errorf("snapshot: set market rules: %w", err)
 	}
 	if err := book.Restore(snapshot.Book); err != nil {
 		return Snapshot{}, false, fmt.Errorf("snapshot: restore orderbook: %w", err)

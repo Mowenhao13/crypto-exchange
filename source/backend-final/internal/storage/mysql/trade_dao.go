@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade"
 	"github.com/jmoiron/sqlx"
 )
@@ -24,7 +26,14 @@ const insertUserTradesPrefix = `
 		quote_qty,
 		fee,
 		fee_asset,
-		created_at
+		created_at,
+		price_ticks,
+		qty_lots,
+		quote_units,
+		price_scale,
+		qty_scale,
+		quote_scale,
+		scale_version
 	) VALUES `
 
 const insertUserTradesSuffix = `
@@ -37,18 +46,22 @@ type ShardedTradeDAO struct {
 }
 
 type storedUserTrade struct {
-	UserID    int64  `db:"user_id"`
-	TradeID   uint64 `db:"trade_id"`
-	OrderID   uint64 `db:"order_id"`
-	Symbol    string `db:"symbol"`
-	Side      string `db:"side"`
-	Role      string `db:"role"`
-	Price     string `db:"price"`
-	Qty       string `db:"qty"`
-	QuoteQty  string `db:"quote_qty"`
-	Fee       string `db:"fee"`
-	FeeAsset  string `db:"fee_asset"`
-	CreatedAt int64  `db:"created_at"`
+	UserID       int64  `db:"user_id"`
+	TradeID      uint64 `db:"trade_id"`
+	OrderID      uint64 `db:"order_id"`
+	Symbol       string `db:"symbol"`
+	Side         string `db:"side"`
+	Role         string `db:"role"`
+	PriceTicks   int64  `db:"price_ticks"`
+	QtyLots      int64  `db:"qty_lots"`
+	QuoteUnits   string `db:"quote_units"`
+	PriceScale   uint8  `db:"price_scale"`
+	QtyScale     uint8  `db:"qty_scale"`
+	QuoteScale   uint8  `db:"quote_scale"`
+	ScaleVersion uint32 `db:"scale_version"`
+	FeeUnits     string `db:"fee"`
+	FeeAsset     string `db:"fee_asset"`
+	CreatedAt    int64  `db:"created_at"`
 }
 
 type TradeRoleCounts struct {
@@ -115,9 +128,9 @@ func (d *ShardedTradeDAO) InsertUserTrades(ctx context.Context, tradesIn []trade
 	for _, index := range indexes {
 		shardTrades := grouped[index]
 		placeholders := make([]string, len(shardTrades))
-		values := make([]any, 0, len(shardTrades)*12)
+		values := make([]any, 0, len(shardTrades)*19)
 		for i, userTrade := range shardTrades {
-			placeholders[i] = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+			placeholders[i] = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 			values = append(values,
 				userTrade.UserID,
 				userTrade.TradeID,
@@ -125,12 +138,19 @@ func (d *ShardedTradeDAO) InsertUserTrades(ctx context.Context, tradesIn []trade
 				userTrade.Symbol,
 				userTrade.Side,
 				userTrade.Role,
-				userTrade.Price,
-				userTrade.Qty,
-				userTrade.QuoteQty,
-				userTrade.Fee,
+				fixedpoint.FormatInt64(int64(userTrade.PriceTicks), userTrade.PriceScale),
+				fixedpoint.FormatInt64(int64(userTrade.QtyLots), userTrade.QtyScale),
+				fixedpoint.FormatInt64(int64(userTrade.QuoteUnits), userTrade.QuoteScale),
+				userTrade.FeeUnits,
 				userTrade.FeeAsset,
 				userTrade.CreatedAt,
+				int64(userTrade.PriceTicks),
+				int64(userTrade.QtyLots),
+				strconv.FormatInt(int64(userTrade.QuoteUnits), 10),
+				userTrade.PriceScale,
+				userTrade.QtyScale,
+				userTrade.QuoteScale,
+				userTrade.ScaleVersion,
 			)
 		}
 		query := insertUserTradesPrefix + strings.Join(placeholders, ",") + insertUserTradesSuffix
@@ -224,12 +244,16 @@ func verifyStoredUserTrades(
 			symbol,
 			side,
 			role,
-			price,
-			qty,
-			quote_qty,
 			fee,
 			fee_asset,
-			created_at
+			created_at,
+			price_ticks,
+			qty_lots,
+			quote_units,
+			price_scale,
+			qty_scale,
+			quote_scale,
+			scale_version
 		FROM user_trades
 		WHERE (user_id, order_id) IN (` + strings.Join(placeholders, ",") + `)
 		FOR UPDATE`
@@ -271,10 +295,14 @@ func matchesStoredUserTrade(row storedUserTrade, expected trade.UserTrade) bool 
 	return row.Symbol == expected.Symbol &&
 		row.Side == string(expected.Side) &&
 		row.Role == string(expected.Role) &&
-		decimalEqual(row.Price, expected.Price) &&
-		decimalEqual(row.Qty, expected.Qty) &&
-		decimalEqual(row.QuoteQty, expected.QuoteQty) &&
-		decimalEqual(row.Fee, expected.Fee) &&
+		row.PriceTicks == int64(expected.PriceTicks) &&
+		row.QtyLots == int64(expected.QtyLots) &&
+		decimalEqual(row.QuoteUnits, strconv.FormatInt(int64(expected.QuoteUnits), 10)) &&
+		row.PriceScale == expected.PriceScale &&
+		row.QtyScale == expected.QtyScale &&
+		row.QuoteScale == expected.QuoteScale &&
+		row.ScaleVersion == expected.ScaleVersion &&
+		decimalEqual(row.FeeUnits, expected.FeeUnits) &&
 		row.FeeAsset == expected.FeeAsset &&
 		row.CreatedAt == expected.CreatedAt
 }

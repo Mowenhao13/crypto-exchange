@@ -26,7 +26,7 @@ func TestOrderbookPoolReusesTerminalIncomingOrders(t *testing.T) {
 		t.Fatalf("fully filled orders were not returned to the pool: %v", err)
 	}
 	for id := OrderID(3); id <= 4; id++ {
-		if _, err := book.PlaceLimitOrderSpec(float64(100+id), OrderSpec{
+		if _, err := book.PlaceLimitOrderSpec(PriceTicks(100+id), OrderSpec{
 			ID:        id,
 			UserID:    1,
 			Size:      1,
@@ -60,7 +60,7 @@ func TestOrderbookPoolReleasesFilledMakers(t *testing.T) {
 	}
 
 	for id := OrderID(3); id <= 4; id++ {
-		if _, err := book.PlaceLimitOrderSpec(float64(100+id), OrderSpec{
+		if _, err := book.PlaceLimitOrderSpec(PriceTicks(100+id), OrderSpec{
 			ID:        id,
 			UserID:    1,
 			Size:      1,
@@ -443,7 +443,7 @@ func TestManagedPoolReleasesDoNotMutatePublishedEvents(t *testing.T) {
 	}
 
 	for id := OrderID(3); id <= 4; id++ {
-		if _, err := book.PlaceLimitOrderSpec(float64(100+id), OrderSpec{
+		if _, err := book.PlaceLimitOrderSpec(PriceTicks(100+id), OrderSpec{
 			ID:        id,
 			UserID:    1,
 			Size:      1,
@@ -494,7 +494,7 @@ func benchmarkOrderbookMarketMatch(b *testing.B, pooled bool) {
 	if _, err := book.PlaceLimitOrderSpec(100, OrderSpec{
 		ID:        1,
 		UserID:    1,
-		Size:      float64(b.N),
+		Size:      QtyLots(b.N),
 		Bid:       false,
 		Timestamp: 1,
 	}); err != nil {

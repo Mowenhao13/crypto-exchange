@@ -6,7 +6,7 @@ func TestPriceBTreeInsertAndFind(t *testing.T) {
 	pool := priceNodePool{capacity: 8}
 	limits := newLimitArena()
 	tree := priceTree{bestIdx: invalidIdx}
-	for _, price := range []float64{10_000, 9_000, 11_000} {
+	for _, price := range []PriceTicks{10_000, 9_000, 11_000} {
 		limitIdx := limits.acquire(price)
 		tree.insert(&pool, &limits, limitIdx)
 		if got := tree.find(price); got != limitIdx {
@@ -14,7 +14,7 @@ func TestPriceBTreeInsertAndFind(t *testing.T) {
 		}
 	}
 
-	var prices []float64
+	var prices []PriceTicks
 	tree.walkUntil(&limits, func(_ uint32, limit *Limit) bool {
 		prices = append(prices, limit.Price)
 		return true
@@ -40,17 +40,17 @@ func TestPriceBTreeLargeOrderedLifecycle(t *testing.T) {
 			const keyCount = 4_096
 
 			for price := 1; price <= keyCount; price++ {
-				tree.insert(&pool, &limits, limits.acquire(float64(price)))
+				tree.insert(&pool, &limits, limits.acquire(PriceTicks(price)))
 				if price%257 == 0 {
 					verifyStandalonePriceTree(t, &tree, &limits, price)
 				}
 			}
 			// Overwriting an existing price key must keep level count unchanged.
-			tree.insert(&pool, &limits, limits.acquire(float64(128)))
+			tree.insert(&pool, &limits, limits.acquire(PriceTicks(128)))
 			verifyStandalonePriceTree(t, &tree, &limits, keyCount)
 
 			for price := 1; price <= keyCount; price++ {
-				removed, ok := tree.remove(&pool, &limits, float64(price))
+				removed, ok := tree.remove(&pool, &limits, PriceTicks(price))
 				if !ok || removed == invalidIdx {
 					t.Fatalf("remove(%d) failed", price)
 				}
@@ -65,7 +65,7 @@ func TestPriceBTreeLargeOrderedLifecycle(t *testing.T) {
 
 			// Verify releaseAll resets level count to 0.
 			for price := 1; price <= 64; price++ {
-				tree.insert(&pool, &limits, limits.acquire(float64(price)))
+				tree.insert(&pool, &limits, limits.acquire(PriceTicks(price)))
 			}
 			verifyStandalonePriceTree(t, &tree, &limits, 64)
 			tree.releaseAll(&pool)
@@ -80,7 +80,7 @@ func verifyStandalonePriceTree(t *testing.T, tree *priceTree, limits *limitArena
 	t.Helper()
 
 	count := 0
-	var previous float64
+	var previous PriceTicks
 	var bestIdx uint32 = invalidIdx
 	tree.walkUntil(limits, func(limitIdx uint32, limit *Limit) bool {
 		if bestIdx == invalidIdx {

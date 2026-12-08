@@ -1,0 +1,38 @@
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/exchange	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/mebenchadapter	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/migrate	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/poolbench	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/sequencerbench	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/snapshotter	1.091s
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/soakload	[no test files]
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/tradereconcile	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account	1.037s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/architecture	1.381s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth	9.724s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing	1.051s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody	1.025s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine	3.523s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter	1.081s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream	1.044s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint	1.035s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding	1.040s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	64.501s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata	1.535s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka	1.117s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability	1.102s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command	1.167s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock	1.039s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest	1.114s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox	1.196s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/snapshot	1.144s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal	1.585s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata	1.062s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/binance	1.044s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc	1.991s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc	1.448s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer	1.221s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/simulator	1.110s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse	1.045s
+?   	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	[no test files]
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade	1.042s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user	10.819s

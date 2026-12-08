@@ -210,7 +210,7 @@ func (a *limitArena) slot(idx uint32) *Limit {
 	return &a.chunks[chunk][offset]
 }
 
-func (a *limitArena) acquire(price float64) uint32 {
+func (a *limitArena) acquire(price PriceTicks) uint32 {
 	if a.freeHead == invalidIdx && !a.grow() {
 		panic("engine: limit arena exhausted")
 	}

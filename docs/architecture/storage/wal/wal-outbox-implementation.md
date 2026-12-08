@@ -101,7 +101,8 @@ The command codec contains:
 - command kind: limit, market, or cancel
 - market
 - order ID and user ID
-- size and limit price
+- `qty_lots`, `price_ticks`, and protection price ticks
+- `price_scale`, `qty_scale`, `quote_scale`, and `scale_version`
 - side
 - ingress timestamp
 
@@ -137,7 +138,8 @@ The outbox encodes `engine.Event` as a compact binary payload:
 
 - event sequence, market, and kind
 - detached order snapshots
-- trade price, size, aggressor side, and timestamps
+- scale metadata
+- trade price ticks, quantity lots, quote units, aggressor side, and timestamps
 
 Events are appended with the same WAL durability and CRC guarantees as
 commands.

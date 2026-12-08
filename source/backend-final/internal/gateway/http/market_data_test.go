@@ -36,24 +36,26 @@ func TestExchangeRoutesMatchingEventsToMarketData(t *testing.T) {
 
 	waitFor(t, func() bool {
 		snapshot, ok := ex.marketData.Snapshot(string(MarketETH), 10)
-		return ok && len(snapshot.Bids) == 1 && snapshot.Bids[0].Price == 9000
+		return ok && len(snapshot.Bids) == 1 && snapshot.Bids[0].Price == 900_000_000_000
 	})
 
 	response = performRequest(e, http.MethodGet, "/market/ETH/snapshot?depth=10", "")
 	if response.Code != http.StatusOK {
 		t.Fatalf("snapshot status %d body %s", response.Code, response.Body.String())
 	}
-	var snapshot marketdata.Snapshot
+	var snapshot marketdata.WireSnapshot
 	if err := json.NewDecoder(response.Body).Decode(&snapshot); err != nil {
 		t.Fatal(err)
 	}
 	if snapshot.Market != string(MarketETH) {
 		t.Fatalf("market = %q", snapshot.Market)
 	}
-	if len(snapshot.Bids) != 1 || snapshot.Bids[0].Price != 9000 || snapshot.Bids[0].Quantity != 2 {
+	if len(snapshot.Bids) != 1 ||
+		snapshot.Bids[0].Price != "9000.00000000" ||
+		snapshot.Bids[0].Quantity != "2.00000000" {
 		t.Fatalf("unexpected snapshot bids: %+v", snapshot.Bids)
 	}
-	if snapshot.Ticker.BestBid != 9000 {
+	if snapshot.Ticker.BestBid != "9000.00000000" {
 		t.Fatalf("best bid = %v", snapshot.Ticker.BestBid)
 	}
 }

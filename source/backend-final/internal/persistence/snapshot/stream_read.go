@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"math"
 	"os"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
@@ -30,21 +29,21 @@ type snapshotPrefix struct {
 }
 
 func inspectSnapshotPrefix(src io.Reader) (snapshotPrefix, error) {
-	var headerRaw [snapshotHeaderSizeV3]byte
+	var headerRaw [snapshotHeaderSizeV4]byte
 	if _, err := io.ReadFull(src, headerRaw[:]); err != nil {
-		return snapshotPrefix{}, fmt.Errorf("%w: V3 header: %v", ErrInvalidStream, err)
+		return snapshotPrefix{}, fmt.Errorf("%w: V4 header: %v", ErrInvalidStream, err)
 	}
 	if binary.LittleEndian.Uint32(headerRaw[0:4]) != snapshotMagic {
 		return snapshotPrefix{}, fmt.Errorf("%w: snapshot magic mismatch", ErrInvalidStream)
 	}
-	if binary.LittleEndian.Uint16(headerRaw[4:6]) != snapshotVersionV3 {
+	if binary.LittleEndian.Uint16(headerRaw[4:6]) != snapshotVersionV4 {
 		return snapshotPrefix{}, fmt.Errorf("%w: unsupported snapshot version", ErrInvalidStream)
 	}
-	if binary.LittleEndian.Uint16(headerRaw[6:8]) != snapshotHeaderSizeV3 {
-		return snapshotPrefix{}, fmt.Errorf("%w: V3 header size mismatch", ErrInvalidStream)
+	if binary.LittleEndian.Uint16(headerRaw[6:8]) != snapshotHeaderSizeV4 {
+		return snapshotPrefix{}, fmt.Errorf("%w: V4 header size mismatch", ErrInvalidStream)
 	}
 	if binary.LittleEndian.Uint16(headerRaw[8:10]) != 0 {
-		return snapshotPrefix{}, fmt.Errorf("%w: unsupported V3 flags", ErrInvalidStream)
+		return snapshotPrefix{}, fmt.Errorf("%w: unsupported V4 flags", ErrInvalidStream)
 	}
 	marketLen := int(binary.LittleEndian.Uint16(headerRaw[10:12]))
 	if marketLen == 0 {
@@ -52,29 +51,33 @@ func inspectSnapshotPrefix(src io.Reader) (snapshotPrefix, error) {
 	}
 	market := make([]byte, marketLen)
 	if _, err := io.ReadFull(src, market); err != nil {
-		return snapshotPrefix{}, fmt.Errorf("%w: V3 market: %v", ErrInvalidStream, err)
+		return snapshotPrefix{}, fmt.Errorf("%w: V4 market: %v", ErrInvalidStream, err)
 	}
-	headerCRC := crc32.Update(0, crc32.IEEETable, headerRaw[:36])
+	headerCRC := crc32.Update(0, crc32.IEEETable, headerRaw[:44])
 	headerCRC = crc32.Update(headerCRC, crc32.IEEETable, market)
-	if binary.LittleEndian.Uint32(headerRaw[36:40]) != headerCRC {
-		return snapshotPrefix{}, fmt.Errorf("%w: V3 header checksum mismatch", ErrInvalidStream)
+	if binary.LittleEndian.Uint32(headerRaw[44:48]) != headerCRC {
+		return snapshotPrefix{}, fmt.Errorf("%w: V4 header checksum mismatch", ErrInvalidStream)
 	}
 	raw := make([]byte, 0, len(headerRaw)+len(market))
 	raw = append(raw, headerRaw[:]...)
 	raw = append(raw, market...)
 	return snapshotPrefix{
 		header: Header{
-			Version:        snapshotVersionV3,
+			Version:        snapshotVersionV4,
 			Market:         string(market),
-			WALIndex:       binary.LittleEndian.Uint64(headerRaw[12:20]),
-			Timestamp:      int64(binary.LittleEndian.Uint64(headerRaw[20:28])),
-			OrderCountHint: binary.LittleEndian.Uint64(headerRaw[28:36]),
+			PriceScale:     headerRaw[12],
+			QtyScale:       headerRaw[13],
+			QuoteScale:     headerRaw[14],
+			ScaleVersion:   binary.LittleEndian.Uint32(headerRaw[16:20]),
+			WALIndex:       binary.LittleEndian.Uint64(headerRaw[20:28]),
+			Timestamp:      int64(binary.LittleEndian.Uint64(headerRaw[28:36])),
+			OrderCountHint: binary.LittleEndian.Uint64(headerRaw[36:44]),
 		},
 		raw: raw,
 	}, nil
 }
 
-type v3ChunkReader struct {
+type v4ChunkReader struct {
 	src       io.Reader
 	maxChunk  int
 	buf       []byte
@@ -85,13 +88,13 @@ type v3ChunkReader struct {
 	payload   int64
 }
 
-func newV3ChunkReader(
+func newV4ChunkReader(
 	src io.Reader,
 	maxChunk int,
 	seed []byte,
 	scratch *[]byte,
-) *v3ChunkReader {
-	return &v3ChunkReader{
+) *v4ChunkReader {
+	return &v4ChunkReader{
 		src:       src,
 		maxChunk:  maxChunk,
 		streamCRC: crc32.Update(0, crc32.IEEETable, seed),
@@ -99,10 +102,10 @@ func newV3ChunkReader(
 	}
 }
 
-func (r *v3ChunkReader) nextChunk() error {
+func (r *v4ChunkReader) nextChunk() error {
 	var length [4]byte
 	if _, err := io.ReadFull(r.src, length[:]); err != nil {
-		return fmt.Errorf("%w: V3 chunk length: %v", ErrInvalidStream, err)
+		return fmt.Errorf("%w: V4 chunk length: %v", ErrInvalidStream, err)
 	}
 	chunkLen := int(binary.LittleEndian.Uint32(length[:]))
 	if chunkLen == 0 {
@@ -110,23 +113,23 @@ func (r *v3ChunkReader) nextChunk() error {
 		return nil
 	}
 	if chunkLen < 2 || chunkLen > r.maxChunk {
-		return fmt.Errorf("%w: V3 chunk length %d", ErrInvalidStream, chunkLen)
+		return fmt.Errorf("%w: V4 chunk length %d", ErrInvalidStream, chunkLen)
 	}
 	r.ensureBuffer(chunkLen + 8)
 	copy(r.buf[0:4], length[:])
 	if _, err := io.ReadFull(r.src, r.buf[4:chunkLen+8]); err != nil {
-		return fmt.Errorf("%w: V3 chunk body: %v", ErrInvalidStream, err)
+		return fmt.Errorf("%w: V4 chunk body: %v", ErrInvalidStream, err)
 	}
 	chunkCRC := crc32.Update(0, crc32.IEEETable, length[:])
 	chunkCRC = crc32.Update(chunkCRC, crc32.IEEETable, r.buf[4:4+chunkLen])
 	if chunkCRC != binary.LittleEndian.Uint32(r.buf[4+chunkLen:8+chunkLen]) {
-		return fmt.Errorf("%w: V3 chunk checksum mismatch", ErrInvalidStream)
+		return fmt.Errorf("%w: V4 chunk checksum mismatch", ErrInvalidStream)
 	}
 	r.remaining = chunkLen
 	return nil
 }
 
-func (r *v3ChunkReader) ensureBuffer(size int) {
+func (r *v4ChunkReader) ensureBuffer(size int) {
 	if r.scratch != nil && cap(*r.scratch) >= size {
 		r.buf = (*r.scratch)[:size]
 		return
@@ -137,7 +140,7 @@ func (r *v3ChunkReader) ensureBuffer(size int) {
 	}
 }
 
-func (r *v3ChunkReader) Read(p []byte) (int, error) {
+func (r *v4ChunkReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
@@ -172,7 +175,7 @@ func readFullAllowEOF(r io.Reader, dst []byte) (bool, error) {
 	return false, nil
 }
 
-func parseLevelRecord(encoded []byte) (bool, float64, float64, int, error) {
+func parseLevelRecord(encoded []byte) (bool, engine.PriceTicks, engine.QtyLots, int, error) {
 	if len(encoded) != levelHeaderSize {
 		return false, 0, 0, 0, fmt.Errorf("%w: level size", ErrInvalidStream)
 	}
@@ -180,8 +183,8 @@ func parseLevelRecord(encoded []byte) (bool, float64, float64, int, error) {
 	if side > 1 {
 		return false, 0, 0, 0, fmt.Errorf("%w: level side %d", ErrInvalidStream, side)
 	}
-	price := math.Float64frombits(binary.LittleEndian.Uint64(encoded[1:9]))
-	totalVolume := math.Float64frombits(binary.LittleEndian.Uint64(encoded[9:17]))
+	price := engine.PriceTicks(int64(binary.LittleEndian.Uint64(encoded[1:9])))
+	totalVolume := engine.QtyLots(int64(binary.LittleEndian.Uint64(encoded[9:17])))
 	orderCount := int(binary.LittleEndian.Uint32(encoded[17:21]))
 	return side == 1, price, totalVolume, orderCount, nil
 }
@@ -193,10 +196,10 @@ func decodeOrderRecord(payload []byte) (engine.OrderSnapshot, error) {
 	return engine.OrderSnapshot{
 		ID:                engine.OrderID(binary.LittleEndian.Uint64(payload[0:8])),
 		UserID:            int64(binary.LittleEndian.Uint64(payload[8:16])),
-		Price:             math.Float64frombits(binary.LittleEndian.Uint64(payload[16:24])),
-		Size:              math.Float64frombits(binary.LittleEndian.Uint64(payload[24:32])),
-		OriginalSize:      math.Float64frombits(binary.LittleEndian.Uint64(payload[32:40])),
-		FilledSize:        math.Float64frombits(binary.LittleEndian.Uint64(payload[40:48])),
+		Price:             engine.PriceTicks(int64(binary.LittleEndian.Uint64(payload[16:24]))),
+		Size:              engine.QtyLots(int64(binary.LittleEndian.Uint64(payload[24:32]))),
+		OriginalSize:      engine.QtyLots(int64(binary.LittleEndian.Uint64(payload[32:40]))),
+		FilledSize:        engine.QtyLots(int64(binary.LittleEndian.Uint64(payload[40:48]))),
 		Timestamp:         int64(binary.LittleEndian.Uint64(payload[48:56])),
 		Type:              engine.OrderType(payload[56]),
 		QuantityUnit:      engine.QuantityUnit(payload[57]),
@@ -207,7 +210,7 @@ func decodeOrderRecord(payload []byte) (engine.OrderSnapshot, error) {
 	}, nil
 }
 
-func restoreV3Prefix(
+func restoreV4Prefix(
 	ctx context.Context,
 	prefix snapshotPrefix,
 	rest io.Reader,
@@ -223,11 +226,24 @@ func restoreV3Prefix(
 			expectedMarket,
 		)
 	}
-	headerRaw := prefix.raw[:snapshotHeaderSizeV3]
-	seed := make([]byte, 0, 36+len(prefix.header.Market))
-	seed = append(seed, headerRaw[:36]...)
+	rules := engine.MarketRules{
+		PriceScale:   prefix.header.PriceScale,
+		QtyScale:     prefix.header.QtyScale,
+		QuoteScale:   prefix.header.QuoteScale,
+		PriceTick:    1,
+		BaseLotSize:  1,
+		QuoteStep:    1,
+		ScaleVersion: prefix.header.ScaleVersion,
+	}
+	if err := book.SetMarketRules(rules); err != nil {
+		return 0, err
+	}
+
+	headerRaw := prefix.raw[:snapshotHeaderSizeV4]
+	seed := make([]byte, 0, 44+len(prefix.header.Market))
+	seed = append(seed, headerRaw[:44]...)
 	seed = append(seed, prefix.header.Market...)
-	chunks := newV3ChunkReader(rest, maxStreamChunkSize, seed, scratch)
+	chunks := newV4ChunkReader(rest, maxStreamChunkSize, seed, scratch)
 
 	builder, err := book.BeginRestore(int(prefix.header.OrderCountHint), !options.Validated)
 	if err != nil {
@@ -242,7 +258,7 @@ func restoreV3Prefix(
 	for {
 		eof, err := readFullAllowEOF(chunks, levelRaw[:])
 		if err != nil {
-			return 0, fmt.Errorf("%w: V3 level: %v", ErrInvalidStream, err)
+			return 0, fmt.Errorf("%w: V4 level: %v", ErrInvalidStream, err)
 		}
 		if eof {
 			break
@@ -265,7 +281,7 @@ func restoreV3Prefix(
 				return 0, err
 			}
 			if _, err := io.ReadFull(chunks, orderRaw[:]); err != nil {
-				return 0, fmt.Errorf("%w: V3 order %d: %v", ErrInvalidStream, orderIndex, err)
+				return 0, fmt.Errorf("%w: V4 order %d: %v", ErrInvalidStream, orderIndex, err)
 			}
 			order, err := decodeOrderRecord(orderRaw[:])
 			if err != nil {
@@ -288,20 +304,20 @@ func restoreV3Prefix(
 
 	var trailer [streamTrailerSize]byte
 	if _, err := io.ReadFull(rest, trailer[:]); err != nil {
-		return 0, fmt.Errorf("%w: V3 trailer: %v", ErrInvalidStream, err)
+		return 0, fmt.Errorf("%w: V4 trailer: %v", ErrInvalidStream, err)
 	}
 	if binary.LittleEndian.Uint32(trailer[0:4]) != streamTrailerMagic {
-		return 0, fmt.Errorf("%w: V3 trailer magic mismatch", ErrInvalidStream)
+		return 0, fmt.Errorf("%w: V4 trailer magic mismatch", ErrInvalidStream)
 	}
 	if binary.LittleEndian.Uint64(trailer[4:12]) != askLevels ||
 		binary.LittleEndian.Uint64(trailer[12:20]) != bidLevels ||
 		binary.LittleEndian.Uint64(trailer[20:28]) != orders ||
 		binary.LittleEndian.Uint64(trailer[28:36]) != uint64(chunks.payload) {
-		return 0, fmt.Errorf("%w: V3 trailer counts mismatch", ErrInvalidStream)
+		return 0, fmt.Errorf("%w: V4 trailer counts mismatch", ErrInvalidStream)
 	}
 	streamCRC := crc32.Update(chunks.streamCRC, crc32.IEEETable, trailer[:36])
 	if streamCRC != binary.LittleEndian.Uint32(trailer[36:40]) {
-		return 0, fmt.Errorf("%w: V3 stream checksum mismatch", ErrInvalidStream)
+		return 0, fmt.Errorf("%w: V4 stream checksum mismatch", ErrInvalidStream)
 	}
 	if err := builder.Commit(); err != nil {
 		return 0, err
@@ -309,7 +325,7 @@ func restoreV3Prefix(
 	return streamCRC, nil
 }
 
-// RestoreStream decodes one V3 snapshot stream directly into book.
+// RestoreStream decodes one V4 snapshot stream directly into book.
 func RestoreStream(
 	ctx context.Context,
 	src io.Reader,
@@ -327,7 +343,7 @@ func RestoreStream(
 		return Header{}, 0, counting.n, err
 	}
 	var scratch []byte
-	streamCRC, err := restoreV3Prefix(
+	streamCRC, err := restoreV4Prefix(
 		ctx,
 		prefix,
 		counting,
@@ -401,7 +417,7 @@ func ReadBundleStream(
 		if err != nil {
 			return nil, int64(bundleHeaderSizeV2), err
 		}
-		streamCRC, err := restoreV3Prefix(
+		streamCRC, err := restoreV4Prefix(
 			ctx,
 			prefix,
 			file,
@@ -468,7 +484,7 @@ func LoadBundleHeader(path string) (version uint16, entries int, err error) {
 	return bundleVersionV2, int(binary.LittleEndian.Uint32(header[8:12])), nil
 }
 
-// LoadSnapshotHeader reads and validates only a Snapshot V3 header.
+// LoadSnapshotHeader reads and validates only a Snapshot V4 header.
 func LoadSnapshotHeader(path string) (Header, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -482,7 +498,7 @@ func LoadSnapshotHeader(path string) (Header, error) {
 	return prefix.header, nil
 }
 
-// RestoreFileStream restores one V3 snapshot file directly into book.
+// RestoreFileStream restores one V4 snapshot file directly into book.
 func RestoreFileStream(
 	ctx context.Context,
 	path string,

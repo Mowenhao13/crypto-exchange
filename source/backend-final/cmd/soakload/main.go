@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
@@ -42,8 +42,8 @@ type config struct {
 	orderRate      int
 	workers        int
 	maxOutstanding int
-	spreadBPS      float64
-	sizeMultiplier float64
+	spreadBPS      int64
+	sizeMultiplier int64
 	userID         int64
 	userIDs        []int64
 	metricsAddr    string
@@ -63,8 +63,8 @@ func main() {
 	flag.IntVar(&cfg.orderRate, "order-rate", 1000, "total new orders per second")
 	flag.IntVar(&cfg.workers, "workers", 16, "concurrent UDS clients")
 	flag.IntVar(&cfg.maxOutstanding, "max-outstanding", 4096, "maximum live synthetic orders")
-	flag.Float64Var(&cfg.spreadBPS, "spread-bps", 100, "distance from replayed trade price in basis points")
-	flag.Float64Var(&cfg.sizeMultiplier, "size-multiplier", 1000, "multiplier applied to Binance trade quantity")
+	flag.Int64Var(&cfg.spreadBPS, "spread-bps", 100, "distance from replayed trade price in basis points")
+	flag.Int64Var(&cfg.sizeMultiplier, "size-multiplier", 1000, "multiplier applied to Binance trade quantity")
 	flag.Int64Var(&cfg.userID, "user-id", 0, "single seeded user override")
 	userIDs := flag.String("user-ids", "7,8,666", "comma-separated seeded users assigned to workers")
 	flag.StringVar(&cfg.metricsAddr, "metrics-addr", "127.0.0.1:39091", "OpenTelemetry/Prometheus listener")
@@ -347,7 +347,7 @@ func runWorker(
 		}
 
 		state.sourceRows.Add(1)
-		state.priceBits.Store(math.Float64bits(trade.Price))
+		state.priceTicks.Store(int64(trade.Price))
 		if err := work.step(ctx, trade, state, metrics); err != nil {
 			state.recordError("workload", err)
 			metrics.recordError(ctx, "workload", err)
@@ -373,8 +373,8 @@ type trafficGenerator struct {
 	mode           string
 	userID         int64
 	maxOutstanding int
-	spreadBPS      float64
-	sizeMultiplier float64
+	spreadBPS      int64
+	sizeMultiplier int64
 	requestTimeout time.Duration
 	sequence       uint64
 	outstanding    []liveOrder
@@ -410,23 +410,26 @@ func (g *trafficGenerator) step(
 		return err
 	}
 	bid := g.sequence%2 == 1
-	offset := trade.Price * g.spreadBPS / 10_000
+	offset := engine.PriceTicks(int64(trade.Price) * g.spreadBPS / 10_000)
 	price := trade.Price - offset
 	if !bid {
 		price = trade.Price + offset
 	}
-	price = math.Round(price*1e8) / 1e8
 	cmd := command.Command{
 		Kind:         command.KindPlaceLimit,
 		Market:       g.market,
 		OrderID:      orderID,
 		UserID:       g.userID,
-		Size:         1,
+		Size:         engine.QtyLots(100_000_000),
 		Price:        price,
 		Bid:          bid,
 		Timestamp:    time.Now().UnixNano(),
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  engine.TimeInForceGTC,
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
 	}
 	started := time.Now()
 	index, err := g.append(ctx, cmd)
@@ -476,21 +479,19 @@ func (g *trafficGenerator) matchStep(
 		return err
 	}
 
-	size := math.Round(trade.Quantity*g.sizeMultiplier*1e8) / 1e8
-	if size < 0.00000001 {
-		size = 0.00000001
+	size := engine.QtyLots(int64(trade.Quantity) * g.sizeMultiplier)
+	if size < 1 {
+		size = 1
 	}
-	if size > 10 {
-		size = 10
+	if size > engine.QtyLots(1_000_000_000) {
+		size = 1_000_000_000
 	}
 	aggressorBid := g.sequence%2 == 1
-	offset := 0.01
+	offset := engine.PriceTicks(1_000_000)
 	makerPrice := trade.Price - offset
 	if !aggressorBid {
 		makerPrice = trade.Price + offset
 	}
-	makerPrice = math.Round(makerPrice*1e8) / 1e8
-
 	maker := command.Command{
 		Kind:         command.KindPlaceLimit,
 		Market:       g.market,
@@ -502,6 +503,10 @@ func (g *trafficGenerator) matchStep(
 		Timestamp:    time.Now().UnixNano(),
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  engine.TimeInForceGTC,
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
 	}
 	if _, err := g.submitMatchCommand(ctx, maker, "maker", state, metrics); err != nil {
 		return err
@@ -520,6 +525,10 @@ func (g *trafficGenerator) matchStep(
 		Timestamp:    time.Now().UnixNano(),
 		QuantityUnit: engine.QuantityUnitBase,
 		TimeInForce:  engine.TimeInForceIOC,
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
 	}
 	if _, err := g.submitMatchCommand(ctx, taker, "taker", state, metrics); err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -673,7 +682,7 @@ type runState struct {
 	lastWALIndex atomic.Uint64
 	lastProgress atomic.Int64
 	liveOrders   atomic.Int64
-	priceBits    atomic.Uint64
+	priceTicks   atomic.Int64
 
 	errorMu     sync.Mutex
 	lastError   string
@@ -832,7 +841,7 @@ func newSoakMetrics(provider *observability.Provider, state *runState) (*soakMet
 			observer.ObserveInt64(sourceRows, int64(state.sourceRows.Load()))
 			observer.ObserveInt64(walIndex, int64(state.lastWALIndex.Load()))
 			observer.ObserveInt64(liveOrders, state.liveOrders.Load())
-			observer.ObserveFloat64(price, math.Float64frombits(state.priceBits.Load()))
+			observer.ObserveFloat64(price, float64(state.priceTicks.Load())/100_000_000)
 			return nil
 		},
 		sourceRows,
@@ -948,44 +957,45 @@ func (w *statusWriter) writeFinal() {
 }
 
 type statusSample struct {
-	Timestamp       time.Time `json:"timestamp"`
-	UptimeSeconds   float64   `json:"uptime_seconds"`
-	Source          string    `json:"source"`
-	Market          string    `json:"market"`
-	OrderRate       int       `json:"configured_order_rate"`
-	Workers         int       `json:"workers"`
-	SourceRows      uint64    `json:"source_rows"`
-	SourceLoops     uint64    `json:"source_loops"`
-	Operations      uint64    `json:"operations"`
-	Placements      uint64    `json:"placements"`
-	Cancels         uint64    `json:"cancels"`
-	Errors          uint64    `json:"errors"`
-	LastError       string    `json:"last_error,omitempty"`
-	LastErrorAt     time.Time `json:"last_error_at,omitempty"`
-	LastWALIndex    uint64    `json:"last_wal_index"`
-	LiveOrders      int64     `json:"live_orders"`
-	LastProgress    time.Time `json:"last_progress"`
-	ReplayedPrice   float64   `json:"replayed_price"`
-	LatencyP50MS    float64   `json:"latency_p50_ms"`
-	LatencyP99MS    float64   `json:"latency_p99_ms"`
-	LatencyMaxMS    float64   `json:"latency_max_ms"`
-	GoVersion       string    `json:"go_version"`
-	Goroutines      int       `json:"goroutines"`
-	HeapAllocBytes  uint64    `json:"heap_alloc_bytes"`
-	HeapInuseBytes  uint64    `json:"heap_inuse_bytes"`
-	HeapSysBytes    uint64    `json:"heap_sys_bytes"`
-	HeapObjects     uint64    `json:"heap_objects"`
-	StackInuseBytes uint64    `json:"stack_inuse_bytes"`
-	GCCount         uint32    `json:"gc_count"`
-	GCPauseTotalNS  int64     `json:"gc_pause_total_ns"`
-	GCLastPauseNS   int64     `json:"gc_last_pause_ns"`
-	RSSKB           int64     `json:"rss_kb"`
-	VMSizeKB        int64     `json:"vm_size_kb"`
-	Threads         int       `json:"threads"`
-	OpenFDs         int       `json:"open_fds"`
-	Load1           float64   `json:"load_1"`
-	Load5           float64   `json:"load_5"`
-	Load15          float64   `json:"load_15"`
+	Timestamp          time.Time `json:"timestamp"`
+	UptimeSeconds      float64   `json:"uptime_seconds"`
+	Source             string    `json:"source"`
+	Market             string    `json:"market"`
+	OrderRate          int       `json:"configured_order_rate"`
+	Workers            int       `json:"workers"`
+	SourceRows         uint64    `json:"source_rows"`
+	SourceLoops        uint64    `json:"source_loops"`
+	Operations         uint64    `json:"operations"`
+	Placements         uint64    `json:"placements"`
+	Cancels            uint64    `json:"cancels"`
+	Errors             uint64    `json:"errors"`
+	LastError          string    `json:"last_error,omitempty"`
+	LastErrorAt        time.Time `json:"last_error_at,omitempty"`
+	LastWALIndex       uint64    `json:"last_wal_index"`
+	LiveOrders         int64     `json:"live_orders"`
+	LastProgress       time.Time `json:"last_progress"`
+	ReplayedPrice      string    `json:"replayed_price"`
+	ReplayedPriceTicks string    `json:"replayed_price_ticks"`
+	LatencyP50MS       float64   `json:"latency_p50_ms"`
+	LatencyP99MS       float64   `json:"latency_p99_ms"`
+	LatencyMaxMS       float64   `json:"latency_max_ms"`
+	GoVersion          string    `json:"go_version"`
+	Goroutines         int       `json:"goroutines"`
+	HeapAllocBytes     uint64    `json:"heap_alloc_bytes"`
+	HeapInuseBytes     uint64    `json:"heap_inuse_bytes"`
+	HeapSysBytes       uint64    `json:"heap_sys_bytes"`
+	HeapObjects        uint64    `json:"heap_objects"`
+	StackInuseBytes    uint64    `json:"stack_inuse_bytes"`
+	GCCount            uint32    `json:"gc_count"`
+	GCPauseTotalNS     int64     `json:"gc_pause_total_ns"`
+	GCLastPauseNS      int64     `json:"gc_last_pause_ns"`
+	RSSKB              int64     `json:"rss_kb"`
+	VMSizeKB           int64     `json:"vm_size_kb"`
+	Threads            int       `json:"threads"`
+	OpenFDs            int       `json:"open_fds"`
+	Load1              float64   `json:"load_1"`
+	Load5              float64   `json:"load_5"`
+	Load15             float64   `json:"load_15"`
 }
 
 func captureStatus(state *runState, metrics *soakMetrics) statusSample {
@@ -1007,44 +1017,45 @@ func captureStatus(state *runState, metrics *soakMetrics) statusSample {
 	state.errorMu.Unlock()
 
 	return statusSample{
-		Timestamp:       now,
-		UptimeSeconds:   now.Sub(state.startedAt).Seconds(),
-		Source:          state.source,
-		Market:          state.market,
-		OrderRate:       state.orderRate,
-		Workers:         state.workers,
-		SourceRows:      state.sourceRows.Load(),
-		SourceLoops:     state.sourceLoops.Load(),
-		Operations:      state.operations.Load(),
-		Placements:      state.placements.Load(),
-		Cancels:         state.cancels.Load(),
-		Errors:          state.errors.Load(),
-		LastError:       lastError,
-		LastErrorAt:     lastErrorAt,
-		LastWALIndex:    state.lastWALIndex.Load(),
-		LiveOrders:      state.liveOrders.Load(),
-		LastProgress:    time.Unix(state.lastProgress.Load(), 0).UTC(),
-		ReplayedPrice:   math.Float64frombits(state.priceBits.Load()),
-		LatencyP50MS:    percentileMS(latencies, 0.50),
-		LatencyP99MS:    percentileMS(latencies, 0.99),
-		LatencyMaxMS:    float64(maxLatency) / float64(time.Millisecond),
-		GoVersion:       runtime.Version(),
-		Goroutines:      runtime.NumGoroutine(),
-		HeapAllocBytes:  mem.HeapAlloc,
-		HeapInuseBytes:  mem.HeapInuse,
-		HeapSysBytes:    mem.HeapSys,
-		HeapObjects:     mem.HeapObjects,
-		StackInuseBytes: mem.StackInuse,
-		GCCount:         mem.NumGC,
-		GCPauseTotalNS:  int64(mem.PauseTotalNs),
-		GCLastPauseNS:   int64(mem.PauseNs[(mem.NumGC+255)%256]),
-		RSSKB:           process.rssKB,
-		VMSizeKB:        process.vmSizeKB,
-		Threads:         process.threads,
-		OpenFDs:         countOpenFDs(),
-		Load1:           load1,
-		Load5:           load5,
-		Load15:          load15,
+		Timestamp:          now,
+		UptimeSeconds:      now.Sub(state.startedAt).Seconds(),
+		Source:             state.source,
+		Market:             state.market,
+		OrderRate:          state.orderRate,
+		Workers:            state.workers,
+		SourceRows:         state.sourceRows.Load(),
+		SourceLoops:        state.sourceLoops.Load(),
+		Operations:         state.operations.Load(),
+		Placements:         state.placements.Load(),
+		Cancels:            state.cancels.Load(),
+		Errors:             state.errors.Load(),
+		LastError:          lastError,
+		LastErrorAt:        lastErrorAt,
+		LastWALIndex:       state.lastWALIndex.Load(),
+		LiveOrders:         state.liveOrders.Load(),
+		LastProgress:       time.Unix(state.lastProgress.Load(), 0).UTC(),
+		ReplayedPrice:      fixedpoint.FormatInt64(state.priceTicks.Load(), 8),
+		ReplayedPriceTicks: strconv.FormatInt(state.priceTicks.Load(), 10),
+		LatencyP50MS:       percentileMS(latencies, 0.50),
+		LatencyP99MS:       percentileMS(latencies, 0.99),
+		LatencyMaxMS:       float64(maxLatency) / float64(time.Millisecond),
+		GoVersion:          runtime.Version(),
+		Goroutines:         runtime.NumGoroutine(),
+		HeapAllocBytes:     mem.HeapAlloc,
+		HeapInuseBytes:     mem.HeapInuse,
+		HeapSysBytes:       mem.HeapSys,
+		HeapObjects:        mem.HeapObjects,
+		StackInuseBytes:    mem.StackInuse,
+		GCCount:            mem.NumGC,
+		GCPauseTotalNS:     int64(mem.PauseTotalNs),
+		GCLastPauseNS:      int64(mem.PauseNs[(mem.NumGC+255)%256]),
+		RSSKB:              process.rssKB,
+		VMSizeKB:           process.vmSizeKB,
+		Threads:            process.threads,
+		OpenFDs:            countOpenFDs(),
+		Load1:              load1,
+		Load5:              load5,
+		Load15:             load15,
 	}
 }
 

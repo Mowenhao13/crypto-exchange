@@ -1,12 +1,12 @@
 package httpapi
 
 import (
-	"math"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/sirupsen/logrus"
 )
 
@@ -67,15 +67,22 @@ func (ex *Exchange) recordTrades(trades []engine.TradeEvent) {
 	if len(trades) == 0 {
 		return
 	}
-	quantity := 0.0
+	var quantity int64
 	for _, trade := range trades {
-		quantity += trade.Size
+		next, err := fixedpoint.AddInt64(quantity, int64(trade.Size))
+		if err != nil {
+			return
+		}
+		quantity = next
 	}
 	ex.tradeCount.Add(uint64(len(trades)))
 	for {
-		current := ex.tradeQuantityBits.Load()
-		next := math.Float64bits(math.Float64frombits(current) + quantity)
-		if ex.tradeQuantityBits.CompareAndSwap(current, next) {
+		current := ex.tradeQuantityLots.Load()
+		next, err := fixedpoint.AddInt64(current, quantity)
+		if err != nil {
+			return
+		}
+		if ex.tradeQuantityLots.CompareAndSwap(current, next) {
 			return
 		}
 	}

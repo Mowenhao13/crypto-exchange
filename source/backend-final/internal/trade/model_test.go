@@ -29,7 +29,7 @@ func TestFromEngineMapsAggressorBid(t *testing.T) {
 	}
 	if event.Price != "100.25000000" ||
 		event.Qty != "2.00000000" ||
-		event.QuoteQty != "200.50000000" {
+		event.QuoteQty != "200.500000" {
 		t.Fatalf("unexpected amounts: %+v", event)
 	}
 	if event.CreatedAt != 1_764_637_323_123_000 {
@@ -44,7 +44,7 @@ func TestFromEngineMapsAggressorBid(t *testing.T) {
 		t.Fatalf("unexpected taker fill: %+v", userTrades[1])
 	}
 	for _, fill := range userTrades {
-		if fill.Fee != "0" || fill.FeeAsset != "" {
+		if fill.FeeUnits != "0" || fill.FeeAsset != "" {
 			t.Fatalf("unexpected zero-fee fields: %+v", fill)
 		}
 	}
@@ -56,7 +56,7 @@ func TestFromEngineMapsAggressorAsk(t *testing.T) {
 	engineEvent.Trade.AskOrder = engine.OrderSnapshot{
 		ID:     12,
 		UserID: 2,
-		Price:  100.25,
+		Price:  10_025_000_000,
 		Bid:    false,
 		Status: engine.OrderStatusFilled,
 	}
@@ -80,7 +80,8 @@ func TestFromEngineMapsAggressorAsk(t *testing.T) {
 func TestFromEngineNormalizesNanosecondTimestampAndTinyQuantity(t *testing.T) {
 	engineEvent := testEngineTrade(true)
 	engineEvent.Trade.Timestamp = 1_764_637_323_123_456_789
-	engineEvent.Trade.Size = 1e-12
+	engineEvent.Trade.Size = 1
+	engineEvent.Trade.QuoteUnits = 1
 
 	event, err := FromEngine(engineEvent)
 	if err != nil {
@@ -126,7 +127,7 @@ func TestEventValidation(t *testing.T) {
 		{name: "zero trade id", event: func() Event { value := valid; value.TradeID = 0; return value }()},
 		{name: "zero user", event: func() Event { value := valid; value.MakerUserID = 0; return value }()},
 		{name: "bad side", event: func() Event { value := valid; value.AggressorSide = "UNKNOWN"; return value }()},
-		{name: "bad price", event: func() Event { value := valid; value.Price = "NaN"; return value }()},
+		{name: "bad price", event: func() Event { value := valid; value.PriceTicks = "NaN"; return value }()},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -139,17 +140,21 @@ func TestEventValidation(t *testing.T) {
 
 func testEngineTrade(aggressorBid bool) engine.Event {
 	return engine.Event{
-		Sequence: 7,
-		Market:   "ETH-USDT",
-		Kind:     engine.EventKindTrade,
+		Sequence:     7,
+		Market:       "ETH-USDT",
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			TradeID: 9001,
 			AskOrder: engine.OrderSnapshot{
 				ID:           11,
 				UserID:       1,
-				Price:        100.25,
-				OriginalSize: 2,
-				FilledSize:   2,
+				Price:        10_025_000_000,
+				OriginalSize: 200_000_000,
+				FilledSize:   200_000_000,
 				Timestamp:    1_765_000_000_000,
 				Status:       engine.OrderStatusFilled,
 				Bid:          false,
@@ -160,9 +165,9 @@ func testEngineTrade(aggressorBid bool) engine.Event {
 			BidOrder: engine.OrderSnapshot{
 				ID:           12,
 				UserID:       2,
-				Price:        100.25,
-				OriginalSize: 2,
-				FilledSize:   2,
+				Price:        10_025_000_000,
+				OriginalSize: 200_000_000,
+				FilledSize:   200_000_000,
 				Timestamp:    1_765_000_000_001,
 				Status:       engine.OrderStatusFilled,
 				Bid:          true,
@@ -170,8 +175,9 @@ func testEngineTrade(aggressorBid bool) engine.Event {
 				QuantityUnit: engine.QuantityUnitBase,
 				TimeInForce:  engine.TimeInForceIOC,
 			},
-			Size:         2,
-			Price:        100.25,
+			Size:         200_000_000,
+			Price:        10_025_000_000,
+			QuoteUnits:   200_500_000,
 			AggressorBid: aggressorBid,
 			Timestamp:    time.Date(2025, 12, 2, 1, 2, 3, 123_000_000, time.UTC).UnixMilli(),
 		},

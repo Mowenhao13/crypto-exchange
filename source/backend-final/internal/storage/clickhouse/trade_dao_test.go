@@ -41,9 +41,13 @@ func TestTradeDAOInsertsJSONEachRowBatch(t *testing.T) {
 		{
 			TradeID:      9001,
 			Symbol:       "BTCUSDT",
-			Price:        "100000.12500000",
-			Qty:          "0.50000000",
-			QuoteQty:     "50000.06250000",
+			PriceTicks:   10_000_012_500_000,
+			QtyLots:      50_000_000,
+			QuoteUnits:   50_000_062_500,
+			PriceScale:   8,
+			QtyScale:     8,
+			QuoteScale:   6,
+			ScaleVersion: 1,
 			MakerOrderID: 11,
 			TakerOrderID: 12,
 			Aggressor:    trade.SideBuy,
@@ -57,7 +61,8 @@ func TestTradeDAOInsertsJSONEachRowBatch(t *testing.T) {
 		t.Fatalf("unexpected query: %s", gotQuery)
 	}
 	if !strings.Contains(gotBody, `"trade_id":9001`) ||
-		!strings.Contains(gotBody, `"price":100000.12500000`) ||
+		!strings.Contains(gotBody, `"price_ticks":10000012500000`) ||
+		!strings.Contains(gotBody, `"quote_units":50000062500`) ||
 		!strings.Contains(gotBody, `"created_at":"2026-12-02 00:00:00.123456"`) {
 		t.Fatalf("unexpected body: %s", gotBody)
 	}

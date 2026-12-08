@@ -11,18 +11,19 @@
 - 限价 `IOC` 和市价单保护价格。
 - quote quantity 市价买单，成交额不超过 quote 预算。
 - 限价 `FOK` 全量预检查，无法全成时零成交、零订单簿副作用。
-- 每市场 `priceTick`、`baseLotSize` 和 `quoteStep` 校验及向下取整。
+- 每市场 `PriceScale/QtyScale/QuoteScale`、`PriceTick/BaseLotSize/QuoteStep`
+  和 `ScaleVersion` 校验。
 - Gateway 默认 500 bps 市价保护，也允许显式传入 `ProtectionPrice`。
 - 订单终态事件驱动 reservation 释放。
 - 权威订单时间和成交事件时间改由 sequencer 在 WAL append 前统一分配。
-- command、outbox 和 snapshot 编码升级为 v2，并保留 v1 解码路径。
+- command V3、outbox V4 和 snapshot V4 使用整数刻度与显式 scale 元数据，
+  旧 WAL/outbox 格式仅在持久化边界解码。
 - 完整生命周期 WAL 重放一致性测试。
 - Porcupine 并发 place/cancel 线性一致性检查。
 - TLA+ 订单生命周期模型和 TLC 有界模型检查。
 
 仍未覆盖的生产化边界：
 
-- 撮合仍使用 `float64` 加 tick/lot 对齐校验，最终应迁移到整数最小单位。
 - TLC 是有界模型检查，不等同于无界形式化证明。
 - 账户 reservation 与撮合只通过幂等事件最终一致，尚未成为单一日志事务。
 
@@ -109,7 +110,7 @@
 | 滑点保护 | 无 | 已加入绝对保护价格 |
 | 市价买资金预留 | 按下单瞬间逐档计算精确 quote | 已改为保护价或 quote 预算预留 |
 | 重放确定性 | 核心曾可能读取实时时钟 | sequencer 分配唯一命令时间，核心和重放只消费该值 |
-| 金额模型 | `float64` 价格和数量 | 已加入 tick/lot 校验，仍需整数化 |
+| 金额模型 | `float64` 价格和数量 | 已迁移为 `PriceTicks/QtyLots` + scale 元数据 |
 | 成交均价日志 | 对成交价求算术平均 | 已改为 VWAP |
 
 ## 4. 领域模型
@@ -249,15 +250,15 @@ OriginalQty = FilledQty + RemainingQty
 
 ### 6.1 第一阶段边界
 
-当前代码继续使用 `float64` 仅用于教学迁移。新设计在进入撮合核心前应将十进制字符串
-转换为整数最小单位：
+当前实现进入撮合核心前将十进制字符串精确转换为整数最小单位：
 
-- 价格使用 `priceTick`。
-- base 数量使用 `lotSize`。
-- quote 金额使用 `quotePrecision`。
+- 价格使用 `PriceTicks`，由 `price_scale` 解释。
+- base 数量使用 `QtyLots`，由 `qty_scale` 和 `BaseLotSize` 解释。
+- quote 金额使用 `QuoteUnits`，由 `quote_scale` 解释。
 
 撮合中的相等比较、加减和乘除都在整数域完成。网关负责拒绝非 tick 对齐或非 lot
-对齐的请求，核心不再接受任意浮点尾数。
+对齐的请求。`price_ticks * qty_lots` 使用 128 位快路径或 `big.Int`，不存在
+`1e-9` 固定阈值。
 
 ### 6.2 Base Quantity
 

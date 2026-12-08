@@ -55,7 +55,7 @@ func TestOrderbookConcurrentPlaceAndCancelIsLinearizable(t *testing.T) {
 		id := OrderID(index/2 + 1)
 		call := time.Now().UnixNano()
 		order := NewOrderWithID(id, int64(id), 1, true, call)
-		_, err := book.PlaceLimitOrder(float64(1_000+id), order)
+		_, err := book.PlaceLimitOrder(PriceTicks(1_000+id), order)
 		return porcupine.Operation{
 			Input:  orderHistoryInput{Kind: "place", ID: id},
 			Call:   call,

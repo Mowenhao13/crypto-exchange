@@ -30,7 +30,7 @@ func TestWebSocketSendsSnapshotThenDelta(t *testing.T) {
 	defer connection.Close()
 	_ = connection.SetReadDeadline(time.Now().Add(2 * time.Second))
 
-	var snapshot Message
+	var snapshot WireMessage
 	if err := connection.ReadJSON(&snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -39,12 +39,17 @@ func TestWebSocketSendsSnapshotThenDelta(t *testing.T) {
 	}
 
 	if _, err := aggregator.Apply(engine.Event{
-		Market:   "ETH-USDT",
-		Sequence: 1,
-		Kind:     engine.EventKindTrade,
+		Market:       "ETH-USDT",
+		Sequence:     1,
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			Price:        100,
 			Size:         1,
+			QuoteUnits:   100,
 			AggressorBid: false,
 			Timestamp:    time.Now().UnixMilli(),
 		},
@@ -52,11 +57,11 @@ func TestWebSocketSendsSnapshotThenDelta(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var delta Message
+	var delta WireMessage
 	if err := connection.ReadJSON(&delta); err != nil {
 		t.Fatal(err)
 	}
-	if delta.Type != MessageTypeDelta || delta.Ticker == nil || delta.Ticker.LastPrice != 100 {
+	if delta.Type != MessageTypeDelta || delta.Ticker == nil || delta.Ticker.LastPrice != "100" {
 		t.Fatalf("unexpected delta message: %+v", delta)
 	}
 	if delta.Trade == nil || delta.Trade.AggressorSide != SideSell {

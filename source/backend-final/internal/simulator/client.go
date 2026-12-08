@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	httpapi "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http"
 )
 
@@ -26,12 +28,12 @@ func exchangeEndpoint() string {
 type PlaceOrderParams struct {
 	UserID          int64
 	Bid             bool
-	ProtectionPrice float64
+	ProtectionPrice engine.PriceTicks
 	QuantityUnit    string
 	TimeInForce     string
 	// Price only needed for placing LIMIT orders.
-	Price float64
-	Size  float64
+	Price engine.PriceTicks
+	Size  engine.QtyLots
 }
 
 type Client struct {
@@ -82,12 +84,13 @@ func (c *Client) GetOrders(userID int64) (*httpapi.GetOrdersResponse, error) {
 }
 
 func (c *Client) PlaceMarketOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderResponse, error) {
+	rules := engine.DefaultMarketRules()
 	params := &httpapi.PlaceOrderRequest{
 		Type:            httpapi.MarketOrder,
 		Bid:             p.Bid,
-		Size:            p.Size,
+		Size:            fixedpoint.FormatInt64(int64(p.Size), rules.QtyScale),
 		Market:          httpapi.MarketETH,
-		ProtectionPrice: p.ProtectionPrice,
+		ProtectionPrice: formatOptionalPrice(p.ProtectionPrice, rules.PriceScale),
 		QuantityUnit:    p.QuantityUnit,
 		TimeInForce:     p.TimeInForce,
 	}
@@ -124,15 +127,16 @@ func (c *Client) CancelOrder(orderID engine.OrderID, userID int64) error {
 }
 
 func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderResponse, error) {
-	if p.Size == 0.0 {
+	if p.Size == 0 {
 		return nil, fmt.Errorf("size cannot be 0 when placing a limit order")
 	}
+	rules := engine.DefaultMarketRules()
 
 	params := &httpapi.PlaceOrderRequest{
 		Type:         httpapi.LimitOrder,
 		Bid:          p.Bid,
-		Size:         p.Size,
-		Price:        p.Price,
+		Size:         fixedpoint.FormatInt64(int64(p.Size), rules.QtyScale),
+		Price:        fixedpoint.FormatInt64(int64(p.Price), rules.PriceScale),
 		Market:       httpapi.MarketETH,
 		QuantityUnit: p.QuantityUnit,
 		TimeInForce:  p.TimeInForce,
@@ -144,6 +148,28 @@ func (c *Client) PlaceLimitOrder(p *PlaceOrderParams) (*httpapi.PlaceOrderRespon
 		return nil, err
 	}
 	return placeOrderResponse, nil
+}
+
+func ParseOrderPrice(order httpapi.Order) (engine.PriceTicks, error) {
+	if order.PriceTicks == "" && strings.TrimSpace(order.Price) == "" {
+		return 0, nil
+	}
+	if order.PriceTicks != "" {
+		value, err := strconv.ParseInt(order.PriceTicks, 10, 64)
+		if err != nil {
+			return 0, err
+		}
+		return engine.PriceTicks(value), nil
+	}
+	value, err := fixedpoint.ParseInt64(order.Price, order.PriceScale)
+	return engine.PriceTicks(value), err
+}
+
+func formatOptionalPrice(price engine.PriceTicks, scale uint8) string {
+	if price <= 0 {
+		return ""
+	}
+	return fixedpoint.FormatInt64(int64(price), scale)
 }
 
 func (c *Client) doJSON(

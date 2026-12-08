@@ -19,9 +19,13 @@ import (
 func TestEventCodecRoundTrip(t *testing.T) {
 	events := []engine.Event{
 		{
-			Sequence: 1,
-			Market:   "ETH-USDT",
-			Kind:     engine.EventKindOrderState,
+			Sequence:     1,
+			Market:       "ETH-USDT",
+			PriceScale:   0,
+			QtyScale:     0,
+			QuoteScale:   0,
+			ScaleVersion: 1,
+			Kind:         engine.EventKindOrderState,
 			Order: engine.OrderStateEvent{
 				Order: engine.OrderSnapshot{
 					ID:           10,
@@ -40,9 +44,13 @@ func TestEventCodecRoundTrip(t *testing.T) {
 			},
 		},
 		{
-			Sequence: 2,
-			Market:   "ETH-USDT",
-			Kind:     engine.EventKindTrade,
+			Sequence:     2,
+			Market:       "ETH-USDT",
+			PriceScale:   0,
+			QtyScale:     0,
+			QuoteScale:   0,
+			ScaleVersion: 1,
+			Kind:         engine.EventKindTrade,
 			Trade: engine.TradeEvent{
 				TradeID: 9001,
 				AskOrder: engine.OrderSnapshot{
@@ -72,6 +80,7 @@ func TestEventCodecRoundTrip(t *testing.T) {
 				},
 				Size:         5,
 				Price:        10_000,
+				QuoteUnits:   50_000,
 				AggressorBid: true,
 				Timestamp:    104,
 			},
@@ -101,9 +110,31 @@ func TestEventCodecRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload[12+len(events[0].Market)+59] = 2
+	payload[20+len(events[0].Market)+59] = 2
 	if _, err := decodeEvent(payload); !errors.Is(err, ErrInvalidEventEncoding) {
 		t.Fatalf("expected invalid boolean rejection, got %v", err)
+	}
+}
+
+func TestEventCodecPreservesScaleMetadata(t *testing.T) {
+	event := limitEvent(1, 1)
+	event.PriceScale = 8
+	event.QtyScale = 8
+	event.QuoteScale = 6
+	event.ScaleVersion = 7
+	payload, err := encodeEvent(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeEvent(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.PriceScale != 8 ||
+		decoded.QtyScale != 8 ||
+		decoded.QuoteScale != 6 ||
+		decoded.ScaleVersion != 7 {
+		t.Fatalf("decoded scale metadata = %+v", decoded)
 	}
 }
 
@@ -130,7 +161,9 @@ func TestEventDecodeV1AppliesDefaultOrderTerms(t *testing.T) {
 		t.Fatal(err)
 	}
 	order := decoded.Order.Order
-	if order.OriginalSize != 2 || order.FilledSize != 0 || order.Size != 2 {
+	if order.OriginalSize != 200_000_000 ||
+		order.FilledSize != 0 ||
+		order.Size != 200_000_000 {
 		t.Fatalf("unexpected quantities: %+v", order)
 	}
 	if order.Type != engine.OrderTypeLimit ||
@@ -306,6 +339,14 @@ func TestOrderbookEventsPersistThroughOutbox(t *testing.T) {
 	}
 	queue := engine.NewEventQueue(16)
 	orderbook := engine.NewOrderbookWithEventQueue("ETH-USDT", queue)
+	if err := orderbook.SetMarketRules(engine.MarketRules{
+		PriceTick:    1,
+		BaseLotSize:  1,
+		QuoteStep:    1,
+		ScaleVersion: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	ask := engine.NewOrderWithID(1, 10, 5, false, 100)
 	if _, err := orderbook.PlaceLimitOrder(9_000, ask); err != nil {
@@ -595,9 +636,13 @@ func BenchmarkOutboxReadAfter(b *testing.B) {
 
 func limitEvent(sequence uint64, orderID engine.OrderID) engine.Event {
 	return engine.Event{
-		Sequence: sequence,
-		Market:   "ETH-USDT",
-		Kind:     engine.EventKindOrderState,
+		Sequence:     sequence,
+		Market:       "ETH-USDT",
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindOrderState,
 		Order: engine.OrderStateEvent{
 			Order: engine.OrderSnapshot{
 				ID:           orderID,
@@ -619,9 +664,13 @@ func limitEvent(sequence uint64, orderID engine.OrderID) engine.Event {
 
 func tradeEvent(sequence uint64, askID, bidID engine.OrderID) engine.Event {
 	return engine.Event{
-		Sequence: sequence,
-		Market:   "ETH-USDT",
-		Kind:     engine.EventKindTrade,
+		Sequence:     sequence,
+		Market:       "ETH-USDT",
+		PriceScale:   0,
+		QtyScale:     0,
+		QuoteScale:   0,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			TradeID: sequence + 1_000,
 			AskOrder: engine.OrderSnapshot{
@@ -651,6 +700,7 @@ func tradeEvent(sequence uint64, askID, bidID engine.OrderID) engine.Event {
 			},
 			Size:         1,
 			Price:        9_000,
+			QuoteUnits:   9_000,
 			AggressorBid: true,
 			Timestamp:    int64(sequence),
 		},

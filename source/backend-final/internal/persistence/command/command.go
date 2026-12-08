@@ -6,19 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"slices"
 	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 )
 
 const (
 	commandVersionV1 uint8 = 1
 	commandVersionV2 uint8 = 2
+	commandVersionV3 uint8 = 3
 
 	commandFixedSizeV1 = 45
 	commandFixedSizeV2 = 55
+	commandFixedSizeV3 = 63
 
 	minCommandsPerEncodeShard = 1024
 	maxPooledEncodeBufferSize = 4 << 20
@@ -64,13 +68,17 @@ type Command struct {
 	Market          string
 	OrderID         engine.OrderID
 	UserID          int64
-	Size            float64
-	Price           float64
-	ProtectionPrice float64
+	Size            engine.QtyLots
+	Price           engine.PriceTicks
+	ProtectionPrice engine.PriceTicks
 	Bid             bool
 	Timestamp       int64 // sequencer-assigned accepted time; zero only at ingress
 	QuantityUnit    engine.QuantityUnit
 	TimeInForce     engine.TimeInForce
+	PriceScale      uint8
+	QtyScale        uint8
+	QuoteScale      uint8
+	ScaleVersion    uint32
 }
 
 // Journal stores commands before they are applied to the in-memory orderbook.
@@ -176,6 +184,9 @@ func (j *Journal) ReplayOrderbooksFrom(start uint64, books map[string]*engine.Or
 		if !ok || book == nil {
 			return fmt.Errorf("command: no orderbook for market %q at WAL index %d", cmd.Market, index)
 		}
+		if err := cmd.ValidateMarketRules(book.MarketRules()); err != nil {
+			return fmt.Errorf("command: replay WAL index %d scale mismatch: %w", index, err)
+		}
 
 		var err error
 		switch cmd.Kind {
@@ -234,6 +245,9 @@ func (j *Journal) ReplayOrderbooksFastFrom(
 		if books[cmd.Market] == nil {
 			return fmt.Errorf("command: no orderbook for market %q at WAL index %d", cmd.Market, index)
 		}
+		if err := cmd.ValidateMarketRules(books[cmd.Market].MarketRules()); err != nil {
+			return fmt.Errorf("command: replay WAL index %d scale mismatch: %w", index, err)
+		}
 		var kind engine.ReplayOperationKind
 		switch cmd.Kind {
 		case KindPlaceLimit:
@@ -288,6 +302,9 @@ func (j *Journal) ReplayMarketFrom(
 	return j.ReplayFrom(start, func(index uint64, cmd Command) error {
 		if cmd.Market != market {
 			return nil
+		}
+		if err := cmd.ValidateMarketRules(book.MarketRules()); err != nil {
+			return fmt.Errorf("command: replay WAL index %d scale mismatch: %w", index, err)
 		}
 		var applyErr error
 		switch cmd.Kind {
@@ -345,7 +362,7 @@ func Encode(cmd Command) ([]byte, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
-	return encode(cmd)
+	return encode(cmd.normalizedScaleMetadata())
 }
 
 // EncodeIngress encodes a command before the sequencer assigns its authoritative
@@ -354,7 +371,7 @@ func EncodeIngress(cmd Command) ([]byte, error) {
 	if err := cmd.ValidateIngress(); err != nil {
 		return nil, err
 	}
-	return encode(cmd)
+	return encode(cmd.normalizedScaleMetadata())
 }
 
 // EncodedSize returns the payload size for a validated command.
@@ -371,7 +388,7 @@ func AppendEncode(dst []byte, cmd Command) ([]byte, error) {
 	if err := cmd.Validate(); err != nil {
 		return dst, err
 	}
-	return appendEncode(dst, cmd), nil
+	return appendEncode(dst, cmd.normalizedScaleMetadata()), nil
 }
 
 func encode(cmd Command) ([]byte, error) {
@@ -401,7 +418,7 @@ func encodeCommandBatch(commands []Command, shards int) ([][]byte, []*[]byte, er
 		buf := (*buffer)[:0]
 		required := 0
 		for i := start; i < end; i++ {
-			required += commandFixedSizeV2 + len(commands[i].Market)
+			required += commandFixedSizeV3 + len(commands[i].Market)
 		}
 		if cap(buf) < required {
 			buf = make([]byte, 0, required)
@@ -499,28 +516,33 @@ func appendEncode(dst []byte, cmd Command) []byte {
 	payload := dst[start:]
 
 	marketLen := len(cmd.Market)
-	payload[0] = commandVersionV2
+	payload[0] = commandVersionV3
 	payload[1] = byte(cmd.Kind)
 	binary.LittleEndian.PutUint16(payload[2:4], uint16(marketLen))
 	binary.LittleEndian.PutUint64(payload[4:12], cmd.OrderID.Uint64())
 	binary.LittleEndian.PutUint64(payload[12:20], uint64(cmd.UserID))
-	binary.LittleEndian.PutUint64(payload[20:28], math.Float64bits(cmd.Size))
-	binary.LittleEndian.PutUint64(payload[28:36], math.Float64bits(cmd.Price))
+	binary.LittleEndian.PutUint64(payload[20:28], uint64(cmd.Size))
+	binary.LittleEndian.PutUint64(payload[28:36], uint64(cmd.Price))
+	binary.LittleEndian.PutUint64(payload[36:44], uint64(cmd.ProtectionPrice))
 	if cmd.Bid {
-		payload[36] = 1
+		payload[44] = 1
 	} else {
-		payload[36] = 0
+		payload[44] = 0
 	}
-	binary.LittleEndian.PutUint64(payload[37:45], uint64(cmd.Timestamp))
-	payload[45] = byte(cmd.QuantityUnit)
-	payload[46] = byte(cmd.TimeInForce)
-	binary.LittleEndian.PutUint64(payload[47:55], math.Float64bits(cmd.ProtectionPrice))
-	copy(payload[55:], cmd.Market)
+	binary.LittleEndian.PutUint64(payload[45:53], uint64(cmd.Timestamp))
+	payload[53] = byte(cmd.QuantityUnit)
+	payload[54] = byte(cmd.TimeInForce)
+	payload[55] = cmd.PriceScale
+	payload[56] = cmd.QtyScale
+	payload[57] = cmd.QuoteScale
+	payload[58] = 0
+	binary.LittleEndian.PutUint32(payload[59:63], cmd.ScaleVersion)
+	copy(payload[63:], cmd.Market)
 	return dst
 }
 
 func encodedSize(cmd Command) int {
-	return commandFixedSizeV2 + len(cmd.Market)
+	return commandFixedSizeV3 + len(cmd.Market)
 }
 
 func Decode(payload []byte) (Command, error) {
@@ -547,6 +569,8 @@ func decode(payload []byte, allowUnassignedTimestamp, validate bool) (Command, e
 	fixedSize := commandFixedSizeV1
 	if version == commandVersionV2 {
 		fixedSize = commandFixedSizeV2
+	} else if version == commandVersionV3 {
+		fixedSize = commandFixedSizeV3
 	} else if version != commandVersionV1 {
 		return Command{}, ErrInvalidEncoding
 	}
@@ -559,24 +583,54 @@ func decode(payload []byte, allowUnassignedTimestamp, validate bool) (Command, e
 	}
 
 	cmd := Command{
-		Kind:      Kind(payload[1]),
-		Market:    string(payload[fixedSize:]),
-		OrderID:   engine.OrderID(binary.LittleEndian.Uint64(payload[4:12])),
-		UserID:    int64(binary.LittleEndian.Uint64(payload[12:20])),
-		Size:      math.Float64frombits(binary.LittleEndian.Uint64(payload[20:28])),
-		Price:     math.Float64frombits(binary.LittleEndian.Uint64(payload[28:36])),
-		Bid:       payload[36] == 1,
-		Timestamp: int64(binary.LittleEndian.Uint64(payload[37:45])),
+		Kind:    Kind(payload[1]),
+		Market:  string(payload[fixedSize:]),
+		OrderID: engine.OrderID(binary.LittleEndian.Uint64(payload[4:12])),
+		UserID:  int64(binary.LittleEndian.Uint64(payload[12:20])),
 	}
 	if version == commandVersionV1 {
+		cmd.Size = legacyFloatQuantity(payload[20:28])
+		cmd.Price = legacyFloatPrice(payload[28:36])
+		cmd.Bid = payload[36] == 1
+		cmd.Timestamp = int64(binary.LittleEndian.Uint64(payload[37:45]))
 		cmd.QuantityUnit = engine.QuantityUnitBase
 		cmd.TimeInForce = defaultTimeInForce(cmd.Kind)
-	} else {
+		cmd.PriceScale = 8
+		cmd.QtyScale = 8
+		cmd.QuoteScale = 6
+		cmd.ScaleVersion = 1
+	} else if version == commandVersionV2 {
+		cmd.Size = legacyFloatQuantity(payload[20:28])
+		cmd.Price = legacyFloatPrice(payload[28:36])
+		cmd.Bid = payload[36] == 1
+		cmd.Timestamp = int64(binary.LittleEndian.Uint64(payload[37:45]))
 		cmd.QuantityUnit = engine.QuantityUnit(payload[45])
 		cmd.TimeInForce = engine.TimeInForce(payload[46])
-		cmd.ProtectionPrice = math.Float64frombits(binary.LittleEndian.Uint64(payload[47:55]))
+		cmd.ProtectionPrice = legacyFloatPrice(payload[47:55])
+		cmd.PriceScale = 8
+		cmd.QtyScale = 8
+		cmd.QuoteScale = 6
+		cmd.ScaleVersion = 1
+	} else {
+		cmd.Size = engine.QtyLots(int64(binary.LittleEndian.Uint64(payload[20:28])))
+		cmd.Price = engine.PriceTicks(int64(binary.LittleEndian.Uint64(payload[28:36])))
+		cmd.ProtectionPrice = engine.PriceTicks(int64(binary.LittleEndian.Uint64(payload[36:44])))
+		cmd.Bid = payload[44] == 1
+		cmd.Timestamp = int64(binary.LittleEndian.Uint64(payload[45:53]))
+		cmd.QuantityUnit = engine.QuantityUnit(payload[53])
+		cmd.TimeInForce = engine.TimeInForce(payload[54])
+		cmd.PriceScale = payload[55]
+		cmd.QtyScale = payload[56]
+		cmd.QuoteScale = payload[57]
+		if payload[58] != 0 {
+			return Command{}, ErrInvalidEncoding
+		}
+		cmd.ScaleVersion = binary.LittleEndian.Uint32(payload[59:63])
 	}
-	if payload[36] > 1 {
+	if version != commandVersionV3 && payload[36] > 1 {
+		return Command{}, ErrInvalidEncoding
+	}
+	if version == commandVersionV3 && payload[44] > 1 {
 		return Command{}, ErrInvalidEncoding
 	}
 	if validate {
@@ -591,6 +645,47 @@ func decode(payload []byte, allowUnassignedTimestamp, validate bool) (Command, e
 		}
 	}
 	return cmd, nil
+}
+
+func legacyFloatQuantity(payload []byte) engine.QtyLots {
+	return engine.QtyLots(legacyFloatScaled(payload, 8))
+}
+
+func legacyFloatPrice(payload []byte) engine.PriceTicks {
+	return engine.PriceTicks(legacyFloatScaled(payload, 8))
+}
+
+func legacyFloatScaled(payload []byte, scale uint8) int64 {
+	value := math.Float64frombits(binary.LittleEndian.Uint64(payload))
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0
+	}
+	rat := new(big.Rat).SetFloat64(value)
+	if rat == nil {
+		return 0
+	}
+	rat.Mul(rat, new(big.Rat).SetInt(new(big.Int).Exp(
+		big.NewInt(10),
+		big.NewInt(int64(scale)),
+		nil,
+	)))
+	quotient := new(big.Int)
+	remainder := new(big.Int)
+	quotient.QuoRem(rat.Num(), rat.Denom(), remainder)
+	if remainder.Sign() != 0 {
+		twice := new(big.Int).Lsh(new(big.Int).Abs(remainder), 1)
+		if twice.Cmp(rat.Denom()) >= 0 {
+			if rat.Sign() < 0 {
+				quotient.Sub(quotient, big.NewInt(1))
+			} else {
+				quotient.Add(quotient, big.NewInt(1))
+			}
+		}
+	}
+	if !quotient.IsInt64() {
+		return 0
+	}
+	return quotient.Int64()
 }
 
 func (c Command) Validate() error {
@@ -619,8 +714,8 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 
 	switch c.Kind {
 	case KindPlaceLimit, KindPlaceMarket, KindMove:
-		if c.Size <= 0 || math.IsNaN(c.Size) || math.IsInf(c.Size, 0) {
-			return fmt.Errorf("%w: size must be finite and positive", ErrInvalidCommand)
+		if c.Size <= 0 {
+			return fmt.Errorf("%w: size must be positive", ErrInvalidCommand)
 		}
 	case KindCancel:
 		if c.Size != 0 || c.Price != 0 {
@@ -631,8 +726,8 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 	}
 
 	if (c.Kind == KindPlaceLimit || c.Kind == KindMove) &&
-		(c.Price <= 0 || math.IsNaN(c.Price) || math.IsInf(c.Price, 0)) {
-		return fmt.Errorf("%w: limit price must be finite and positive", ErrInvalidCommand)
+		c.Price <= 0 {
+		return fmt.Errorf("%w: limit price must be positive", ErrInvalidCommand)
 	}
 	if c.QuantityUnit != 0 && c.QuantityUnit != engine.QuantityUnitBase && c.QuantityUnit != engine.QuantityUnitQuote {
 		return fmt.Errorf("%w: unknown quantity unit %d", ErrInvalidCommand, c.QuantityUnit)
@@ -661,10 +756,48 @@ func (c Command) validate(allowUnassignedTimestamp bool) error {
 	if c.Kind == KindMove && c.ProtectionPrice != 0 {
 		return fmt.Errorf("%w: move cannot carry a protection price", ErrInvalidCommand)
 	}
-	if c.ProtectionPrice < 0 || math.IsNaN(c.ProtectionPrice) || math.IsInf(c.ProtectionPrice, 0) {
-		return fmt.Errorf("%w: protection price must be finite and non-negative", ErrInvalidCommand)
+	if c.ProtectionPrice < 0 {
+		return fmt.Errorf("%w: protection price must be non-negative", ErrInvalidCommand)
+	}
+	if err := c.validateScaleMetadata(); err != nil {
+		return err
 	}
 	return nil
+}
+
+func (c Command) validateScaleMetadata() error {
+	if c.PriceScale == 0 && c.QtyScale == 0 && c.QuoteScale == 0 && c.ScaleVersion == 0 {
+		return nil
+	}
+	if c.PriceScale > fixedpoint.MaxScale ||
+		c.QtyScale > fixedpoint.MaxScale ||
+		c.QuoteScale > fixedpoint.MaxScale {
+		return fmt.Errorf("%w: scale exceeds %d", ErrInvalidCommand, fixedpoint.MaxScale)
+	}
+	if c.ScaleVersion == 0 {
+		return fmt.Errorf("%w: scale version must be positive", ErrInvalidCommand)
+	}
+	return nil
+}
+
+// ValidateMarketRules rejects commands produced under a different scale
+// version before they can mutate a recovered orderbook.
+func (c Command) ValidateMarketRules(rules engine.MarketRules) error {
+	if c.ScaleVersion == 0 {
+		return nil
+	}
+	return rules.ValidateScaleMetadata(c.PriceScale, c.QtyScale, c.QuoteScale, c.ScaleVersion)
+}
+
+func (c Command) normalizedScaleMetadata() Command {
+	if c.PriceScale == 0 && c.QtyScale == 0 && c.QuoteScale == 0 && c.ScaleVersion == 0 {
+		rules := engine.DefaultMarketRules()
+		c.PriceScale = rules.PriceScale
+		c.QtyScale = rules.QtyScale
+		c.QuoteScale = rules.QuoteScale
+		c.ScaleVersion = rules.ScaleVersion
+	}
+	return c
 }
 
 func (c Command) Order() *engine.Order {
@@ -682,6 +815,10 @@ func (c Command) OrderSpec() engine.OrderSpec {
 		QuantityUnit:    c.QuantityUnit,
 		TimeInForce:     c.TimeInForce,
 		ProtectionPrice: c.ProtectionPrice,
+		PriceScale:      c.PriceScale,
+		QtyScale:        c.QtyScale,
+		QuoteScale:      c.QuoteScale,
+		ScaleVersion:    c.ScaleVersion,
 	}
 }
 

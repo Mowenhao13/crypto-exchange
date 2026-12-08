@@ -20,7 +20,7 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 			Market:    "ETH-USDT",
 			OrderID:   engine.OrderID(100),
 			UserID:    7,
-			Size:      2.5,
+			Size:      250_000_000,
 			Price:     10_000,
 			Bid:       true,
 			Timestamp: 123,
@@ -30,7 +30,7 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 			Market:    "BTC-USDT",
 			OrderID:   engine.OrderID(101),
 			UserID:    8,
-			Size:      1.25,
+			Size:      125_000_000,
 			Bid:       false,
 			Timestamp: 124,
 		},
@@ -46,7 +46,7 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 			Market:       "ETH-USDT",
 			OrderID:      engine.OrderID(101),
 			UserID:       8,
-			Size:         1.5,
+			Size:         150_000_000,
 			Price:        10_100,
 			Bid:          true,
 			Timestamp:    126,
@@ -64,8 +64,9 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(decoded, command) {
-			t.Fatalf("decoded %+v, want %+v", decoded, command)
+		want := command.normalizedScaleMetadata()
+		if !reflect.DeepEqual(decoded, want) {
+			t.Fatalf("decoded %+v, want %+v", decoded, want)
 		}
 	}
 }
@@ -76,7 +77,7 @@ func TestAppendEncodeReusesBufferWithoutChangingPayload(t *testing.T) {
 		Market:    "ETH-USDT",
 		OrderID:   1,
 		UserID:    7,
-		Size:      2.5,
+		Size:      250_000_000,
 		Price:     10_000,
 		Bid:       true,
 		Timestamp: 123,
@@ -110,15 +111,15 @@ func TestAppendEncodeReusesBufferWithoutChangingPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(decodedFirst, first) {
-		t.Fatalf("first payload changed: %+v, want %+v", decodedFirst, first)
+	if !reflect.DeepEqual(decodedFirst, first.normalizedScaleMetadata()) {
+		t.Fatalf("first payload changed: %+v, want %+v", decodedFirst, first.normalizedScaleMetadata())
 	}
 	decodedSecond, err := Decode(buffer[firstSize:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(decodedSecond, second) {
-		t.Fatalf("second payload = %+v, want %+v", decodedSecond, second)
+	if !reflect.DeepEqual(decodedSecond, second.normalizedScaleMetadata()) {
+		t.Fatalf("second payload = %+v, want %+v", decodedSecond, second.normalizedScaleMetadata())
 	}
 }
 
@@ -251,6 +252,7 @@ func TestJournalDurableReplay(t *testing.T) {
 			Timestamp: 102,
 		},
 	}
+	commands = normalizedCommands(commands)
 	indexes, err := appendCommandBatch(
 		context.Background(),
 		journal,
@@ -353,6 +355,7 @@ func TestJournalReplaysOrderbookState(t *testing.T) {
 			Timestamp: 105,
 		},
 	}
+	commands = normalizedCommands(commands)
 	for _, command := range commands {
 		if _, err := appendCommand(context.Background(), journal, command); err != nil {
 			t.Fatal(err)
@@ -406,6 +409,7 @@ func TestJournalReplaysOrderbookState(t *testing.T) {
 }
 
 func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
+	const unit = 100_000_000
 	dir := t.TempDir()
 	journal, err := Open(dir, wal.Options{})
 	if err != nil {
@@ -419,8 +423,8 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Market:    "ETH-USDT",
 			OrderID:   1,
 			UserID:    10,
-			Size:      1,
-			Price:     100,
+			Size:      unit,
+			Price:     100 * unit,
 			Bid:       false,
 			Timestamp: 100,
 		},
@@ -429,8 +433,8 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Market:    "ETH-USDT",
 			OrderID:   2,
 			UserID:    11,
-			Size:      2,
-			Price:     110,
+			Size:      2 * unit,
+			Price:     110 * unit,
 			Bid:       false,
 			Timestamp: 101,
 		},
@@ -439,8 +443,8 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Market:      "ETH-USDT",
 			OrderID:     3,
 			UserID:      20,
-			Size:        1,
-			Price:       100,
+			Size:        unit,
+			Price:       100 * unit,
 			Bid:         true,
 			Timestamp:   102,
 			TimeInForce: engine.TimeInForceIOC,
@@ -450,8 +454,8 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Market:      "ETH-USDT",
 			OrderID:     4,
 			UserID:      21,
-			Size:        2,
-			Price:       109,
+			Size:        2 * unit,
+			Price:       109 * unit,
 			Bid:         true,
 			Timestamp:   103,
 			TimeInForce: engine.TimeInForceFOK,
@@ -461,20 +465,20 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Market:          "ETH-USDT",
 			OrderID:         5,
 			UserID:          22,
-			Size:            150,
+			Size:            150_000_000,
 			Bid:             true,
 			Timestamp:       104,
 			QuantityUnit:    engine.QuantityUnitQuote,
 			TimeInForce:     engine.TimeInForceIOC,
-			ProtectionPrice: 115,
+			ProtectionPrice: 115 * unit,
 		},
 		{
 			Kind:      KindPlaceLimit,
 			Market:    "ETH-USDT",
 			OrderID:   6,
 			UserID:    30,
-			Size:      1,
-			Price:     120,
+			Size:      unit,
+			Price:     120 * unit,
 			Bid:       false,
 			Timestamp: 105,
 		},
@@ -483,8 +487,8 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Market:       "ETH-USDT",
 			OrderID:      6,
 			UserID:       30,
-			Size:         2,
-			Price:        121,
+			Size:         2 * unit,
+			Price:        121 * unit,
 			Bid:          false,
 			Timestamp:    106,
 			QuantityUnit: engine.QuantityUnitBase,
@@ -495,8 +499,8 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Market:       "ETH-USDT",
 			OrderID:      6,
 			UserID:       30,
-			Size:         2,
-			Price:        121,
+			Size:         2 * unit,
+			Price:        121 * unit,
 			Bid:          false,
 			Timestamp:    107,
 			QuantityUnit: engine.QuantityUnitBase,
@@ -510,6 +514,7 @@ func TestJournalReplayIsDeterministicForLimitMarketLifecycle(t *testing.T) {
 			Timestamp: 108,
 		},
 	}
+	commands = normalizedCommands(commands)
 	for _, cmd := range commands {
 		if _, err := appendCommand(context.Background(), journal, cmd); err != nil {
 			t.Fatal(err)
@@ -695,12 +700,13 @@ func TestJournalParallelEncodingPreservesBatchOrder(t *testing.T) {
 			Market:    fmt.Sprintf("S-%03d", i%17),
 			OrderID:   engine.OrderID(i + 1),
 			UserID:    int64(i%31 + 1),
-			Size:      float64(i%9 + 1),
-			Price:     float64(10_000 + i%101),
+			Size:      engine.QtyLots(i%9 + 1),
+			Price:     engine.PriceTicks(10_000 + i%101),
 			Bid:       i%2 == 0,
 			Timestamp: int64(i + 1),
 		}
 	}
+	commands = normalizedCommands(commands)
 	indexes, err := appendCommandBatch(
 		context.Background(),
 		journal,
@@ -779,8 +785,8 @@ func BenchmarkEncodeCommandBatchShards(b *testing.B) {
 			Market:       fmt.Sprintf("SYMBOL-%05d", i%997),
 			OrderID:      engine.OrderID(i + 1),
 			UserID:       int64(i%10_000 + 1),
-			Size:         float64(i%100 + 1),
-			Price:        float64(10_000 + i%1_000),
+			Size:         engine.QtyLots(i%100 + 1),
+			Price:        engine.PriceTicks(10_000 + i%1_000),
 			Bid:          i%2 == 0,
 			Timestamp:    int64(i + 1),
 			QuantityUnit: engine.QuantityUnitBase,
@@ -857,6 +863,13 @@ func appendCommand(ctx context.Context, journal *Journal, command Command) (uint
 		return 0, err
 	}
 	return indexes[0], nil
+}
+
+func normalizedCommands(commands []Command) []Command {
+	for i := range commands {
+		commands[i] = commands[i].normalizedScaleMetadata()
+	}
+	return commands
 }
 
 func appendCommandBatch(

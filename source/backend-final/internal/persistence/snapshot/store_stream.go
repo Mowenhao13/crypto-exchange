@@ -8,7 +8,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 )
 
-// WriteBookStream writes one V3 snapshot atomically from a live orderbook.
+// WriteBookStream writes one V4 snapshot atomically from a live orderbook.
 func (s *Store) WriteBookStream(
 	ctx context.Context,
 	source BookSource,
@@ -33,7 +33,7 @@ func (s *Store) WriteBookStream(
 		}
 	}()
 
-	written, _, err := EncodeBookStreamV3(ctx, file, source, options)
+	written, _, err := EncodeBookStreamV4(ctx, file, source, options)
 	if err != nil {
 		return 0, err
 	}
@@ -66,7 +66,7 @@ func (s *Store) RestoreStream(
 	return RestoreFileStream(ctx, s.path, expectedMarket, book, options)
 }
 
-// LoadHeader reads and validates only the persisted V3 header.
+// LoadHeader reads and validates only the persisted V4 header.
 func (s *Store) LoadHeader() (Header, error) {
 	if s == nil {
 		return Header{}, fmt.Errorf("snapshot: store must not be nil")

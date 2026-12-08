@@ -3,18 +3,16 @@ package trade
 import (
 	"errors"
 	"fmt"
-	"math"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
 
 const (
-	EventVersion = 1
-	AmountScale  = 8
+	EventVersion = 2
 )
 
 type Side string
@@ -39,6 +37,13 @@ type Event struct {
 	Price         string `json:"price"`
 	Qty           string `json:"qty"`
 	QuoteQty      string `json:"quote_qty"`
+	PriceTicks    string `json:"price_ticks"`
+	QtyLots       string `json:"qty_lots"`
+	QuoteUnits    string `json:"quote_units"`
+	PriceScale    uint8  `json:"price_scale"`
+	QtyScale      uint8  `json:"qty_scale"`
+	QuoteScale    uint8  `json:"quote_scale"`
+	ScaleVersion  uint32 `json:"scale_version"`
 	MakerUserID   int64  `json:"maker_user_id"`
 	MakerOrderID  uint64 `json:"maker_order_id"`
 	TakerUserID   int64  `json:"taker_user_id"`
@@ -50,9 +55,13 @@ type Event struct {
 type MarketTrade struct {
 	TradeID      uint64
 	Symbol       string
-	Price        string
-	Qty          string
-	QuoteQty     string
+	PriceTicks   engine.PriceTicks
+	QtyLots      engine.QtyLots
+	QuoteUnits   engine.QuoteUnits
+	PriceScale   uint8
+	QtyScale     uint8
+	QuoteScale   uint8
+	ScaleVersion uint32
 	MakerOrderID uint64
 	TakerOrderID uint64
 	Aggressor    Side
@@ -60,18 +69,22 @@ type MarketTrade struct {
 }
 
 type UserTrade struct {
-	UserID    int64
-	TradeID   uint64
-	OrderID   uint64
-	Symbol    string
-	Side      Side
-	Role      Role
-	Price     string
-	Qty       string
-	QuoteQty  string
-	Fee       string
-	FeeAsset  string
-	CreatedAt int64
+	UserID       int64
+	TradeID      uint64
+	OrderID      uint64
+	Symbol       string
+	Side         Side
+	Role         Role
+	PriceTicks   engine.PriceTicks
+	QtyLots      engine.QtyLots
+	QuoteUnits   engine.QuoteUnits
+	PriceScale   uint8
+	QtyScale     uint8
+	QuoteScale   uint8
+	ScaleVersion uint32
+	FeeUnits     string
+	FeeAsset     string
+	CreatedAt    int64
 }
 
 var (
@@ -98,11 +111,20 @@ func FromEngine(event engine.Event) (Event, error) {
 	if tradeEvent.Timestamp <= 0 {
 		return Event{}, fmt.Errorf("%w: created_at is invalid", ErrInvalidEvent)
 	}
-	if tradeEvent.Size <= 0 || math.IsNaN(tradeEvent.Size) || math.IsInf(tradeEvent.Size, 0) {
+	if tradeEvent.Size <= 0 {
 		return Event{}, fmt.Errorf("%w: qty is invalid", ErrInvalidEvent)
 	}
-	if tradeEvent.Price <= 0 || math.IsNaN(tradeEvent.Price) || math.IsInf(tradeEvent.Price, 0) {
+	if tradeEvent.Price <= 0 {
 		return Event{}, fmt.Errorf("%w: price is invalid", ErrInvalidEvent)
+	}
+	if tradeEvent.QuoteUnits <= 0 {
+		return Event{}, fmt.Errorf("%w: quote qty is invalid", ErrInvalidEvent)
+	}
+	if event.PriceScale > fixedpoint.MaxScale ||
+		event.QtyScale > fixedpoint.MaxScale ||
+		event.QuoteScale > fixedpoint.MaxScale ||
+		event.ScaleVersion == 0 {
+		return Event{}, fmt.Errorf("%w: scale metadata is invalid", ErrInvalidEvent)
 	}
 
 	ask := tradeEvent.AskOrder
@@ -123,9 +145,16 @@ func FromEngine(event engine.Event) (Event, error) {
 		Version:       EventVersion,
 		TradeID:       tradeEvent.TradeID,
 		Symbol:        symbol,
-		Price:         fixedDecimal(tradeEvent.Price),
-		Qty:           fixedDecimal(tradeEvent.Size),
-		QuoteQty:      fixedDecimal(tradeEvent.Price * tradeEvent.Size),
+		Price:         fixedpoint.FormatInt64(int64(tradeEvent.Price), event.PriceScale),
+		Qty:           fixedpoint.FormatInt64(int64(tradeEvent.Size), event.QtyScale),
+		QuoteQty:      fixedpoint.FormatInt64(int64(tradeEvent.QuoteUnits), event.QuoteScale),
+		PriceTicks:    strconv.FormatInt(int64(tradeEvent.Price), 10),
+		QtyLots:       strconv.FormatInt(int64(tradeEvent.Size), 10),
+		QuoteUnits:    strconv.FormatInt(int64(tradeEvent.QuoteUnits), 10),
+		PriceScale:    event.PriceScale,
+		QtyScale:      event.QtyScale,
+		QuoteScale:    event.QuoteScale,
+		ScaleVersion:  event.ScaleVersion,
 		MakerUserID:   maker.UserID,
 		MakerOrderID:  maker.ID.Uint64(),
 		TakerUserID:   taker.UserID,
@@ -155,18 +184,42 @@ func (e Event) Validate() error {
 	if err := validateSymbol(e.Symbol); err != nil {
 		return err
 	}
-	amounts := []struct {
-		name  string
-		value string
-	}{
-		{name: "price", value: e.Price},
-		{name: "qty", value: e.Qty},
-		{name: "quote_qty", value: e.QuoteQty},
+	if e.PriceScale > fixedpoint.MaxScale ||
+		e.QtyScale > fixedpoint.MaxScale ||
+		e.QuoteScale > fixedpoint.MaxScale ||
+		e.ScaleVersion == 0 {
+		return fmt.Errorf("%w: scale metadata is invalid", ErrInvalidEvent)
 	}
-	for _, amount := range amounts {
-		if !positiveDecimal(amount.value) {
-			return fmt.Errorf("%w: %s is invalid", ErrInvalidEvent, amount.name)
-		}
+	priceTicks, err := strconv.ParseInt(e.PriceTicks, 10, 64)
+	if err != nil || priceTicks <= 0 {
+		return fmt.Errorf("%w: price_ticks is invalid", ErrInvalidEvent)
+	}
+	qtyLots, err := strconv.ParseInt(e.QtyLots, 10, 64)
+	if err != nil || qtyLots <= 0 {
+		return fmt.Errorf("%w: qty_lots is invalid", ErrInvalidEvent)
+	}
+	quoteUnits, err := strconv.ParseInt(e.QuoteUnits, 10, 64)
+	if err != nil || quoteUnits <= 0 {
+		return fmt.Errorf("%w: quote_units is invalid", ErrInvalidEvent)
+	}
+	if err := validateDecimalScale(e.Price, priceTicks, e.PriceScale); err != nil {
+		return fmt.Errorf("%w: price is invalid", ErrInvalidEvent)
+	}
+	if err := validateDecimalScale(e.Qty, qtyLots, e.QtyScale); err != nil {
+		return fmt.Errorf("%w: qty is invalid", ErrInvalidEvent)
+	}
+	if err := validateDecimalScale(e.QuoteQty, quoteUnits, e.QuoteScale); err != nil {
+		return fmt.Errorf("%w: quote_qty is invalid", ErrInvalidEvent)
+	}
+	expectedQuote, err := fixedpoint.MulDivRound(
+		priceTicks,
+		qtyLots,
+		e.PriceScale,
+		e.QtyScale,
+		e.QuoteScale,
+	)
+	if err != nil || expectedQuote != quoteUnits {
+		return fmt.Errorf("%w: quote_qty does not match price and qty", ErrInvalidEvent)
 	}
 	if !validSide(e.AggressorSide) {
 		return fmt.Errorf("%w: aggressor side=%q", ErrInvalidEvent, e.AggressorSide)
@@ -179,9 +232,13 @@ func (e Event) MarketTrade() MarketTrade {
 	return MarketTrade{
 		TradeID:      e.TradeID,
 		Symbol:       e.Symbol,
-		Price:        e.Price,
-		Qty:          e.Qty,
-		QuoteQty:     e.QuoteQty,
+		PriceTicks:   engine.PriceTicks(mustParseInt64(e.PriceTicks)),
+		QtyLots:      engine.QtyLots(mustParseInt64(e.QtyLots)),
+		QuoteUnits:   engine.QuoteUnits(mustParseInt64(e.QuoteUnits)),
+		PriceScale:   e.PriceScale,
+		QtyScale:     e.QtyScale,
+		QuoteScale:   e.QuoteScale,
+		ScaleVersion: e.ScaleVersion,
 		MakerOrderID: e.MakerOrderID,
 		TakerOrderID: e.TakerOrderID,
 		Aggressor:    e.AggressorSide,
@@ -200,42 +257,42 @@ func (e Event) UserTrades() [2]UserTrade {
 
 	return [2]UserTrade{
 		{
-			UserID:    e.MakerUserID,
-			TradeID:   e.TradeID,
-			OrderID:   e.MakerOrderID,
-			Symbol:    e.Symbol,
-			Side:      makerSide,
-			Role:      RoleMaker,
-			Price:     e.Price,
-			Qty:       e.Qty,
-			QuoteQty:  e.QuoteQty,
-			Fee:       "0",
-			FeeAsset:  "",
-			CreatedAt: e.CreatedAt,
+			UserID:       e.MakerUserID,
+			TradeID:      e.TradeID,
+			OrderID:      e.MakerOrderID,
+			Symbol:       e.Symbol,
+			Side:         makerSide,
+			Role:         RoleMaker,
+			PriceTicks:   engine.PriceTicks(mustParseInt64(e.PriceTicks)),
+			QtyLots:      engine.QtyLots(mustParseInt64(e.QtyLots)),
+			QuoteUnits:   engine.QuoteUnits(mustParseInt64(e.QuoteUnits)),
+			PriceScale:   e.PriceScale,
+			QtyScale:     e.QtyScale,
+			QuoteScale:   e.QuoteScale,
+			ScaleVersion: e.ScaleVersion,
+			FeeUnits:     "0",
+			FeeAsset:     "",
+			CreatedAt:    e.CreatedAt,
 		},
 		{
-			UserID:    e.TakerUserID,
-			TradeID:   e.TradeID,
-			OrderID:   e.TakerOrderID,
-			Symbol:    e.Symbol,
-			Side:      takerSide,
-			Role:      RoleTaker,
-			Price:     e.Price,
-			Qty:       e.Qty,
-			QuoteQty:  e.QuoteQty,
-			Fee:       "0",
-			FeeAsset:  "",
-			CreatedAt: e.CreatedAt,
+			UserID:       e.TakerUserID,
+			TradeID:      e.TradeID,
+			OrderID:      e.TakerOrderID,
+			Symbol:       e.Symbol,
+			Side:         takerSide,
+			Role:         RoleTaker,
+			PriceTicks:   engine.PriceTicks(mustParseInt64(e.PriceTicks)),
+			QtyLots:      engine.QtyLots(mustParseInt64(e.QtyLots)),
+			QuoteUnits:   engine.QuoteUnits(mustParseInt64(e.QuoteUnits)),
+			PriceScale:   e.PriceScale,
+			QtyScale:     e.QtyScale,
+			QuoteScale:   e.QuoteScale,
+			ScaleVersion: e.ScaleVersion,
+			FeeUnits:     "0",
+			FeeAsset:     "",
+			CreatedAt:    e.CreatedAt,
 		},
 	}
-}
-
-func fixedDecimal(value float64) string {
-	formatted := strconv.FormatFloat(value, 'f', AmountScale, 64)
-	if value > 0 && formatted == "0.00000000" {
-		return "0.00000001"
-	}
-	return formatted
 }
 
 func engineTimestampMicros(timestamp int64) int64 {
@@ -273,9 +330,17 @@ func validateSymbol(symbol string) error {
 	return nil
 }
 
-func positiveDecimal(value string) bool {
-	rat, ok := new(big.Rat).SetString(value)
-	return ok && rat.Sign() > 0
+func validateDecimalScale(value string, ticks int64, scale uint8) error {
+	parsed, err := fixedpoint.ParseInt64(value, scale)
+	if err != nil || parsed != ticks {
+		return fmt.Errorf("decimal does not match integer value")
+	}
+	return nil
+}
+
+func mustParseInt64(value string) int64 {
+	parsed, _ := strconv.ParseInt(value, 10, 64)
+	return parsed
 }
 
 func validSide(side Side) bool {

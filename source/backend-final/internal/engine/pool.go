@@ -56,7 +56,7 @@ func (p *OrderPool) Capacity() int {
 
 // Acquire returns nil when the selected shard is exhausted. The caller must
 // never retain an acquired object after Release.
-func (p *OrderPool) Acquire(shard int, id OrderID, userID int64, size float64, bid bool, timestamp int64) *Order {
+func (p *OrderPool) Acquire(shard int, id OrderID, userID int64, size QtyLots, bid bool, timestamp int64) *Order {
 	o := p.acquire(shard)
 	if o == nil {
 		return nil
@@ -120,7 +120,7 @@ func NewSyncOrderPool() *SyncOrderPool {
 	return p
 }
 
-func (p *SyncOrderPool) Acquire(_ int, id OrderID, userID int64, size float64, bid bool, timestamp int64) *Order {
+func (p *SyncOrderPool) Acquire(_ int, id OrderID, userID int64, size QtyLots, bid bool, timestamp int64) *Order {
 	o := p.pool.Get().(*Order)
 	o.prepare(id, userID, size, bid, timestamp)
 	return o

@@ -1,0 +1,9 @@
+mysql: [Warning] Using a password on the command line interface can be insecure.
+008_fixed_point_trade_columns
+price_ticks	bigint	NO
+qty_lots	bigint	NO
+quote_units	decimal(38,0)	NO
+price_scale	smallint	NO
+qty_scale	smallint	NO
+quote_scale	smallint	NO
+scale_version	int	NO

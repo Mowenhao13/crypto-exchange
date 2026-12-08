@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
-	"math"
 	"math/rand"
 	"reflect"
 	"sort"
@@ -30,8 +29,8 @@ type linearBookInput struct {
 	ID          OrderID
 	UserID      int64
 	Bid         bool
-	Price       float64
-	Size        float64
+	Price       PriceTicks
+	Size        QtyLots
 	Timestamp   int64
 	TimeInForce TimeInForce
 }
@@ -39,14 +38,14 @@ type linearBookInput struct {
 type linearBookTrade struct {
 	MakerID      OrderID
 	TakerID      OrderID
-	Price        float64
-	Size         float64
+	Price        PriceTicks
+	Size         QtyLots
 	AggressorBid bool
 }
 
 type linearBookLevel struct {
-	Price  float64
-	Size   float64
+	Price  PriceTicks
+	Size   QtyLots
 	Orders []OrderID
 }
 
@@ -64,8 +63,8 @@ type linearBookOutput struct {
 type linearBookOrder struct {
 	ID       OrderID
 	Bid      bool
-	Price    float64
-	Size     float64
+	Price    PriceTicks
+	Size     QtyLots
 	Sequence uint64
 }
 
@@ -176,8 +175,8 @@ func runLinearBookHistory(
 			input = linearBookInput{
 				Kind:  linearBookMove,
 				ID:    placementIDs[rng.Intn(len(placementIDs))],
-				Price: float64(95 + rng.Intn(11)),
-				Size:  float64(1 + rng.Intn(3)),
+				Price: PriceTicks(95 + rng.Intn(11)),
+				Size:  QtyLots(1 + rng.Intn(3)),
 			}
 		default:
 			input = linearBookInput{Kind: linearBookRead}
@@ -321,8 +320,8 @@ func newLinearLimitInput(
 		ID:          id,
 		UserID:      int64(id%7 + 1),
 		Bid:         rng.Intn(2) == 0,
-		Price:       float64(95 + rng.Intn(11)),
-		Size:        float64(1 + rng.Intn(3)),
+		Price:       PriceTicks(95 + rng.Intn(11)),
+		Size:        QtyLots(1 + rng.Intn(3)),
 		Timestamp:   int64(id),
 		TimeInForce: timeInForce,
 	}
@@ -336,7 +335,7 @@ func newLinearMarketInput(rng *rand.Rand, nextID *OrderID) linearBookInput {
 		ID:        id,
 		UserID:    int64(id%7 + 1),
 		Bid:       rng.Intn(2) == 0,
-		Size:      float64(1 + rng.Intn(3)),
+		Size:      QtyLots(1 + rng.Intn(3)),
 		Timestamp: int64(id),
 	}
 }
@@ -472,7 +471,7 @@ func applyLinearBookOperation(state *linearBookState, input linearBookInput) lin
 		trades, remaining := linearBookMatch(state, input)
 		if input.Kind == linearBookPlaceLimit &&
 			timeInForce == TimeInForceGTC &&
-			remaining > 1e-9 {
+			remaining > 0 {
 			order := linearBookOrder{
 				ID:       input.ID,
 				Bid:      input.Bid,
@@ -498,7 +497,7 @@ func applyLinearBookOperation(state *linearBookState, input linearBookInput) lin
 		input.Bid = existing.Bid
 		delete(state.Orders, input.ID)
 		trades, remaining := linearBookMatch(state, input)
-		if remaining > 1e-9 {
+		if remaining > 0 {
 			state.Orders[input.ID] = linearBookOrder{
 				ID:       input.ID,
 				Bid:      input.Bid,
@@ -517,9 +516,9 @@ func applyLinearBookOperation(state *linearBookState, input linearBookInput) lin
 	}
 }
 
-func linearBookCrossingVolume(state linearBookState, input linearBookInput) float64 {
+func linearBookCrossingVolume(state linearBookState, input linearBookInput) QtyLots {
 	makers := sortedLinearBookMakers(state, input.Bid)
-	total := 0.0
+	var total QtyLots
 	for _, maker := range makers {
 		if !linearBookCrosses(input, maker.Price) || total >= input.Size {
 			break
@@ -532,10 +531,10 @@ func linearBookCrossingVolume(state linearBookState, input linearBookInput) floa
 func linearBookMatch(
 	state *linearBookState,
 	input linearBookInput,
-) ([]linearBookTrade, float64) {
+) ([]linearBookTrade, QtyLots) {
 	remaining := input.Size
 	var trades []linearBookTrade
-	for remaining > 1e-9 {
+	for remaining > 0 {
 		makers := sortedLinearBookMakers(*state, input.Bid)
 		if len(makers) == 0 {
 			break
@@ -545,7 +544,10 @@ func linearBookMatch(
 			break
 		}
 
-		size := math.Min(remaining, maker.Size)
+		size := remaining
+		if maker.Size < size {
+			size = maker.Size
+		}
 		trade := linearBookTrade{
 			MakerID:      maker.ID,
 			TakerID:      input.ID,
@@ -556,7 +558,7 @@ func linearBookMatch(
 		trades = append(trades, trade)
 		remaining -= size
 		maker.Size -= size
-		if maker.Size <= 1e-9 {
+		if maker.Size <= 0 {
 			delete(state.Orders, maker.ID)
 		} else {
 			state.Orders[maker.ID] = maker
@@ -584,7 +586,7 @@ func sortedLinearBookMakers(state linearBookState, incomingBid bool) []linearBoo
 	return makers
 }
 
-func linearBookCrosses(input linearBookInput, makerPrice float64) bool {
+func linearBookCrosses(input linearBookInput, makerPrice PriceTicks) bool {
 	if input.Kind == linearBookPlaceMarket {
 		return true
 	}
@@ -597,13 +599,13 @@ func linearBookCrosses(input linearBookInput, makerPrice float64) bool {
 func linearBookSnapshotFromState(state linearBookState) linearBookSnapshot {
 	var snapshot linearBookSnapshot
 	for _, bid := range []bool{false, true} {
-		byPrice := make(map[float64][]linearBookOrder)
+		byPrice := make(map[PriceTicks][]linearBookOrder)
 		for _, order := range state.Orders {
 			if order.Bid == bid {
 				byPrice[order.Price] = append(byPrice[order.Price], order)
 			}
 		}
-		prices := make([]float64, 0, len(byPrice))
+		prices := make([]PriceTicks, 0, len(byPrice))
 		for price := range byPrice {
 			prices = append(prices, price)
 		}

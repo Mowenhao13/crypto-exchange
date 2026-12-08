@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"math"
 	"reflect"
 	"testing"
 )
@@ -19,7 +18,7 @@ func TestOrderbookSnapshotRestoresAtomicState(t *testing.T) {
 		NewOrderWithID(4, 20, 4, true, 103),
 		NewOrderWithID(5, 21, 2, true, 104),
 	} {
-		price := 10_000.0
+		price := PriceTicks(10_000)
 		switch order.ID {
 		case 3:
 			price = 10_001
@@ -128,7 +127,7 @@ func TestOrderbookRestoreRejectsInvalidSnapshot(t *testing.T) {
 	}
 }
 
-func snapshotLevel(id OrderID, price, size float64, bid bool) BookLevel {
+func snapshotLevel(id OrderID, price PriceTicks, size QtyLots, bid bool) BookLevel {
 	return BookLevel{
 		Price:       price,
 		TotalVolume: size,
@@ -150,9 +149,9 @@ func BenchmarkOrderbookSnapshotAndRestore(b *testing.B) {
 		for order := 0; order < 20; order++ {
 			id++
 			bid := level%2 == 0
-			price := float64(20_000 + level*10)
+			price := PriceTicks(20_000 + level*10)
 			if bid {
-				price = float64(10_000 - level*10)
+				price = PriceTicks(10_000 - level*10)
 			}
 			placed := NewOrderWithID(id, int64(order), 1, bid, int64(id))
 			if _, err := book.PlaceLimitOrder(price, placed); err != nil {
@@ -188,7 +187,7 @@ func TestOrderbookVisitSideMatchesSnapshotHashAndZeroAlloc(t *testing.T) {
 		NewOrderWithID(4, 20, 4, true, 103),
 		NewOrderWithID(5, 21, 2, true, 104),
 	} {
-		price := 10_000.0
+		price := PriceTicks(10_000)
 		switch order.ID {
 		case 3:
 			price = 10_001
@@ -208,9 +207,9 @@ func TestOrderbookVisitSideMatchesSnapshotHashAndZeroAlloc(t *testing.T) {
 			binary.LittleEndian.PutUint64(buf[:], uint64(len(levels)))
 			_, _ = h.Write(buf[:])
 			for _, lvl := range levels {
-				binary.LittleEndian.PutUint64(buf[:], math.Float64bits(lvl.Price))
+				binary.LittleEndian.PutUint64(buf[:], uint64(lvl.Price))
 				_, _ = h.Write(buf[:])
-				binary.LittleEndian.PutUint64(buf[:], math.Float64bits(lvl.TotalVolume))
+				binary.LittleEndian.PutUint64(buf[:], uint64(lvl.TotalVolume))
 				_, _ = h.Write(buf[:])
 				binary.LittleEndian.PutUint64(buf[:], uint64(len(lvl.Orders)))
 				_, _ = h.Write(buf[:])
@@ -219,7 +218,7 @@ func TestOrderbookVisitSideMatchesSnapshotHashAndZeroAlloc(t *testing.T) {
 					_, _ = h.Write(buf[:])
 					binary.LittleEndian.PutUint64(buf[:], uint64(o.UserID))
 					_, _ = h.Write(buf[:])
-					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(o.Size))
+					binary.LittleEndian.PutUint64(buf[:], uint64(o.Size))
 					_, _ = h.Write(buf[:])
 				}
 			}
@@ -237,10 +236,10 @@ func TestOrderbookVisitSideMatchesSnapshotHashAndZeroAlloc(t *testing.T) {
 					binary.LittleEndian.PutUint64(buf[:], uint64(levelCount))
 					_, _ = h.Write(buf[:])
 				},
-				func(price, totalVolume float64, orderCount int) {
-					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(price))
+				func(price PriceTicks, totalVolume QtyLots, orderCount int) {
+					binary.LittleEndian.PutUint64(buf[:], uint64(price))
 					_, _ = h.Write(buf[:])
-					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(totalVolume))
+					binary.LittleEndian.PutUint64(buf[:], uint64(totalVolume))
 					_, _ = h.Write(buf[:])
 					binary.LittleEndian.PutUint64(buf[:], uint64(orderCount))
 					_, _ = h.Write(buf[:])
@@ -250,7 +249,7 @@ func TestOrderbookVisitSideMatchesSnapshotHashAndZeroAlloc(t *testing.T) {
 					_, _ = h.Write(buf[:])
 					binary.LittleEndian.PutUint64(buf[:], uint64(o.UserID))
 					_, _ = h.Write(buf[:])
-					binary.LittleEndian.PutUint64(buf[:], math.Float64bits(o.Size))
+					binary.LittleEndian.PutUint64(buf[:], uint64(o.Size))
 					_, _ = h.Write(buf[:])
 				},
 			)
