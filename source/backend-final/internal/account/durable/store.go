@@ -16,15 +16,16 @@ import (
 )
 
 const (
-	defaultAccountQueueDepth            = 65_536
-	defaultAccountMaxBatchSize          = 64
-	defaultAccountMaxBatchDelay         = 250 * time.Microsecond
-	defaultAccountSnapshotInterval      = 30 * time.Minute
-	defaultAccountProjectionCursorEvery = time.Second
-	defaultAccountProjectionLag         = 2_048
-	defaultAccountProjectionDrain       = 30 * time.Second
-	defaultAccountWALAppendTimeout      = 15 * time.Second
-	defaultAccountProjectionBatchSize   = 128
+	defaultAccountQueueDepth             = 65_536
+	defaultAccountMaxBatchSize           = 64
+	defaultAccountMaxBatchDelay          = 250 * time.Microsecond
+	defaultAccountSnapshotInterval       = 30 * time.Minute
+	defaultAccountProjectionCursorEvery  = time.Second
+	defaultAccountProjectionLag          = 2_048
+	defaultAccountProjectionLowWatermark = 256
+	defaultAccountProjectionDrain        = 30 * time.Second
+	defaultAccountWALAppendTimeout       = 15 * time.Second
+	defaultAccountProjectionBatchSize    = 128
 )
 
 var ErrClosed = errors.New("account durable: closed")
@@ -39,6 +40,7 @@ type Config struct {
 	ProjectionCursorInterval  time.Duration
 	ProjectionBatchSize       int
 	MaxProjectionLag          uint64
+	ProjectionLowWatermark    uint64
 	ProjectionDrainTimeout    time.Duration
 	SnapshotProjectionTimeout time.Duration
 	WALAppendTimeout          time.Duration
@@ -128,6 +130,12 @@ func normalizeConfig(config Config) Config {
 	}
 	if config.MaxProjectionLag == 0 {
 		config.MaxProjectionLag = defaultAccountProjectionLag
+	}
+	if config.ProjectionLowWatermark == 0 {
+		config.ProjectionLowWatermark = config.MaxProjectionLag / 4
+	}
+	if config.ProjectionLowWatermark >= config.MaxProjectionLag {
+		config.ProjectionLowWatermark = config.MaxProjectionLag / 4
 	}
 	if config.ProjectionDrainTimeout <= 0 {
 		config.ProjectionDrainTimeout = defaultAccountProjectionDrain
@@ -645,10 +653,22 @@ func (s *Store) waitProjectionLag(ctx context.Context) error {
 	if limit == 0 {
 		return nil
 	}
+	lowWatermark := s.config.ProjectionLowWatermark
+	throttled := false
 	for {
 		durable := s.journal.DurableIndex()
 		projected := s.projectedIndex.Load()
-		if durable <= projected || durable-projected < limit {
+		lag := uint64(0)
+		if durable > projected {
+			lag = durable - projected
+		}
+		if lag >= limit {
+			throttled = true
+		}
+		if !throttled && lag < limit {
+			return nil
+		}
+		if throttled && lag <= lowWatermark {
 			return nil
 		}
 		select {

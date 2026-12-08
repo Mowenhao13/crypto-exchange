@@ -68,6 +68,12 @@ func ConfigFromEnv(projection account.Store, directory string) (Config, error) {
 	); err != nil {
 		return Config{}, err
 	}
+	if config.ProjectionLowWatermark, err = envPositiveUint64(
+		"EXCHANGE_ACCOUNT_PROJECTION_LOW_WATERMARK",
+		defaultAccountProjectionLowWatermark,
+	); err != nil {
+		return Config{}, err
+	}
 	if config.ProjectionDrainTimeout, err = envPositiveDuration(
 		"EXCHANGE_ACCOUNT_PROJECTION_DRAIN_TIMEOUT",
 		defaultAccountProjectionDrain,
