@@ -114,6 +114,12 @@ p99 由 `max-inflight-commands=512` 限制在约 2 秒。
 内存账户单写者加异步 MySQL projection。单纯继续提高 replay in-flight 或 worker
 数量只会重新拉长 p99。
 
+P1 集合式 reservation SQL 已完成，结果见：
+
+```text
+docs/testing/2026-12-09-account-set-based-batch/README.md
+```
+
 ## 数据隔离
 
 本次运行使用新的隔离数据库：
