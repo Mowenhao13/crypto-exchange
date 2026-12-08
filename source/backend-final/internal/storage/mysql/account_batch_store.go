@@ -403,6 +403,15 @@ func (s *AccountBatchStore) ApplyMutations(
 	}
 	err := s.submit(ctx, func(opCtx context.Context, tx *sqlx.Tx) error {
 		for i, mutation := range mutations {
+			if mutation.Kind != account.MutationSettleTrades {
+				applyErr := applyAccountMutationTx(opCtx, tx, mutation)
+				results[i] = applyErr
+				if applyErr != nil && !account.IsDomainError(applyErr) {
+					return applyErr
+				}
+				continue
+			}
+
 			savepoint := fmt.Sprintf("account_mutation_%d", i)
 			if _, err := tx.ExecContext(opCtx, "SAVEPOINT "+savepoint); err != nil {
 				return err

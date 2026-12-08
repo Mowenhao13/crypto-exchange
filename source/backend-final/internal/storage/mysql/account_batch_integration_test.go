@@ -308,6 +308,94 @@ func TestAccountBatchStoreAppliesMutationsInOrderWithSavepoints(t *testing.T) {
 	assertTableCount(t, ctx, db, "account_reservations", 2)
 }
 
+func TestAccountBatchStoreRollsBackPartialSettleTradesMutation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	db := openIntegrationDB(t, ctx)
+	resetDatabase(t, db)
+	store, err := mysqlstorage.NewAccountBatchStore(
+		mysqlstorage.NewAccountDAO(db),
+		mysqlstorage.AccountBatchOptions{
+			QueueDepth:         256,
+			MaxBatchSize:       16,
+			MaxBatchDelay:      250 * time.Microsecond,
+			TransactionTimeout: 10 * time.Second,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close account batch store: %v", closeErr)
+		}
+	}()
+
+	accounts := account.NewService(store)
+	for _, accountSetup := range []struct {
+		userID   int64
+		currency string
+	}{
+		{userID: 7, currency: "USDT"},
+		{userID: 7, currency: "ETH"},
+		{userID: 8, currency: "USDT"},
+		{userID: 8, currency: "ETH"},
+	} {
+		if _, err := accounts.EnsureAccount(ctx, accountSetup.userID, accountSetup.currency); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := accounts.Deposit(ctx, 7, "USDT", 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Deposit(ctx, 8, "ETH", 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Reserve(ctx, "buy", 7, "USDT", 40); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Reserve(ctx, "sell", 8, "ETH", 2); err != nil {
+		t.Fatal(err)
+	}
+
+	results := store.ApplyMutations(ctx, []account.Mutation{{
+		Kind: account.MutationSettleTrades,
+		Settlements: []account.TradeSettlement{
+			{
+				Reference:               "trade-1",
+				BuyerUserID:             7,
+				SellerUserID:            8,
+				BuyerQuoteReservationID: "buy",
+				SellerBaseReservationID: "sell",
+				BaseCurrency:            "ETH",
+				QuoteCurrency:           "USDT",
+				BaseAmount:              2,
+				QuoteAmount:             40,
+			},
+			{
+				Reference:               "trade-2",
+				BuyerUserID:             7,
+				SellerUserID:            8,
+				BuyerQuoteReservationID: "missing",
+				SellerBaseReservationID: "sell",
+				BaseCurrency:            "ETH",
+				QuoteCurrency:           "USDT",
+				BaseAmount:              1,
+				QuoteAmount:             20,
+			},
+		},
+		CreatedAt: 10,
+	}})
+	if len(results) != 1 || !errors.Is(results[0], account.ErrReservationNotFound) {
+		t.Fatalf("unexpected results: %v", results)
+	}
+	assertDurableMySQLBalance(t, ctx, accounts, 7, "USDT", 60, 40)
+	assertDurableMySQLBalance(t, ctx, accounts, 8, "ETH", 3, 2)
+	assertTableCount(t, ctx, db, "trade_settlements", 0)
+	assertTableCount(t, ctx, db, "account_reservations", 2)
+}
+
 func assertTableCount(t *testing.T, ctx context.Context, db *sqlx.DB, table string, want int) {
 	t.Helper()
 	var count int
