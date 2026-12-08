@@ -35,6 +35,40 @@ func (s *Service) EnsureAccount(ctx context.Context, userID int64, currency stri
 	return s.store.EnsureAccount(ctx, userID, currency, s.now().UnixMilli())
 }
 
+func (s *Service) EnsureAccounts(
+	ctx context.Context,
+	userID int64,
+	currencies ...string,
+) ([]BalanceSnapshot, error) {
+	if userID <= 0 {
+		return nil, ErrInvalidUserID
+	}
+	if len(currencies) == 0 {
+		return []BalanceSnapshot{}, nil
+	}
+	normalized := make([]string, 0, len(currencies))
+	for _, currency := range currencies {
+		value, err := validateAccount(userID, currency)
+		if err != nil {
+			return nil, err
+		}
+		normalized = append(normalized, value)
+	}
+	updatedAt := s.now().UnixMilli()
+	if ensurer, ok := s.store.(MultiAccountEnsurer); ok {
+		return ensurer.EnsureAccounts(ctx, userID, normalized, updatedAt)
+	}
+	balances := make([]BalanceSnapshot, 0, len(normalized))
+	for _, currency := range normalized {
+		balance, err := s.store.EnsureAccount(ctx, userID, currency, updatedAt)
+		if err != nil {
+			return nil, err
+		}
+		balances = append(balances, balance)
+	}
+	return balances, nil
+}
+
 func (s *Service) Deposit(ctx context.Context, userID int64, currency string, amount Amount) (BalanceSnapshot, error) {
 	currency, err := validateAccount(userID, currency)
 	if err != nil {
@@ -157,39 +191,79 @@ func (s *Service) SettleReservation(ctx context.Context, reference, reservationI
 // reservation as one account transaction. Either both asset legs are applied or
 // neither is.
 func (s *Service) SettleTrade(ctx context.Context, settlement TradeSettlement) error {
+	settlement, err := validateTradeSettlement(settlement)
+	if err != nil {
+		return err
+	}
+	return s.store.SettleTrade(ctx, settlement, s.now().UnixMilli())
+}
+
+func (s *Service) SettleTrades(ctx context.Context, settlements []TradeSettlement) error {
+	if len(settlements) == 0 {
+		return nil
+	}
+	normalized := make([]TradeSettlement, len(settlements))
+	for i, settlement := range settlements {
+		value, err := validateTradeSettlement(settlement)
+		if err != nil {
+			return err
+		}
+		normalized[i] = value
+	}
+	createdAt := s.now().UnixMilli()
+	if settler, ok := s.store.(BatchTradeSettler); ok {
+		return settler.SettleTrades(ctx, normalized, createdAt)
+	}
+	for _, settlement := range normalized {
+		if err := s.store.SettleTrade(ctx, settlement, createdAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateTradeSettlement(settlement TradeSettlement) (TradeSettlement, error) {
 	settlement.Reference = strings.TrimSpace(settlement.Reference)
 	settlement.BuyerQuoteReservationID = strings.TrimSpace(settlement.BuyerQuoteReservationID)
 	settlement.SellerBaseReservationID = strings.TrimSpace(settlement.SellerBaseReservationID)
 	if settlement.Reference == "" {
-		return ErrInvalidReference
+		return TradeSettlement{}, ErrInvalidReference
 	}
 	if settlement.BuyerQuoteReservationID == "" || settlement.SellerBaseReservationID == "" {
-		return ErrInvalidReservation
+		return TradeSettlement{}, ErrInvalidReservation
 	}
 	if settlement.BuyerUserID <= 0 || settlement.SellerUserID <= 0 {
-		return ErrInvalidUserID
+		return TradeSettlement{}, ErrInvalidUserID
 	}
 	if settlement.BaseAmount <= 0 || settlement.QuoteAmount <= 0 {
-		return ErrInvalidAmount
+		return TradeSettlement{}, ErrInvalidAmount
 	}
 	baseCurrency, err := validateAccount(settlement.BuyerUserID, settlement.BaseCurrency)
 	if err != nil {
-		return err
+		return TradeSettlement{}, err
 	}
 	quoteCurrency, err := validateAccount(settlement.SellerUserID, settlement.QuoteCurrency)
 	if err != nil {
-		return err
+		return TradeSettlement{}, err
 	}
 	if baseCurrency == quoteCurrency {
-		return ErrInvalidCurrency
+		return TradeSettlement{}, ErrInvalidCurrency
 	}
 	settlement.BaseCurrency = baseCurrency
 	settlement.QuoteCurrency = quoteCurrency
-	return s.store.SettleTrade(ctx, settlement, s.now().UnixMilli())
+	return settlement, nil
 }
 
 func (s *Service) Ledger(ctx context.Context) ([]LedgerEntry, error) {
 	return s.store.Ledger(ctx)
+}
+
+func (s *Service) AccountStats() RuntimeStats {
+	provider, ok := s.store.(StatsProvider)
+	if !ok {
+		return RuntimeStats{}
+	}
+	return provider.AccountStats()
 }
 
 func validateAccount(userID int64, currency string) (string, error) {

@@ -223,6 +223,42 @@ func TestOutboxPersistsAndResumesCursor(t *testing.T) {
 	}
 }
 
+func TestOutboxDrainBatchAcknowledgesCompleteBatches(t *testing.T) {
+	outbox, err := Open(t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+
+	events := []engine.Event{
+		limitEvent(1, 1),
+		limitEvent(2, 2),
+		limitEvent(3, 3),
+	}
+	if _, err := outbox.AppendBatch(events); err != nil {
+		t.Fatal(err)
+	}
+
+	var sizes []int
+	processed, err := outbox.DrainBatch(
+		context.Background(),
+		2,
+		func(_ context.Context, records []Record) error {
+			sizes = append(sizes, len(records))
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 3 || !reflect.DeepEqual(sizes, []int{2, 1}) {
+		t.Fatalf("processed=%d batch_sizes=%v", processed, sizes)
+	}
+	if outbox.Cursor() != 3 {
+		t.Fatalf("cursor=%d want=3", outbox.Cursor())
+	}
+}
+
 func TestNamedCursorIsIndependentFromDefaultConsumer(t *testing.T) {
 	dir := t.TempDir()
 	outbox, err := Open(dir, Options{})

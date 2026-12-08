@@ -39,6 +39,8 @@ type Record struct {
 
 type Handler func(context.Context, Record) error
 
+type BatchHandler func(context.Context, []Record) error
+
 // Outbox stores events until its independent consumers acknowledge them.
 // Delivery is at least once: a crash after handler success and before cursor
 // persistence causes the same record to be delivered again.
@@ -326,6 +328,69 @@ func (o *Outbox) Run(ctx context.Context, handler Handler) error {
 			continue
 		}
 
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(o.poll)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-o.notify:
+		case <-timer.C:
+		}
+	}
+}
+
+// DrainBatch delivers one bounded batch and advances the default cursor only
+// after the whole batch succeeds.
+func (o *Outbox) DrainBatch(ctx context.Context, limit int, handler BatchHandler) (int, error) {
+	if limit < 1 {
+		return 0, ErrInvalidLimit
+	}
+	o.consumeMu.Lock()
+	defer o.consumeMu.Unlock()
+
+	processed := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return processed, err
+		}
+		records, err := o.ReadAfter(o.Cursor(), limit)
+		if err != nil {
+			return processed, err
+		}
+		if len(records) == 0 {
+			return processed, nil
+		}
+		if err := handler(ctx, records); err != nil {
+			return processed, err
+		}
+		if err := o.AckThrough(records[len(records)-1].Index); err != nil {
+			return processed, err
+		}
+		processed += len(records)
+	}
+}
+
+// RunBatch continuously drains bounded batches until the context is canceled.
+func (o *Outbox) RunBatch(ctx context.Context, limit int, handler BatchHandler) error {
+	timer := time.NewTimer(o.poll)
+	defer timer.Stop()
+
+	for {
+		processed, err := o.DrainBatch(ctx, limit, handler)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			return err
+		}
+		if processed > 0 {
+			continue
+		}
 		if !timer.Stop() {
 			select {
 			case <-timer.C:

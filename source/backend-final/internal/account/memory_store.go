@@ -62,6 +62,66 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
+type memoryStoreState struct {
+	accounts         map[accountKey]*Balance
+	reservations     map[string]reservationState
+	settlements      map[settlementKey]settlementState
+	tradeSettlements map[string]tradeSettlementState
+	operations       map[string]accountOperationState
+	ledger           []LedgerEntry
+	nextLedgerID     int64
+}
+
+func (s *MemoryStore) snapshotLocked() memoryStoreState {
+	accounts := make(map[accountKey]*Balance, len(s.accounts))
+	for key, balance := range s.accounts {
+		snapshot := balance.Snapshot()
+		accounts[key] = &Balance{
+			UserID:    snapshot.UserID,
+			Currency:  snapshot.Currency,
+			available: snapshot.Available,
+			frozen:    snapshot.Frozen,
+			updatedAt: snapshot.UpdatedAt,
+		}
+	}
+	reservations := make(map[string]reservationState, len(s.reservations))
+	for key, value := range s.reservations {
+		reservations[key] = value
+	}
+	settlements := make(map[settlementKey]settlementState, len(s.settlements))
+	for key, value := range s.settlements {
+		settlements[key] = value
+	}
+	tradeSettlements := make(map[string]tradeSettlementState, len(s.tradeSettlements))
+	for key, value := range s.tradeSettlements {
+		tradeSettlements[key] = value
+	}
+	operations := make(map[string]accountOperationState, len(s.operations))
+	for key, value := range s.operations {
+		operations[key] = value
+	}
+	ledger := append([]LedgerEntry(nil), s.ledger...)
+	return memoryStoreState{
+		accounts:         accounts,
+		reservations:     reservations,
+		settlements:      settlements,
+		tradeSettlements: tradeSettlements,
+		operations:       operations,
+		ledger:           ledger,
+		nextLedgerID:     s.nextLedgerID,
+	}
+}
+
+func (s *MemoryStore) restoreLocked(snapshot memoryStoreState) {
+	s.accounts = snapshot.accounts
+	s.reservations = snapshot.reservations
+	s.settlements = snapshot.settlements
+	s.tradeSettlements = snapshot.tradeSettlements
+	s.operations = snapshot.operations
+	s.ledger = snapshot.ledger
+	s.nextLedgerID = snapshot.nextLedgerID
+}
+
 func (s *MemoryStore) EnsureAccount(ctx context.Context, userID int64, currency string, updatedAt int64) (BalanceSnapshot, error) {
 	if err := contextError(ctx); err != nil {
 		return BalanceSnapshot{}, err
@@ -77,6 +137,32 @@ func (s *MemoryStore) EnsureAccount(ctx context.Context, userID int64, currency 
 	balance.updatedAt = updatedAt
 	s.accounts[key] = balance
 	return balance.Snapshot(), nil
+}
+
+func (s *MemoryStore) EnsureAccounts(
+	ctx context.Context,
+	userID int64,
+	currencies []string,
+	updatedAt int64,
+) ([]BalanceSnapshot, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	balances := make([]BalanceSnapshot, 0, len(currencies))
+	for _, currency := range currencies {
+		key := accountKey{userID: userID, currency: currency}
+		balance, ok := s.accounts[key]
+		if !ok {
+			balance = NewBalance(userID, currency)
+			balance.updatedAt = updatedAt
+			s.accounts[key] = balance
+		}
+		balances = append(balances, balance.Snapshot())
+	}
+	return balances, nil
 }
 
 func (s *MemoryStore) CreditDeposit(
@@ -437,7 +523,10 @@ func (s *MemoryStore) SettleTrade(ctx context.Context, settlement TradeSettlemen
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.settleTradeLocked(settlement, createdAt)
+}
 
+func (s *MemoryStore) settleTradeLocked(settlement TradeSettlement, createdAt int64) error {
 	if existing, ok := s.tradeSettlements[settlement.Reference]; ok {
 		if existing.settlement == settlement {
 			return nil
@@ -519,8 +608,16 @@ func (s *MemoryStore) SettleTrade(ctx context.Context, settlement TradeSettlemen
 
 	buyerQuoteReservation.remaining -= settlement.QuoteAmount
 	sellerBaseReservation.remaining -= settlement.BaseAmount
-	s.reservations[settlement.BuyerQuoteReservationID] = buyerQuoteReservation
-	s.reservations[settlement.SellerBaseReservationID] = sellerBaseReservation
+	if buyerQuoteReservation.remaining == 0 {
+		delete(s.reservations, settlement.BuyerQuoteReservationID)
+	} else {
+		s.reservations[settlement.BuyerQuoteReservationID] = buyerQuoteReservation
+	}
+	if sellerBaseReservation.remaining == 0 {
+		delete(s.reservations, settlement.SellerBaseReservationID)
+	} else {
+		s.reservations[settlement.SellerBaseReservationID] = sellerBaseReservation
+	}
 	s.tradeSettlements[settlement.Reference] = tradeSettlementState{settlement: settlement}
 	s.appendEntry(LedgerEntry{
 		Reference:     settlement.Reference,
@@ -554,6 +651,26 @@ func (s *MemoryStore) SettleTrade(ctx context.Context, settlement TradeSettlemen
 		Currency:       settlement.BaseCurrency,
 		AvailableDelta: settlement.BaseAmount,
 	}, createdAt)
+	return nil
+}
+
+func (s *MemoryStore) SettleTrades(
+	ctx context.Context,
+	settlements []TradeSettlement,
+	createdAt int64,
+) error {
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := s.snapshotLocked()
+	for _, settlement := range settlements {
+		if err := s.settleTradeLocked(settlement, createdAt); err != nil {
+			s.restoreLocked(before)
+			return err
+		}
+	}
 	return nil
 }
 

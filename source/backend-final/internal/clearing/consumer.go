@@ -32,6 +32,9 @@ func assetsForMarket(market string) (marketAssets, error) {
 
 type Options struct {
 	OnBalanceChanged func(account.BalanceSnapshot)
+	AlreadySettled   func(reference string) bool
+	OnTradeSettled   func(reference string)
+	BatchSize        int
 }
 
 type Consumer struct {
@@ -47,6 +50,9 @@ func NewConsumer(accounts *account.Service, options ...Options) (*Consumer, erro
 	if len(options) > 0 {
 		config = options[0]
 	}
+	if config.BatchSize <= 0 {
+		config.BatchSize = 64
+	}
 	return &Consumer{accounts: accounts, options: config}, nil
 }
 
@@ -54,7 +60,7 @@ func (c *Consumer) Run(ctx context.Context, outbox *outbox.Outbox) error {
 	if outbox == nil {
 		return fmt.Errorf("clearing: outbox must not be nil")
 	}
-	return outbox.Run(ctx, c.Handle)
+	return outbox.RunBatch(ctx, c.options.BatchSize, c.HandleBatch)
 }
 
 func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
@@ -67,7 +73,7 @@ func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
 		c.publishOrderBalance(ctx, event)
 		return nil
 	case engine.EventKindTrade:
-		if err := c.handleTrade(ctx, event); err != nil {
+		if err := c.handleTradeBatch(ctx, []outbox.Record{record}); err != nil {
 			return fmt.Errorf("clearing: settle outbox index %d: %w", record.Index, err)
 		}
 		c.publishTradeBalances(ctx, event)
@@ -77,20 +83,91 @@ func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
 	}
 }
 
-func (c *Consumer) handleTrade(ctx context.Context, event engine.Event) error {
+func (c *Consumer) HandleBatch(ctx context.Context, records []outbox.Record) error {
+	pendingTrades := make([]outbox.Record, 0, len(records))
+	flushTrades := func() error {
+		if len(pendingTrades) == 0 {
+			return nil
+		}
+		if err := c.handleTradeBatch(ctx, pendingTrades); err != nil {
+			return err
+		}
+		for _, record := range pendingTrades {
+			c.publishTradeBalances(ctx, record.Event)
+		}
+		pendingTrades = pendingTrades[:0]
+		return nil
+	}
+
+	for _, record := range records {
+		if record.Event.Kind == engine.EventKindTrade {
+			pendingTrades = append(pendingTrades, record)
+			continue
+		}
+		if record.Event.Kind == engine.EventKindOrderState &&
+			terminalOrderStatus(record.Event.Order.Order.Status) {
+			if err := flushTrades(); err != nil {
+				return err
+			}
+		}
+		if err := c.Handle(ctx, record); err != nil {
+			return err
+		}
+	}
+	return flushTrades()
+}
+
+func (c *Consumer) handleTradeBatch(ctx context.Context, records []outbox.Record) error {
+	type pendingTrade struct {
+		settlement account.TradeSettlement
+	}
+	pending := make([]pendingTrade, 0, len(records))
+	for _, record := range records {
+		settlement, err := buildTradeSettlement(record.Event)
+		if err != nil {
+			return err
+		}
+		if c.options.AlreadySettled != nil &&
+			c.options.AlreadySettled(settlement.Reference) {
+			continue
+		}
+		pending = append(pending, pendingTrade{
+			settlement: settlement,
+		})
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+
+	settlements := make([]account.TradeSettlement, len(pending))
+	for i := range pending {
+		settlements[i] = pending[i].settlement
+	}
+	if err := c.accounts.SettleTrades(ctx, settlements); err != nil {
+		return fmt.Errorf("clearing: settle outbox batch: %w", err)
+	}
+	for _, trade := range pending {
+		if c.options.OnTradeSettled != nil {
+			c.options.OnTradeSettled(trade.settlement.Reference)
+		}
+	}
+	return nil
+}
+
+func buildTradeSettlement(event engine.Event) (account.TradeSettlement, error) {
 	assets, err := assetsForMarket(event.Market)
 	if err != nil {
-		return err
+		return account.TradeSettlement{}, err
 	}
 	baseAmount, err := scaledAmount(int64(event.Trade.Size), event.QtyScale, assets.baseScale)
 	if err != nil {
-		return err
+		return account.TradeSettlement{}, err
 	}
 	quoteAmount, err := scaledAmount(int64(event.Trade.QuoteUnits), event.QuoteScale, assets.quoteScale)
 	if err != nil {
-		return err
+		return account.TradeSettlement{}, err
 	}
-	settlement := account.TradeSettlement{
+	return account.TradeSettlement{
 		Reference:               tradeSettlementReference(event),
 		BuyerUserID:             event.Trade.BidOrder.UserID,
 		SellerUserID:            event.Trade.AskOrder.UserID,
@@ -100,21 +177,7 @@ func (c *Consumer) handleTrade(ctx context.Context, event engine.Event) error {
 		QuoteCurrency:           assets.quote,
 		BaseAmount:              baseAmount,
 		QuoteAmount:             quoteAmount,
-	}
-	if err := c.accounts.SettleTrade(ctx, settlement); err != nil {
-		return err
-	}
-
-	for _, order := range []engine.OrderSnapshot{event.Trade.AskOrder, event.Trade.BidOrder} {
-		if order.Status != engine.OrderStatusFilled {
-			continue
-		}
-		if _, err := c.accounts.ReleaseReservation(ctx, OrderReservationID(order.ID)); err != nil &&
-			!errors.Is(err, account.ErrReservationNotFound) {
-			return fmt.Errorf("clearing: release filled reservation for order %d: %w", order.ID, err)
-		}
-	}
-	return nil
+	}, nil
 }
 
 func (c *Consumer) handleOrderState(ctx context.Context, event engine.Event) error {

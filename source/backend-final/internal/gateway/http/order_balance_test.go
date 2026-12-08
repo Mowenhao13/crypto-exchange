@@ -243,6 +243,90 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	}
 }
 
+func TestAsyncClearingEventuallySettlesMatchedOrders(t *testing.T) {
+	t.Setenv("EXCHANGE_ASYNC_ACCOUNT_CLEARING", "true")
+	ex := newOrderTestExchange(t)
+	e := echo.New()
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+
+	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "async_seller",
+		Email:    "async-seller@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buyer, err := ex.users.Register(context.Background(), userservice.CreateInput{
+		Username: "async_buyer",
+		Email:    "async-buyer@example.com",
+		Password: "correct-horse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccounts(
+		context.Background(),
+		seller.ID,
+		assetETH,
+		assetUSDT,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), seller.ID, assetETH, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.EnsureAccounts(
+		context.Background(),
+		buyer.ID,
+		assetETH,
+		assetUSDT,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.accounts.Deposit(context.Background(), buyer.ID, assetUSDT, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	response := performAuthenticatedRequest(t, e, ex, seller.ID, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": false,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place ask status: got %d body %s", response.Code, response.Body.String())
+	}
+	response = performAuthenticatedRequest(t, e, ex, buyer.ID, http.MethodPost, "/order", `{
+		"UserID": 2,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 1,
+		"Price": 100,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place bid status: got %d body %s", response.Code, response.Body.String())
+	}
+
+	waitFor(t, func() bool {
+		sellerETH, err := ex.accounts.Balance(context.Background(), seller.ID, assetETH)
+		if err != nil {
+			return false
+		}
+		buyerUSDT, err := ex.accounts.Balance(context.Background(), buyer.ID, assetUSDT)
+		if err != nil {
+			return false
+		}
+		return sellerETH.Available == 100_000_000 &&
+			sellerETH.Frozen == 0 &&
+			buyerUSDT.Available == 100_000_000 &&
+			buyerUSDT.Frozen == 0
+	})
+}
+
 func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()

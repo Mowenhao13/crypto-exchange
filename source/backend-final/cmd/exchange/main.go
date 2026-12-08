@@ -38,7 +38,30 @@ func main() {
 	defer db.Close()
 
 	users := user.NewService(mysqlstorage.NewUserDAO(db))
-	accounts := account.NewService(mysqlstorage.NewAccountDAO(db))
+	accountBatchOptions, err := mysqlstorage.AccountBatchOptionsFromEnv()
+	if err != nil {
+		log.Fatalf("load account batch config: %v", err)
+	}
+	accountStore, err := mysqlstorage.NewAccountBatchStore(
+		mysqlstorage.NewAccountDAO(db),
+		accountBatchOptions,
+	)
+	if err != nil {
+		log.Fatalf("create account batch store: %v", err)
+	}
+	defer func() {
+		if err := accountStore.Close(); err != nil {
+			logrus.WithError(err).Error("account batch store shutdown failed")
+		}
+	}()
+	accounts := account.NewService(accountStore)
+	logrus.WithFields(logrus.Fields{
+		"queue_depth":         accountBatchOptions.QueueDepth,
+		"max_batch_size":      accountBatchOptions.MaxBatchSize,
+		"max_batch_delay":     accountBatchOptions.MaxBatchDelay,
+		"transaction_timeout": accountBatchOptions.TransactionTimeout,
+	}).Info("single-writer account batching enabled")
+
 	authOptions, err := auth.OptionsFromEnv()
 	if err != nil {
 		log.Fatalf("load auth config: %v", err)

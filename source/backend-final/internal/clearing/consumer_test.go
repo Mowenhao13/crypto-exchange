@@ -95,6 +95,86 @@ func TestConsumerIgnoresOrderStateEvents(t *testing.T) {
 	}
 }
 
+func TestConsumerSkipsTradeAlreadySettledByGateway(t *testing.T) {
+	event := tradeEvent(1)
+	consumer, err := NewConsumer(account.NewService(), Options{
+		AlreadySettled: func(reference string) bool {
+			return reference == tradeSettlementReference(event)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := consumer.Handle(context.Background(), outbox.Record{Index: 1, Event: event}); err != nil {
+		t.Fatalf("already-settled trade should be skipped: %v", err)
+	}
+}
+
+func TestConsumerSettlesConsecutiveTradesInOneBatch(t *testing.T) {
+	ctx := context.Background()
+	accounts := account.NewService()
+	for _, userID := range []int64{1, 2} {
+		for _, currency := range []string{"ETH", "USDT"} {
+			if _, err := accounts.EnsureAccount(ctx, userID, currency); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := accounts.Deposit(ctx, 1, "ETH", 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Deposit(ctx, 2, "USDT", 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Reserve(ctx, "order:1", 1, "ETH", 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Reserve(ctx, "order:2", 2, "USDT", 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+
+	consumer, err := NewConsumer(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := tradeEvent(1)
+	second := tradeEvent(2)
+	first.Trade.Timestamp = 123
+	second.Trade.Timestamp = 124
+	if err := consumer.HandleBatch(ctx, []outbox.Record{
+		{Index: 1, Event: first},
+		{
+			Index: 2,
+			Event: engine.Event{
+				Sequence: 2,
+				Market:   "ETH",
+				Kind:     engine.EventKindOrderState,
+				Order: engine.OrderStateEvent{
+					Order: engine.OrderSnapshot{
+						ID:     1,
+						UserID: 1,
+						Status: engine.OrderStatusPartiallyFilled,
+					},
+				},
+			},
+		},
+		{Index: 3, Event: second},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	buyerUSDT, err := accounts.Balance(ctx, 2, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sellerETH, err := accounts.Balance(ctx, 1, "ETH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBalance(t, buyerUSDT, 800_000_000, 0)
+	assertBalance(t, sellerETH, 800_000_000, 0)
+}
+
 func TestConsumerReleasesExpiredOrderReservation(t *testing.T) {
 	ctx := context.Background()
 	accounts := account.NewService()

@@ -1,0 +1,7 @@
+go test -race -count=1 ./...
+
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account	1.036s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing	1.042s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	67.453s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/outbox	1.211s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	1.065s

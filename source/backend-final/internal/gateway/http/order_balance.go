@@ -236,10 +236,7 @@ func (ex *Exchange) reserveOrderFunds(
 		return "", err
 	}
 
-	if _, err := ex.accounts.EnsureAccount(ctx, order.UserID, assets.Base); err != nil {
-		return "", err
-	}
-	if _, err := ex.accounts.EnsureAccount(ctx, order.UserID, assets.Quote); err != nil {
+	if _, err := ex.accounts.EnsureAccounts(ctx, order.UserID, assets.Base, assets.Quote); err != nil {
 		return "", err
 	}
 	if amount == 0 {
@@ -279,15 +276,14 @@ func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
 			logrus.WithError(err).WithField("userID", userID).Error("failed to ensure demo user")
 			continue
 		}
-		for _, currency := range []string{assetBTC, assetETH, assetUSDT} {
-			balance, err := ex.accounts.EnsureAccount(ctx, userID, currency)
-			if err != nil {
-				logrus.WithError(err).WithFields(logrus.Fields{
-					"userID":   userID,
-					"currency": currency,
-				}).Error("failed to create demo account")
-				continue
-			}
+		currencies := []string{assetBTC, assetETH, assetUSDT}
+		balances, err := ex.accounts.EnsureAccounts(ctx, userID, currencies...)
+		if err != nil {
+			logrus.WithError(err).WithField("userID", userID).Error("failed to create demo accounts")
+			continue
+		}
+		for index, currency := range currencies {
+			balance := balances[index]
 			if balance.Total() >= demoAmount {
 				continue
 			}

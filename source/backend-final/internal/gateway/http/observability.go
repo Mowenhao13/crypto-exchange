@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 )
 
@@ -31,6 +32,7 @@ func (ex *Exchange) ObservabilitySnapshot() observability.Snapshot {
 		}
 	}
 	if runtime == nil || runtime.sequencer == nil {
+		applyAccountStats(&snapshot, ex.accounts.AccountStats())
 		return snapshot
 	}
 
@@ -50,6 +52,7 @@ func (ex *Exchange) ObservabilitySnapshot() observability.Snapshot {
 	snapshot.LastProgressUnix = stats.LastProgressUnix
 	snapshot.TradeCount = ex.tradeCount.Load()
 	snapshot.TradeQuantity = float64(ex.tradeQuantityLots.Load())
+	applyAccountStats(&snapshot, ex.accounts.AccountStats())
 	if runtime.journal != nil {
 		snapshot.WALDurableIndex = runtime.journal.DurableIndex()
 		if base, err := runtime.journal.BaseIndex(); err == nil {
@@ -60,4 +63,16 @@ func (ex *Exchange) ObservabilitySnapshot() observability.Snapshot {
 		}
 	}
 	return snapshot
+}
+
+func applyAccountStats(snapshot *observability.Snapshot, stats account.RuntimeStats) {
+	snapshot.AccountQueueDepth = stats.QueueDepth
+	snapshot.AccountQueueCapacity = stats.QueueCapacity
+	snapshot.AccountBatches = stats.Batches
+	snapshot.AccountCommands = stats.Commands
+	snapshot.AccountDomainErrors = stats.DomainErrors
+	snapshot.AccountFailedBatches = stats.FailedBatches
+	snapshot.AccountMaxBatch = stats.MaxBatch
+	snapshot.AccountBatchDuration = stats.BatchDurationNS
+	snapshot.AccountMaxBatchDuration = stats.MaxBatchDurationNS
 }
