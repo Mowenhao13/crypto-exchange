@@ -22,7 +22,7 @@ const (
 	defaultAccountSnapshotInterval       = 30 * time.Minute
 	defaultAccountProjectionCursorEvery  = time.Second
 	defaultAccountProjectionLag          = 1_024
-	defaultAccountProjectionLowWatermark = 256
+	defaultAccountProjectionLowWatermark = 768
 	defaultAccountProjectionDrain        = 30 * time.Second
 	defaultAccountWALAppendTimeout       = 15 * time.Second
 	defaultAccountProjectionBatchSize    = 128
@@ -75,8 +75,9 @@ type Store struct {
 	persistedCursor uint64
 	truncateMu      sync.Mutex
 
-	projectedIndex atomic.Uint64
-	snapshotIndex  atomic.Uint64
+	projectedIndex  atomic.Uint64
+	snapshotIndex   atomic.Uint64
+	snapshotBarrier atomic.Uint64
 
 	queuedTotal      atomic.Uint64
 	rejectedTotal    atomic.Uint64
@@ -649,6 +650,9 @@ func (s *Store) enqueueAndWait(
 }
 
 func (s *Store) waitProjectionLag(ctx context.Context) error {
+	if barrier := s.snapshotBarrier.Load(); barrier > 0 {
+		return s.waitProjected(ctx, barrier)
+	}
 	limit := s.config.MaxProjectionLag
 	if limit == 0 {
 		return nil
@@ -958,6 +962,8 @@ func (s *Store) captureAndPublishSnapshot(ctx context.Context) error {
 	if snapshot.WALIndex == 0 || snapshot.WALIndex <= s.snapshotIndex.Load() {
 		return nil
 	}
+	s.snapshotBarrier.Store(snapshot.WALIndex)
+	defer s.snapshotBarrier.Store(0)
 	if err := writeSnapshot(s.snapshotPath, snapshot); err != nil {
 		return err
 	}
