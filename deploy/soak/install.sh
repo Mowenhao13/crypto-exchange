@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKEND="$ROOT/source/backend-final"
 STATE_ROOT="/var/lib/crypto-exchange/soak"
 ITCH_STATE_ROOT="/var/lib/crypto-exchange/nasdaq-multisymbol-soak"
+ITCH_SOURCE="${ITCH_SOURCE:-/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz}"
 SYSTEMD_ROOT="/etc/systemd/system"
 MONITORING_ROOT="/opt/crypto-exchange/monitoring"
 
@@ -36,18 +37,20 @@ upsert_env() {
   fi
 }
 
-upsert_env EXCHANGE_MARKETS "AAPL-USDT,MSFT-USDT"
+upsert_env EXCHANGE_MARKETS ""
+upsert_env EXCHANGE_MARKETS_FILE "$ITCH_STATE_ROOT/markets.list"
 upsert_env EXCHANGE_DATA_DIR "$ITCH_STATE_ROOT/exchange"
 upsert_env EXCHANGE_INGEST_SOCKET "$ITCH_STATE_ROOT/ingest.sock"
 upsert_env EXCHANGE_SNAPSHOT_INTERVAL "30m"
 upsert_env EXCHANGE_SOAK_USER_START_ID "2000"
-upsert_env EXCHANGE_SOAK_USER_COUNT "512"
+upsert_env EXCHANGE_SOAK_USER_COUNT "8"
 upsert_env EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER "false"
 upsert_env EXCHANGE_ACCOUNT_BATCH_QUEUE_DEPTH "65536"
 upsert_env EXCHANGE_ACCOUNT_BATCH_SIZE "512"
 upsert_env EXCHANGE_ACCOUNT_BATCH_DELAY "250us"
 upsert_env EXCHANGE_ACCOUNT_BATCH_TIMEOUT "10s"
 upsert_env EXCHANGE_ASYNC_ACCOUNT_CLEARING "true"
+upsert_env EXCHANGE_SEED_MARKET_ASSETS "true"
 upsert_env EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH "16"
 upsert_env EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE "true"
 upsert_env EXCHANGE_ORDER_POOL_CAPACITY "0"
@@ -60,6 +63,13 @@ sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchreplay ./cmd/itchreplay
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchmarkets ./cmd/itchmarkets
 )
+
+if [[ ! -s "$ITCH_STATE_ROOT/markets.list" ]]; then
+  /usr/local/bin/crypto-exchange-itchmarkets \
+    -source "$ITCH_SOURCE" \
+    -output "$ITCH_STATE_ROOT/markets.list"
+  chown crypto-exchange:crypto-exchange "$ITCH_STATE_ROOT/markets.list"
+fi
 
 install -m 0755 "$ROOT/deploy/soak/observe.sh" /usr/local/libexec/crypto-exchange-soak-observe
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange.service" "$SYSTEMD_ROOT/crypto-exchange.service"
