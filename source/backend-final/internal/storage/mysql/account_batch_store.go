@@ -308,27 +308,14 @@ func (s *AccountBatchStore) ReserveBatch(
 		end := min(start+maxReservationsPerTransaction, len(requests))
 		start, end := start, end
 		applies = append(applies, func(opCtx context.Context, tx *sqlx.Tx) error {
-			for i := start; i < end; i++ {
-				if err := opCtx.Err(); err != nil {
-					results[i] = err
-					continue
-				}
-				request := requests[i]
-				err := reserveTx(
-					opCtx,
-					tx,
-					request.ReservationID,
-					request.UserID,
-					request.Currency,
-					request.Amount,
-					createdAt,
-				)
-				results[i] = err
-				if err != nil && !account.IsDomainError(err) {
-					return err
-				}
-			}
-			return nil
+			batchResults, err := reserveReservationsTx(
+				opCtx,
+				tx,
+				requests[start:end],
+				createdAt,
+			)
+			copy(results[start:end], batchResults)
+			return err
 		})
 	}
 	groupErrors := s.submitGroup(ctx, applies)
@@ -379,24 +366,15 @@ func (s *AccountBatchStore) ReleaseReservations(
 		end := min(start+maxReservationsPerTransaction, len(reservationIDs))
 		start, end := start, end
 		applies = append(applies, func(opCtx context.Context, tx *sqlx.Tx) error {
-			for i := start; i < end; i++ {
-				if err := opCtx.Err(); err != nil {
-					errs[i] = err
-					continue
-				}
-				amount, err := releaseReservationTx(
-					opCtx,
-					tx,
-					reservationIDs[i],
-					createdAt,
-				)
-				amounts[i] = amount
-				errs[i] = err
-				if err != nil && !account.IsDomainError(err) {
-					return err
-				}
-			}
-			return nil
+			batchAmounts, batchErrs, err := releaseReservationsTx(
+				opCtx,
+				tx,
+				reservationIDs[start:end],
+				createdAt,
+			)
+			copy(amounts[start:end], batchAmounts)
+			copy(errs[start:end], batchErrs)
+			return err
 		})
 	}
 	groupErrors := s.submitGroup(ctx, applies)

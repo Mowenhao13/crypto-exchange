@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/jmoiron/sqlx"
@@ -25,10 +26,11 @@ type balanceRow struct {
 }
 
 type reservationRow struct {
-	UserID    int64  `db:"user_id"`
-	Currency  string `db:"currency"`
-	Amount    int64  `db:"amount"`
-	Remaining int64  `db:"remaining"`
+	ReservationID string `db:"reservation_id"`
+	UserID        int64  `db:"user_id"`
+	Currency      string `db:"currency"`
+	Amount        int64  `db:"amount"`
+	Remaining     int64  `db:"remaining"`
 }
 
 type settlementRow struct {
@@ -442,6 +444,208 @@ func releaseReservationTx(
 		FrozenDelta:    -released,
 		CreatedAt:      createdAt,
 	})
+}
+
+func reserveReservationsTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	requests []account.ReservationRequest,
+	createdAt int64,
+) ([]error, error) {
+	results := make([]error, len(requests))
+	if len(requests) == 0 {
+		return results, nil
+	}
+
+	reservationIDs := make([]string, 0, len(requests))
+	for _, request := range requests {
+		reservationIDs = append(reservationIDs, request.ReservationID)
+	}
+	existing, err := lockReservationsByIDs(ctx, tx, reservationIDs)
+	if err != nil {
+		return results, err
+	}
+
+	keys := make([]assetKey, 0, len(requests))
+	for _, request := range requests {
+		keys = append(keys, assetKey{userID: request.UserID, currency: request.Currency})
+	}
+	balances, err := lockAssetBalancesByKeys(ctx, tx, keys)
+	if err != nil {
+		return results, err
+	}
+
+	successful := make(map[string]account.ReservationRequest, len(requests))
+	modified := make(map[assetKey]struct{}, len(balances))
+	reservations := make([]account.ReservationRequest, 0, len(requests))
+	ledgerEntries := make([]account.LedgerEntry, 0, len(requests))
+	for i, request := range requests {
+		if request.Amount <= 0 {
+			results[i] = account.ErrInvalidAmount
+			continue
+		}
+		if reservation, ok := existing[request.ReservationID]; ok {
+			if reservationMatchesRequest(reservation, request) {
+				continue
+			}
+			results[i] = account.ErrReservationConflict
+			continue
+		}
+		if reserved, ok := successful[request.ReservationID]; ok {
+			if reservationRequestMatches(reserved, request) {
+				continue
+			}
+			results[i] = account.ErrReservationConflict
+			continue
+		}
+
+		key := assetKey{userID: request.UserID, currency: request.Currency}
+		current, ok := balances[key]
+		if !ok {
+			results[i] = account.ErrAccountNotFound
+			continue
+		}
+		if current.Available < request.Amount {
+			results[i] = account.ErrInsufficientFunds
+			continue
+		}
+		if current.Frozen > math.MaxInt64-request.Amount {
+			results[i] = account.ErrAmountOverflow
+			continue
+		}
+
+		current.Available -= request.Amount
+		current.Frozen += request.Amount
+		current.UpdatedAt = createdAt
+		balances[key] = current
+		modified[key] = struct{}{}
+		successful[request.ReservationID] = request
+		reservations = append(reservations, request)
+		ledgerEntries = append(ledgerEntries, account.LedgerEntry{
+			Reference:      request.ReservationID,
+			ReservationID:  request.ReservationID,
+			Kind:           account.EntryReserve,
+			UserID:         request.UserID,
+			Currency:       request.Currency,
+			AvailableDelta: -request.Amount,
+			FrozenDelta:    request.Amount,
+			CreatedAt:      createdAt,
+		})
+	}
+
+	if err := updateModifiedBalances(ctx, tx, balances, modified); err != nil {
+		return results, err
+	}
+	if err := insertReservationRows(ctx, tx, reservations, createdAt); err != nil {
+		return results, err
+	}
+	if err := insertLedgerEntries(ctx, tx, ledgerEntries); err != nil {
+		return results, err
+	}
+	return results, nil
+}
+
+func releaseReservationsTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	reservationIDs []string,
+	createdAt int64,
+) ([]account.Amount, []error, error) {
+	amounts := make([]account.Amount, len(reservationIDs))
+	results := make([]error, len(reservationIDs))
+	if len(reservationIDs) == 0 {
+		return amounts, results, nil
+	}
+
+	existing, err := lockReservationsByIDs(ctx, tx, reservationIDs)
+	if err != nil {
+		return amounts, results, err
+	}
+	keys := make([]assetKey, 0, len(reservationIDs))
+	seenForBalances := make(map[string]struct{}, len(reservationIDs))
+	for _, reservationID := range reservationIDs {
+		reservation, ok := existing[reservationID]
+		if !ok {
+			continue
+		}
+		if _, seen := seenForBalances[reservationID]; seen {
+			continue
+		}
+		seenForBalances[reservationID] = struct{}{}
+		keys = append(keys, assetKey{
+			userID:   reservation.UserID,
+			currency: reservation.Currency,
+		})
+	}
+	balances, err := lockAssetBalancesByKeys(ctx, tx, keys)
+	if err != nil {
+		return amounts, results, err
+	}
+
+	releasedSet := make(map[string]struct{}, len(reservationIDs))
+	modified := make(map[assetKey]struct{}, len(balances))
+	releasedIDs := make([]string, 0, len(reservationIDs))
+	ledgerEntries := make([]account.LedgerEntry, 0, len(reservationIDs))
+	for i, reservationID := range reservationIDs {
+		if _, releasedBefore := releasedSet[reservationID]; releasedBefore {
+			results[i] = account.ErrReservationNotFound
+			continue
+		}
+
+		reservation, ok := existing[reservationID]
+		if !ok {
+			results[i] = account.ErrReservationNotFound
+			continue
+		}
+		key := assetKey{userID: reservation.UserID, currency: reservation.Currency}
+		current, ok := balances[key]
+		if !ok {
+			results[i] = account.ErrAccountNotFound
+			continue
+		}
+		released := account.Amount(reservation.Remaining)
+		if current.Available > math.MaxInt64-released {
+			results[i] = account.ErrAmountOverflow
+			continue
+		}
+		if current.Frozen < released {
+			results[i] = account.ErrInsufficientFrozen
+			continue
+		}
+
+		current.Frozen -= released
+		current.Available += released
+		current.UpdatedAt = createdAt
+		balances[key] = current
+		modified[key] = struct{}{}
+		releasedSet[reservationID] = struct{}{}
+		amounts[i] = released
+		releasedIDs = append(releasedIDs, reservationID)
+		if released == 0 {
+			continue
+		}
+		ledgerEntries = append(ledgerEntries, account.LedgerEntry{
+			Reference:      reservationID,
+			ReservationID:  reservationID,
+			Kind:           account.EntryRelease,
+			UserID:         reservation.UserID,
+			Currency:       reservation.Currency,
+			AvailableDelta: released,
+			FrozenDelta:    -released,
+			CreatedAt:      createdAt,
+		})
+	}
+
+	if err := updateModifiedBalances(ctx, tx, balances, modified); err != nil {
+		return amounts, results, err
+	}
+	if err := deleteReservationRows(ctx, tx, releasedIDs); err != nil {
+		return amounts, results, err
+	}
+	if err := insertLedgerEntries(ctx, tx, ledgerEntries); err != nil {
+		return amounts, results, err
+	}
+	return amounts, results, nil
 }
 
 func settleWithdrawalTx(
@@ -952,6 +1156,239 @@ func (r balanceRow) balance() account.BalanceSnapshot {
 	}
 }
 
+func lockReservationsByIDs(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	reservationIDs []string,
+) (map[string]reservationRow, error) {
+	reservations := make(map[string]reservationRow, len(reservationIDs))
+	sortedIDs := uniqueSortedStrings(reservationIDs)
+	if len(sortedIDs) == 0 {
+		return reservations, nil
+	}
+
+	query := fmt.Sprintf(`
+		SELECT reservation_id, user_id, currency, amount, remaining
+		FROM account_reservations
+		WHERE reservation_id IN (%s)
+		FOR UPDATE`,
+		placeholderList(len(sortedIDs)),
+	)
+	args := stringsToAny(sortedIDs)
+	var rows []reservationRow
+	if err := tx.SelectContext(ctx, &rows, query, args...); err != nil {
+		return nil, fmt.Errorf("lock account reservations: %w", err)
+	}
+	for _, row := range rows {
+		reservations[row.ReservationID] = row
+	}
+	return reservations, nil
+}
+
+func lockAssetBalancesByKeys(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	keys []assetKey,
+) (map[assetKey]account.BalanceSnapshot, error) {
+	sortedKeys := uniqueSortedAssetKeys(keys)
+	balances := make(map[assetKey]account.BalanceSnapshot, len(sortedKeys))
+	if len(sortedKeys) == 0 {
+		return balances, nil
+	}
+
+	predicates := make([]string, len(sortedKeys))
+	args := make([]any, 0, len(sortedKeys)*2)
+	for i, key := range sortedKeys {
+		predicates[i] = "(?, ?)"
+		args = append(args, key.userID, key.currency)
+	}
+	query := fmt.Sprintf(`
+		SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE (user_id, currency) IN (%s)
+		FOR UPDATE`,
+		strings.Join(predicates, ", "),
+	)
+	var rows []balanceRow
+	if err := tx.SelectContext(ctx, &rows, query, args...); err != nil {
+		return nil, fmt.Errorf("lock account balances: %w", err)
+	}
+	for _, row := range rows {
+		key := assetKey{userID: row.UserID, currency: row.Currency}
+		balances[key] = row.balance()
+	}
+	return balances, nil
+}
+
+func updateModifiedBalances(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	balances map[assetKey]account.BalanceSnapshot,
+	modified map[assetKey]struct{},
+) error {
+	keys := make([]assetKey, 0, len(modified))
+	for key := range modified {
+		keys = append(keys, key)
+	}
+	for _, key := range uniqueSortedAssetKeys(keys) {
+		if err := updateBalance(ctx, tx, balances[key]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func insertReservationRows(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	reservations []account.ReservationRequest,
+	createdAt int64,
+) error {
+	if len(reservations) == 0 {
+		return nil
+	}
+	values := make([]string, len(reservations))
+	args := make([]any, 0, len(reservations)*7)
+	for i, request := range reservations {
+		values[i] = "(?, ?, ?, ?, ?, ?, ?)"
+		args = append(
+			args,
+			request.ReservationID,
+			request.UserID,
+			request.Currency,
+			request.Amount,
+			request.Amount,
+			createdAt,
+			createdAt,
+		)
+	}
+	query := fmt.Sprintf(`
+		INSERT INTO account_reservations (
+			reservation_id, user_id, currency, amount, remaining, created_at, updated_at
+		) VALUES %s`,
+		strings.Join(values, ", "),
+	)
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return fmt.Errorf("insert account reservations: %w", err)
+	}
+	return nil
+}
+
+func deleteReservationRows(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	reservationIDs []string,
+) error {
+	if len(reservationIDs) == 0 {
+		return nil
+	}
+	query := fmt.Sprintf(
+		`DELETE FROM account_reservations WHERE reservation_id IN (%s)`,
+		placeholderList(len(reservationIDs)),
+	)
+	if _, err := tx.ExecContext(ctx, query, stringsToAny(reservationIDs)...); err != nil {
+		return fmt.Errorf("delete account reservations: %w", err)
+	}
+	return nil
+}
+
+func insertLedgerEntries(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	entries []account.LedgerEntry,
+) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	values := make([]string, len(entries))
+	args := make([]any, 0, len(entries)*8)
+	for i, entry := range entries {
+		values[i] = "(?, ?, ?, ?, ?, ?, ?, ?)"
+		args = append(
+			args,
+			entry.Reference,
+			entry.ReservationID,
+			entry.Kind,
+			entry.UserID,
+			entry.Currency,
+			entry.AvailableDelta,
+			entry.FrozenDelta,
+			entry.CreatedAt,
+		)
+	}
+	query := fmt.Sprintf(`
+		INSERT INTO ledger_entries (
+			reference, reservation_id, kind, user_id, currency,
+			available_delta, frozen_delta, created_at
+		) VALUES %s`,
+		strings.Join(values, ", "),
+	)
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return fmt.Errorf("insert ledger entries: %w", err)
+	}
+	return nil
+}
+
+func reservationMatchesRequest(reservation reservationRow, request account.ReservationRequest) bool {
+	return reservation.UserID == request.UserID &&
+		reservation.Currency == request.Currency &&
+		reservation.Amount == int64(request.Amount)
+}
+
+func reservationRequestMatches(
+	left account.ReservationRequest,
+	right account.ReservationRequest,
+) bool {
+	return left.UserID == right.UserID &&
+		left.Currency == right.Currency &&
+		left.Amount == right.Amount
+}
+
+func uniqueSortedStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func uniqueSortedAssetKeys(keys []assetKey) []assetKey {
+	seen := make(map[assetKey]struct{}, len(keys))
+	result := make([]assetKey, 0, len(keys))
+	for _, key := range keys {
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, key)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].userID == result[j].userID {
+			return result[i].currency < result[j].currency
+		}
+		return result[i].userID < result[j].userID
+	})
+	return result
+}
+
+func placeholderList(count int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
+}
+
+func stringsToAny(values []string) []any {
+	args := make([]any, len(values))
+	for i, value := range values {
+		args[i] = value
+	}
+	return args
+}
+
 func getBalanceForUpdate(ctx context.Context, tx *sqlx.Tx, userID int64, currency string) (account.BalanceSnapshot, error) {
 	const query = `
 		SELECT user_id, currency, available, frozen, updated_at
@@ -970,7 +1407,7 @@ func getBalanceForUpdate(ctx context.Context, tx *sqlx.Tx, userID int64, currenc
 
 func getReservationForUpdate(ctx context.Context, tx *sqlx.Tx, reservationID string) (reservationRow, error) {
 	const query = `
-		SELECT user_id, currency, amount, remaining
+		SELECT reservation_id, user_id, currency, amount, remaining
 		FROM account_reservations
 		WHERE reservation_id = ?
 		FOR UPDATE`
