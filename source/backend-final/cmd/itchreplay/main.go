@@ -176,7 +176,7 @@ func run(cfg config) error {
 	}()
 
 	state := newRunState()
-	metrics, err := newReplayMetrics(provider.Meter())
+	metrics, err := newReplayMetrics(provider.Meter(), state)
 	if err != nil {
 		return fmt.Errorf("initialize replay metrics: %w", err)
 	}
