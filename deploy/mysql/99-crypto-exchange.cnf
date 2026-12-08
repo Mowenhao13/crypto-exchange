@@ -31,7 +31,11 @@ innodb_doublewrite = ON
 
 transaction-isolation = READ-COMMITTED
 binlog-format = ROW
-binlog_expire_logs_seconds = 604800
+# The local soak node has no replica and shares its disk with application
+# state. Keep one hour for short point-in-time diagnosis, then recycle space.
+# Production deployments with PITR requirements should archive binlogs
+# off-host instead of extending local retention.
+binlog_expire_logs_seconds = 3600
 
 general_log = OFF
 slow_query_log = ON

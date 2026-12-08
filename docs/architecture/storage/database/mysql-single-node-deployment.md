@@ -36,7 +36,9 @@
 - `innodb_buffer_pool_size=40G`，约占 62 GiB 物理内存的 65%，为同机应用、页缓存和其他进程保留空间。
 - `innodb_flush_log_at_trx_commit=1`、`sync_binlog=1`，优先保证资金数据安全。
 - `transaction-isolation=READ-COMMITTED`，账户更新配合显式 `SELECT ... FOR UPDATE` 行锁。
-- `binlog-format=ROW`，保留 7 天，支持时间点恢复。
+- `binlog-format=ROW`。本地 soak 节点没有副本，binlog 只保留 1 小时，避免与
+  Exchange WAL、MySQL 数据文件和 Prometheus 数据集争用同一块磁盘。需要
+  时间点恢复的生产环境应把 binlog 归档到远端，而不是延长本地保留期。
 - 关闭 `general_log`；开启 `slow_query_log`，阈值 `0.1s`。
 - `max_connections=500`，连接池由 Go 应用侧限制为最多 50 个连接。
 - `vm.swappiness=1`。没有全局关闭 swap，避免数据库内存增长时影响同机其他服务；资金系统仍应通过容量告警避免进入 swap。
@@ -120,6 +122,12 @@ source/backend-final/internal/storage/mysql/migrations/
 - `schema_migrations`：迁移版本。
 
 金额列当前使用 `DECIMAL(36, 0)`，对应 Go 侧 `int64` 的整数最小单位。生产环境接入 18 位小数资产时，应改为明确的固定精度金额类型，不能继续用 `float64`。
+
+`ledger_entries` 是账户热写路径，只保留
+`idx_ledger_user_currency_id(user_id, currency, id)` 查询索引。历史设计中按
+`reservation_id` 和 `reference` 建的两个二级索引已由迁移
+`009_ledger_hot_path_indexes.sql` 删除，避免每次冻结、释放和结算都维护额外的
+B-Tree。需要按流水引用做全量追查时，使用导出/归档数据或 ClickHouse 投影。
 
 `user_trades` 使用更宽的定点数列：价格和基础币数量为
 `DECIMAL(28, 8)`，计价币总额为 `DECIMAL(38, 8)`，手续费为
