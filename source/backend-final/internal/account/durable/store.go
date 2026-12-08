@@ -21,7 +21,7 @@ const (
 	defaultAccountMaxBatchDelay          = 250 * time.Microsecond
 	defaultAccountSnapshotInterval       = 30 * time.Minute
 	defaultAccountProjectionCursorEvery  = time.Second
-	defaultAccountProjectionLag          = 2_048
+	defaultAccountProjectionLag          = 1_024
 	defaultAccountProjectionLowWatermark = 256
 	defaultAccountProjectionDrain        = 30 * time.Second
 	defaultAccountWALAppendTimeout       = 15 * time.Second

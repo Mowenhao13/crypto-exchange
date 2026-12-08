@@ -209,7 +209,7 @@ deploy/systemd/crypto-exchange-itchreplay.service
 
 ```text
 -duration 8h
--speed 90000
+-speed 80000
 -workers 1023
 -worker-pool-capacity 4096
 -worker-pool-burst 2048
