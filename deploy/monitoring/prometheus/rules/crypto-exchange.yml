@@ -90,3 +90,21 @@ groups:
         annotations:
           summary: Crypto exchange RSS is above 3 GiB
           description: Inspect heap and live order retention before continuing the soak.
+
+      - alert: CryptoExchangeAccountProjectionLagHigh
+        expr: max(crypto_exchange_account_projection_lag) > 4096
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Durable account projection is falling behind
+          description: MySQL projection has more than 4096 account WAL records pending.
+
+      - alert: CryptoExchangeAccountProjectionErrors
+        expr: increase(crypto_exchange_account_projection_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Durable account projection is failing
+          description: Inspect MySQL availability and the account projection logs.

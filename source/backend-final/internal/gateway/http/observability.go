@@ -113,4 +113,9 @@ func applyAccountStats(snapshot *observability.Snapshot, stats account.RuntimeSt
 	snapshot.AccountMaxBatch = stats.MaxBatch
 	snapshot.AccountBatchDuration = stats.BatchDurationNS
 	snapshot.AccountMaxBatchDuration = stats.MaxBatchDurationNS
+	snapshot.AccountDurableIndex = stats.DurableIndex
+	snapshot.AccountProjectionIndex = stats.ProjectionIndex
+	snapshot.AccountProjectionLag = stats.ProjectionLag
+	snapshot.AccountSnapshotIndex = stats.SnapshotIndex
+	snapshot.AccountProjectionErrors = stats.ProjectionErrors
 }

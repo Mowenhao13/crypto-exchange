@@ -72,6 +72,11 @@ type Snapshot struct {
 	AccountMaxBatch         uint64
 	AccountBatchDuration    uint64
 	AccountMaxBatchDuration uint64
+	AccountDurableIndex     uint64
+	AccountProjectionIndex  uint64
+	AccountProjectionLag    uint64
+	AccountSnapshotIndex    uint64
+	AccountProjectionErrors uint64
 	BatchPoolWorkers        int64
 	BatchPoolIdleWorkers    int64
 	BatchPoolQueued         int64
@@ -415,6 +420,41 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 	if err != nil {
 		return err
 	}
+	accountDurableIndex, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.account.durable.index",
+		metric.WithDescription("Latest fdatasync-durable account operation index."),
+	)
+	if err != nil {
+		return err
+	}
+	accountProjectionIndex, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.account.projection.index",
+		metric.WithDescription("Latest account operation applied to MySQL projection."),
+	)
+	if err != nil {
+		return err
+	}
+	accountProjectionLag, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.account.projection.lag",
+		metric.WithDescription("Account WAL records not yet applied to MySQL projection."),
+	)
+	if err != nil {
+		return err
+	}
+	accountSnapshotIndex, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.account.snapshot.index",
+		metric.WithDescription("Latest durable account snapshot index."),
+	)
+	if err != nil {
+		return err
+	}
+	accountProjectionErrors, err := p.meter.Int64ObservableCounter(
+		"crypto.exchange.account.projection.errors",
+		metric.WithDescription("Account projection apply failures."),
+	)
+	if err != nil {
+		return err
+	}
 	batchPoolWorkers, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.batch.pool.workers",
 		metric.WithDescription("Currently active adaptive batch preflight workers."),
@@ -554,6 +594,14 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 				accountMaxBatchDuration,
 				float64(snapshot.AccountMaxBatchDuration)/float64(time.Second),
 			)
+			observer.ObserveInt64(accountDurableIndex, int64(snapshot.AccountDurableIndex))
+			observer.ObserveInt64(accountProjectionIndex, int64(snapshot.AccountProjectionIndex))
+			observer.ObserveInt64(accountProjectionLag, int64(snapshot.AccountProjectionLag))
+			observer.ObserveInt64(accountSnapshotIndex, int64(snapshot.AccountSnapshotIndex))
+			observer.ObserveInt64(
+				accountProjectionErrors,
+				int64(snapshot.AccountProjectionErrors),
+			)
 			observer.ObserveInt64(batchPoolWorkers, snapshot.BatchPoolWorkers)
 			observer.ObserveInt64(batchPoolIdleWorkers, snapshot.BatchPoolIdleWorkers)
 			observer.ObserveInt64(batchPoolQueued, snapshot.BatchPoolQueued)
@@ -601,6 +649,11 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 		accountMaxBatch,
 		accountBatchDuration,
 		accountMaxBatchDuration,
+		accountDurableIndex,
+		accountProjectionIndex,
+		accountProjectionLag,
+		accountSnapshotIndex,
+		accountProjectionErrors,
 		batchPoolWorkers,
 		batchPoolIdleWorkers,
 		batchPoolQueued,

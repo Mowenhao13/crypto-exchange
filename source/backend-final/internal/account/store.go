@@ -45,6 +45,11 @@ type RuntimeStats struct {
 	BatchDurationNS    uint64
 	MaxBatchDurationNS uint64
 	LastBatchUnix      int64
+	DurableIndex       uint64
+	ProjectionIndex    uint64
+	ProjectionLag      uint64
+	SnapshotIndex      uint64
+	ProjectionErrors   uint64
 }
 
 // StatsProvider is implemented by account stores that can report queue and

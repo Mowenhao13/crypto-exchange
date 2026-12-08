@@ -7,12 +7,14 @@ import (
 	"math/rand"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
@@ -54,7 +56,35 @@ func main() {
 			logrus.WithError(err).Error("account batch store shutdown failed")
 		}
 	}()
-	accounts := account.NewService(accountStore)
+	var accountBackend account.Store = accountStore
+	if accountdurable.EnabledFromEnv() {
+		config, err := accountdurable.ConfigFromEnv(
+			accountStore,
+			filepath.Join(exchangeDataDir(), "account"),
+		)
+		if err != nil {
+			log.Fatalf("load durable account config: %v", err)
+		}
+		durableStore, err := accountdurable.Open(config)
+		if err != nil {
+			log.Fatalf("open durable account store: %v", err)
+		}
+		accountBackend = durableStore
+		defer func() {
+			if err := durableStore.Close(); err != nil {
+				logrus.WithError(err).Error("durable account store shutdown failed")
+			}
+		}()
+		logrus.WithFields(logrus.Fields{
+			"directory":                  config.Directory,
+			"queue_depth":                config.QueueDepth,
+			"max_batch_size":             config.MaxBatchSize,
+			"snapshot_interval":          config.SnapshotInterval.String(),
+			"max_projection_lag":         config.MaxProjectionLag,
+			"projection_cursor_interval": config.ProjectionCursorInterval.String(),
+		}).Info("durable in-memory account state enabled")
+	}
+	accounts := account.NewService(accountBackend)
 	logrus.WithFields(logrus.Fields{
 		"queue_depth":         accountBatchOptions.QueueDepth,
 		"max_batch_size":      accountBatchOptions.MaxBatchSize,
@@ -160,6 +190,13 @@ func main() {
 
 	<-appCtx.Done()
 	consumers.Wait()
+}
+
+func exchangeDataDir() string {
+	if value := os.Getenv("EXCHANGE_DATA_DIR"); value != "" {
+		return value
+	}
+	return "data"
 }
 
 func retryFundingRequests(ctx context.Context, service *funding.Service) {

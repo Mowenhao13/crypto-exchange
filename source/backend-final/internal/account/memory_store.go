@@ -43,6 +43,7 @@ type accountOperationState struct {
 // MemoryStore is the deterministic baseline used by unit tests and local demos.
 type MemoryStore struct {
 	mu               sync.RWMutex
+	keepLedger       bool
 	accounts         map[accountKey]*Balance
 	reservations     map[string]reservationState
 	settlements      map[settlementKey]settlementState
@@ -52,8 +53,17 @@ type MemoryStore struct {
 	nextLedgerID     int64
 }
 
-func NewMemoryStore() *MemoryStore {
+type MemoryStoreOptions struct {
+	KeepLedger bool
+}
+
+func NewMemoryStore(options ...MemoryStoreOptions) *MemoryStore {
+	keepLedger := true
+	if len(options) > 0 {
+		keepLedger = options[0].KeepLedger
+	}
 	return &MemoryStore{
+		keepLedger:       keepLedger,
 		accounts:         make(map[accountKey]*Balance),
 		reservations:     make(map[string]reservationState),
 		settlements:      make(map[settlementKey]settlementState),
@@ -687,6 +697,9 @@ func (s *MemoryStore) Ledger(ctx context.Context) ([]LedgerEntry, error) {
 }
 
 func (s *MemoryStore) appendEntry(entry LedgerEntry, createdAt int64) {
+	if !s.keepLedger {
+		return
+	}
 	s.nextLedgerID++
 	entry.ID = s.nextLedgerID
 	entry.CreatedAt = createdAt
