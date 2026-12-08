@@ -553,7 +553,7 @@ func TestUserTradeHandlerIsIdempotentAcrossKafkaRedelivery(t *testing.T) {
 	}
 }
 
-func openIntegrationDB(t *testing.T, ctx context.Context) *sqlx.DB {
+func openIntegrationDB(t testing.TB, ctx context.Context) *sqlx.DB {
 	t.Helper()
 	db, err := mysqlstorage.OpenMigrationFromEnv(ctx)
 	if err != nil {
@@ -569,7 +569,7 @@ func openIntegrationDB(t *testing.T, ctx context.Context) *sqlx.DB {
 	return db
 }
 
-func resetDatabase(t *testing.T, db *sqlx.DB) {
+func resetDatabase(t testing.TB, db *sqlx.DB) {
 	t.Helper()
 	ctx := context.Background()
 	conn, err := db.Connx(ctx)

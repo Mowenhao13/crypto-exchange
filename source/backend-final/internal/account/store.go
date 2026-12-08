@@ -1,6 +1,9 @@
 package account
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Store owns account state mutation. Implementations may be in-memory or
 // transactional SQL, but the domain service never depends on a database type.
@@ -23,4 +26,76 @@ type Store interface {
 	SettleReservation(ctx context.Context, reference, reservationID string, toUserID int64, amount Amount, createdAt int64) error
 	SettleTrade(ctx context.Context, settlement TradeSettlement, createdAt int64) error
 	Ledger(ctx context.Context) ([]LedgerEntry, error)
+}
+
+// RuntimeStats is the low-cardinality account execution telemetry exposed by
+// stores that serialize state mutations. Stores without an execution queue may
+// return zero values.
+type RuntimeStats struct {
+	QueueDepth         int64
+	QueueCapacity      int64
+	QueuedTotal        uint64
+	CanceledTotal      uint64
+	RejectedTotal      uint64
+	Batches            uint64
+	Commands           uint64
+	DomainErrors       uint64
+	FailedBatches      uint64
+	MaxBatch           uint64
+	BatchDurationNS    uint64
+	MaxBatchDurationNS uint64
+	LastBatchUnix      int64
+}
+
+// StatsProvider is implemented by account stores that can report queue and
+// batch execution metrics without exposing MySQL-specific types.
+type StatsProvider interface {
+	AccountStats() RuntimeStats
+}
+
+// MultiAccountEnsurer groups the common "provision both sides of a market"
+// operation into one store submission. Callers can fall back to EnsureAccount
+// when a custom store does not implement it.
+type MultiAccountEnsurer interface {
+	EnsureAccounts(
+		ctx context.Context,
+		userID int64,
+		currencies []string,
+		updatedAt int64,
+	) ([]BalanceSnapshot, error)
+}
+
+type BatchTradeSettler interface {
+	SettleTrades(ctx context.Context, settlements []TradeSettlement, createdAt int64) error
+}
+
+// IsDomainError identifies deterministic business rejections that are safe to
+// isolate inside a multi-command transaction. Infrastructure errors must abort
+// the whole batch so callers cannot observe a partially persisted batch.
+func IsDomainError(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, target := range []error{
+		ErrAccountNotFound,
+		ErrInvalidUserID,
+		ErrInvalidCurrency,
+		ErrInvalidAmount,
+		ErrAmountOverflow,
+		ErrInsufficientFunds,
+		ErrInsufficientFrozen,
+		ErrInvalidReservation,
+		ErrInvalidReference,
+		ErrReservationNotFound,
+		ErrReservationConflict,
+		ErrSettlementNotFound,
+		ErrSettlementConflict,
+		ErrOperationNotFound,
+		ErrOperationConflict,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
 }

@@ -1,0 +1,11 @@
+go test -tags integration -run '^$' -bench '^BenchmarkAccount(HotAccountReserve|TradeSettlement)$' -benchtime=2s -count=1 ./internal/storage/mysql
+
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql
+cpu: QEMU Virtual CPU version 2.5+
+BenchmarkAccountHotAccountReserve/legacy-dao-32         636   4819504 ns/op   635.0 row_lock_waits
+BenchmarkAccountHotAccountReserve/single-writer-batch-32 991   2754658 ns/op    16.00 account_batches    64.00 max_batch    0 row_lock_waits
+BenchmarkAccountTradeSettlement/legacy-dao-32            196  11830738 ns/op       0 row_lock_waits
+BenchmarkAccountTradeSettlement/single-writer-batch-32   261   9306299 ns/op       0 row_lock_waits    1.000 settlement_batches    261.0 trades
+PASS

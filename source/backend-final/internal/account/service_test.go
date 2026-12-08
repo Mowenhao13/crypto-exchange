@@ -248,6 +248,57 @@ func TestSettleTradeRejectsMissingReceivingAccountWithoutMutation(t *testing.T) 
 	assertBalance(t, sellerBase.Frozen, 5)
 }
 
+func TestSettleTradesRollsBackWholeBatchOnDomainError(t *testing.T) {
+	service := NewService()
+	mustEnsureAccount(t, service, 1, "usdt")
+	mustEnsureAccount(t, service, 1, "eth")
+	mustEnsureAccount(t, service, 2, "usdt")
+	mustEnsureAccount(t, service, 2, "eth")
+	mustDeposit(t, service, 1, "usdt", 1_000)
+	mustDeposit(t, service, 2, "eth", 10)
+	if err := service.Reserve(context.Background(), "buy-order", 1, "usdt", 400); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve(context.Background(), "sell-order", 2, "eth", 5); err != nil {
+		t.Fatal(err)
+	}
+
+	err := service.SettleTrades(context.Background(), []TradeSettlement{
+		{
+			Reference:               "trade-1",
+			BuyerUserID:             1,
+			SellerUserID:            2,
+			BuyerQuoteReservationID: "buy-order",
+			SellerBaseReservationID: "sell-order",
+			BaseCurrency:            "eth",
+			QuoteCurrency:           "usdt",
+			BaseAmount:              2,
+			QuoteAmount:             250,
+		},
+		{
+			Reference:               "trade-2",
+			BuyerUserID:             1,
+			SellerUserID:            2,
+			BuyerQuoteReservationID: "buy-order",
+			SellerBaseReservationID: "missing-order",
+			BaseCurrency:            "eth",
+			QuoteCurrency:           "usdt",
+			BaseAmount:              1,
+			QuoteAmount:             100,
+		},
+	})
+	if !errors.Is(err, ErrReservationNotFound) {
+		t.Fatalf("expected missing reservation, got %v", err)
+	}
+
+	buyerQuote := mustBalance(t, service, 1, "usdt")
+	sellerBase := mustBalance(t, service, 2, "eth")
+	assertBalance(t, buyerQuote.Available, 600)
+	assertBalance(t, buyerQuote.Frozen, 400)
+	assertBalance(t, sellerBase.Available, 5)
+	assertBalance(t, sellerBase.Frozen, 5)
+}
+
 func TestConcurrentReservationsNeverOverdraw(t *testing.T) {
 	service := NewService()
 	mustEnsureAccount(t, service, 1, "usdt")

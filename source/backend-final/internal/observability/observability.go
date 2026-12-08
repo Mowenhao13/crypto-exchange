@@ -47,25 +47,34 @@ type MarketSnapshot struct {
 // Snapshot is a point-in-time view of the exchange runtime. It intentionally
 // contains only low-cardinality values suitable for Prometheus labels.
 type Snapshot struct {
-	InFlight              int64
-	Accepted              uint64
-	Sequenced             uint64
-	RejectedOverload      uint64
-	RejectedInFlight      uint64
-	RejectedIngressFull   uint64
-	WALBatches            uint64
-	WALRecords            uint64
-	MaxObservedBatch      uint64
-	MaxObservedBatchBytes uint64
-	IngressQueueSize      int
-	OrderingQueueSize     int
-	WALBaseIndex          uint64
-	WALDurableIndex       uint64
-	WALLastIndex          uint64
-	LastProgressUnix      int64
-	TradeCount            uint64
-	TradeQuantity         float64
-	Markets               map[string]MarketSnapshot
+	InFlight                int64
+	Accepted                uint64
+	Sequenced               uint64
+	RejectedOverload        uint64
+	RejectedInFlight        uint64
+	RejectedIngressFull     uint64
+	WALBatches              uint64
+	WALRecords              uint64
+	MaxObservedBatch        uint64
+	MaxObservedBatchBytes   uint64
+	IngressQueueSize        int
+	OrderingQueueSize       int
+	WALBaseIndex            uint64
+	WALDurableIndex         uint64
+	WALLastIndex            uint64
+	LastProgressUnix        int64
+	AccountQueueDepth       int64
+	AccountQueueCapacity    int64
+	AccountBatches          uint64
+	AccountCommands         uint64
+	AccountDomainErrors     uint64
+	AccountFailedBatches    uint64
+	AccountMaxBatch         uint64
+	AccountBatchDuration    uint64
+	AccountMaxBatchDuration uint64
+	TradeCount              uint64
+	TradeQuantity           float64
+	Markets                 map[string]MarketSnapshot
 }
 
 type Provider struct {
@@ -333,6 +342,69 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 	if err != nil {
 		return err
 	}
+	accountQueueDepth, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.account.queue.depth",
+		metric.WithDescription("Account commands waiting in the single-writer queue."),
+	)
+	if err != nil {
+		return err
+	}
+	accountQueueCapacity, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.account.queue.capacity",
+		metric.WithDescription("Configured account single-writer queue capacity."),
+	)
+	if err != nil {
+		return err
+	}
+	accountBatches, err := p.meter.Int64ObservableCounter(
+		"crypto.exchange.account.batches",
+		metric.WithDescription("Committed account batch transactions."),
+	)
+	if err != nil {
+		return err
+	}
+	accountCommands, err := p.meter.Int64ObservableCounter(
+		"crypto.exchange.account.commands",
+		metric.WithDescription("Account commands committed by the single writer."),
+	)
+	if err != nil {
+		return err
+	}
+	accountDomainErrors, err := p.meter.Int64ObservableCounter(
+		"crypto.exchange.account.domain.errors",
+		metric.WithDescription("Deterministic account business rejections."),
+	)
+	if err != nil {
+		return err
+	}
+	accountFailedBatches, err := p.meter.Int64ObservableCounter(
+		"crypto.exchange.account.failed.batches",
+		metric.WithDescription("Account batch transactions aborted by infrastructure errors."),
+	)
+	if err != nil {
+		return err
+	}
+	accountMaxBatch, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.account.batch.max.records",
+		metric.WithDescription("Maximum command count observed in one account batch."),
+	)
+	if err != nil {
+		return err
+	}
+	accountBatchDuration, err := p.meter.Float64ObservableCounter(
+		"crypto.exchange.account.batch.duration.seconds",
+		metric.WithDescription("Cumulative account batch transaction duration."),
+	)
+	if err != nil {
+		return err
+	}
+	accountMaxBatchDuration, err := p.meter.Float64ObservableGauge(
+		"crypto.exchange.account.batch.max.duration.seconds",
+		metric.WithDescription("Maximum observed account batch transaction duration."),
+	)
+	if err != nil {
+		return err
+	}
 	activeOrders, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.market.active.orders",
 		metric.WithDescription("Resting orders in a market."),
@@ -387,6 +459,21 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 			observer.ObserveInt64(walBase, int64(snapshot.WALBaseIndex))
 			observer.ObserveInt64(walDurable, int64(snapshot.WALDurableIndex))
 			observer.ObserveInt64(walLast, int64(snapshot.WALLastIndex))
+			observer.ObserveInt64(accountQueueDepth, snapshot.AccountQueueDepth)
+			observer.ObserveInt64(accountQueueCapacity, snapshot.AccountQueueCapacity)
+			observer.ObserveInt64(accountBatches, int64(snapshot.AccountBatches))
+			observer.ObserveInt64(accountCommands, int64(snapshot.AccountCommands))
+			observer.ObserveInt64(accountDomainErrors, int64(snapshot.AccountDomainErrors))
+			observer.ObserveInt64(accountFailedBatches, int64(snapshot.AccountFailedBatches))
+			observer.ObserveInt64(accountMaxBatch, int64(snapshot.AccountMaxBatch))
+			observer.ObserveFloat64(
+				accountBatchDuration,
+				float64(snapshot.AccountBatchDuration)/float64(time.Second),
+			)
+			observer.ObserveFloat64(
+				accountMaxBatchDuration,
+				float64(snapshot.AccountMaxBatchDuration)/float64(time.Second),
+			)
 			observer.ObserveInt64(tradeCount, int64(snapshot.TradeCount))
 			observer.ObserveFloat64(tradeQuantity, snapshot.TradeQuantity)
 			if snapshot.LastProgressUnix > 0 {
@@ -415,6 +502,15 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 		walBase,
 		walDurable,
 		walLast,
+		accountQueueDepth,
+		accountQueueCapacity,
+		accountBatches,
+		accountCommands,
+		accountDomainErrors,
+		accountFailedBatches,
+		accountMaxBatch,
+		accountBatchDuration,
+		accountMaxBatchDuration,
 		activeOrders,
 		bidLevels,
 		askLevels,

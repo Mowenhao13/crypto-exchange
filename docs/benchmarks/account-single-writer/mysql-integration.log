@@ -1,0 +1,11 @@
+go test -tags integration -count=1 -v ./internal/storage/mysql
+
+--- PASS: TestAccountBatchStoreSerializesHotAccount (1.09s)
+    account_batch_integration_test.go:107: hot_account_workers=200 success=50 batches=5 max_batch=128 lock_wait_delta=0
+--- PASS: TestUserAndAccountDAOs (0.61s)
+--- PASS: TestConcurrentReservationsNeverOverdrawInMySQL (0.53s)
+--- PASS: TestSettleTradeIsAtomicAndIdempotentInMySQL (0.65s)
+--- PASS: TestFundingStateMachinePersistsAndIsIdempotentInMySQL (0.65s)
+--- PASS: TestConcurrentFundingIdempotencyInMySQL (0.70s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql	5.452s

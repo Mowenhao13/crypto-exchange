@@ -414,11 +414,8 @@ type Exchange struct {
 	marketData   *marketdata.Aggregator
 	privateData  *privatedata.Hub
 
-	soakBypassAccounts bool
-	soakUserStart      int64
-	soakUserEnd        int64
-	tradeCount         atomic.Uint64
-	tradeQuantityLots  atomic.Int64
+	tradeCount        atomic.Uint64
+	tradeQuantityLots atomic.Int64
 }
 
 func NewExchange(
@@ -488,7 +485,6 @@ func NewExchange(
 		_ = runtime.close()
 		return nil, err
 	}
-	configureSoakBypass(exchange)
 	return exchange, nil
 }
 
@@ -957,6 +953,10 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 
 func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []engine.TradeEvent) error {
 	ex.recordTrades(trades)
+	if ex.runtime != nil && ex.runtime.asyncClearing {
+		ex.finalizeAsyncMatchedOrders(trades)
+		return nil
+	}
 	for _, trade := range trades {
 		assets, err := assetsForMarket(market)
 		if err != nil {
@@ -974,8 +974,9 @@ func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []e
 		if err != nil {
 			return err
 		}
+		reference := tradeSettlementReference(market, trade)
 		if err := ex.accounts.SettleTrade(ctx, account.TradeSettlement{
-			Reference:               tradeSettlementReference(market, trade),
+			Reference:               reference,
 			BuyerUserID:             trade.BidOrder.UserID,
 			SellerUserID:            trade.AskOrder.UserID,
 			BuyerQuoteReservationID: orderReservationID(trade.BidOrder.ID),
@@ -987,17 +988,10 @@ func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []e
 		}); err != nil {
 			return fmt.Errorf("settle trade: %w", err)
 		}
+		if ex.runtime != nil {
+			ex.runtime.settledTrades.mark(reference)
+		}
 
-		if trade.AskOrder.Status == engine.OrderStatusFilled {
-			if _, err := ex.releaseOrderReservation(ctx, orderReservationID(trade.AskOrder.ID)); err != nil {
-				return fmt.Errorf("release filled ask reservation: %w", err)
-			}
-		}
-		if trade.BidOrder.Status == engine.OrderStatusFilled {
-			if _, err := ex.releaseOrderReservation(ctx, orderReservationID(trade.BidOrder.ID)); err != nil {
-				return fmt.Errorf("release filled bid reservation: %w", err)
-			}
-		}
 		if trade.AskOrder.Status == engine.OrderStatusFilled {
 			ex.removeUserOrderReference(trade.AskOrder.ID, trade.AskOrder.UserID)
 		}
@@ -1030,6 +1024,17 @@ func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []e
 	}
 
 	return nil
+}
+
+func (ex *Exchange) finalizeAsyncMatchedOrders(trades []engine.TradeEvent) {
+	for _, trade := range trades {
+		if trade.AskOrder.Status == engine.OrderStatusFilled {
+			ex.removeUserOrderReference(trade.AskOrder.ID, trade.AskOrder.UserID)
+		}
+		if trade.BidOrder.Status == engine.OrderStatusFilled {
+			ex.removeUserOrderReference(trade.BidOrder.ID, trade.BidOrder.UserID)
+		}
+	}
 }
 
 func (ex *Exchange) removeUserOrderReference(orderID engine.OrderID, userID int64) {
