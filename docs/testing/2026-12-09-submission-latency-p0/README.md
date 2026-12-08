@@ -70,11 +70,13 @@ sequencer in-flight      0
 replay errors            0
 ```
 
-最近 1 分钟吞吐：
+完整 5 分钟稳态窗口：
 
 ```text
-sequencer accepted      593.6 cmd/s
-ITCH commands           581.8 cmd/s
+sequencer accepted      583.9 cmd/s
+ITCH commands           589.1 cmd/s
+account writer busy     99.5%
+replay status p99       1.466 s
 ```
 
 MySQL 10 秒增量：
@@ -101,6 +103,16 @@ replay errors         0
 
 注意：刚启动的前 5 分钟，`rate(...[5m])` 会包含无样本启动区间，吞吐会被低估。
 窗口预热后使用 5 分钟速率；启动阶段同时参考 1 分钟速率和 `status.jsonl`。
+
+## 下一瓶颈
+
+账户单写者已接近满载，5 分钟利用率约 `99.5%`，但 account queue 仍为 `0`，
+最大事务耗时约 `1.483s`。这说明 P0 已把等待从账户队列移到有界 replay 准入，
+p99 由 `max-inflight-commands=512` 限制在约 2 秒。
+
+继续提高吞吐需要 P1 集合式 SQL（减少每次 reservation 的 SQL 次数），或 P2
+内存账户单写者加异步 MySQL projection。单纯继续提高 replay in-flight 或 worker
+数量只会重新拉长 p99。
 
 ## 数据隔离
 
