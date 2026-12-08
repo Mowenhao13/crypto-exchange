@@ -21,10 +21,10 @@ const (
 	defaultAccountMaxBatchDelay         = 250 * time.Microsecond
 	defaultAccountSnapshotInterval      = 30 * time.Minute
 	defaultAccountProjectionCursorEvery = time.Second
-	defaultAccountProjectionLag         = 8_192
+	defaultAccountProjectionLag         = 2_048
 	defaultAccountProjectionDrain       = 30 * time.Second
 	defaultAccountWALAppendTimeout      = 15 * time.Second
-	defaultAccountProjectionBatchSize   = 64
+	defaultAccountProjectionBatchSize   = 128
 )
 
 var ErrClosed = errors.New("account durable: closed")
