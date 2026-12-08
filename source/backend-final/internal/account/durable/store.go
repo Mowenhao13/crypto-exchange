@@ -22,7 +22,7 @@ const (
 	defaultAccountSnapshotInterval       = 30 * time.Minute
 	defaultAccountProjectionCursorEvery  = time.Second
 	defaultAccountProjectionLag          = 1_024
-	defaultAccountProjectionLowWatermark = 768
+	defaultAccountProjectionLowWatermark = 960
 	defaultAccountProjectionDrain        = 30 * time.Second
 	defaultAccountWALAppendTimeout       = 15 * time.Second
 	defaultAccountProjectionBatchSize    = 128
@@ -136,7 +136,7 @@ func normalizeConfig(config Config) Config {
 		config.ProjectionLowWatermark = config.MaxProjectionLag / 4
 	}
 	if config.ProjectionLowWatermark >= config.MaxProjectionLag {
-		config.ProjectionLowWatermark = config.MaxProjectionLag / 4
+		config.ProjectionLowWatermark = config.MaxProjectionLag - config.MaxProjectionLag/16
 	}
 	if config.ProjectionDrainTimeout <= 0 {
 		config.ProjectionDrainTimeout = defaultAccountProjectionDrain
