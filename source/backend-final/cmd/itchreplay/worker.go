@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -359,10 +360,18 @@ func (w *replayWorker) submit(ctx context.Context, cmd command.Command) error {
 		w.metrics.recordCommand(ctx, time.Since(started))
 	}
 	if err != nil {
+		if isOrderNotFound(err) {
+			w.state.skipped.Add(1)
+			return nil
+		}
 		w.state.errors.Add(1)
 		w.metrics.recordError(ctx)
 	}
 	return err
+}
+
+func isOrderNotFound(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "order not found")
 }
 
 func (w *replayWorker) makeRoom(ctx context.Context) {
