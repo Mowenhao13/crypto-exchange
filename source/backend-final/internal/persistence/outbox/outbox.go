@@ -54,6 +54,7 @@ type Outbox struct {
 
 	consumeMu sync.Mutex
 	readMu    sync.Mutex
+	truncMu   sync.Mutex
 }
 
 // Cursor is an independent durable reader over the same outbox WAL. It allows
@@ -369,6 +370,41 @@ func (o *Outbox) Cursor() uint64 {
 	o.cursorMu.Lock()
 	defer o.cursorMu.Unlock()
 	return o.cursor
+}
+
+// TruncateConsumed removes WAL segments below the slowest durable consumer.
+// It includes the default cursor and every named cursor in the outbox.
+func (o *Outbox) TruncateConsumed() error {
+	o.truncMu.Lock()
+	defer o.truncMu.Unlock()
+
+	minimum := o.Cursor()
+	entries, err := os.ReadDir(filepath.Join(o.dir, "cursors"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("outbox: list named cursors: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		index, err := readCursor(filepath.Join(o.dir, "cursors", entry.Name()))
+		if err != nil {
+			return err
+		}
+		if index < minimum {
+			minimum = index
+		}
+	}
+	if minimum == 0 {
+		return nil
+	}
+
+	o.readMu.Lock()
+	defer o.readMu.Unlock()
+	if err := o.log.TruncateBefore(minimum + 1); err != nil {
+		return fmt.Errorf("outbox: truncate consumed WAL: %w", err)
+	}
+	return nil
 }
 
 func (o *Outbox) LastIndex() (uint64, error) {

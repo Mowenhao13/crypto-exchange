@@ -122,6 +122,7 @@ type Stats struct {
 	MaxObservedBatchBytes uint64
 	IngressQueueSize      int
 	OrderingQueueSize     int
+	LastProgressUnix      int64
 }
 
 // Sequencer is the single command collector. It preserves accepted ordering in
@@ -153,6 +154,7 @@ type Sequencer struct {
 	walRecords            uint64
 	maxObservedBatch      uint64
 	maxObservedBatchBytes uint64
+	lastProgressUnix      int64
 
 	failOnce sync.Once
 	errMu    sync.Mutex
@@ -297,6 +299,7 @@ func (s *Sequencer) Stats() Stats {
 		MaxObservedBatchBytes: atomic.LoadUint64(&s.maxObservedBatchBytes),
 		IngressQueueSize:      int(s.requests.Len()),
 		OrderingQueueSize:     len(s.ordered),
+		LastProgressUnix:      atomic.LoadInt64(&s.lastProgressUnix),
 	}
 }
 
@@ -399,6 +402,7 @@ func (s *Sequencer) sequence(request *submitRequest) bool {
 	}
 	request.command.Timestamp = timestamp
 	atomic.AddUint64(&s.sequenced, 1)
+	atomic.StoreInt64(&s.lastProgressUnix, time.Now().Unix())
 	return true
 }
 

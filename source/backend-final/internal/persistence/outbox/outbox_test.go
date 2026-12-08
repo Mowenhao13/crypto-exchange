@@ -237,6 +237,67 @@ func TestNamedCursorIsIndependentFromDefaultConsumer(t *testing.T) {
 	}
 }
 
+func TestTruncateConsumedUsesSlowestCursor(t *testing.T) {
+	dir := t.TempDir()
+	outbox, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+
+	if _, err := outbox.AppendBatch([]engine.Event{
+		limitEvent(1, 1),
+		limitEvent(2, 2),
+		limitEvent(3, 3),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fast, err := outbox.OpenCursor("fast", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow, err := outbox.OpenCursor("slow", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fast.AckThrough(3); err != nil {
+		t.Fatal(err)
+	}
+	if err := slow.AckThrough(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.AckThrough(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.TruncateConsumed(); err != nil {
+		t.Fatal(err)
+	}
+	base, err := outbox.log.BaseIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != 2 {
+		t.Fatalf("base index = %d, want 2", base)
+	}
+
+	if err := slow.AckThrough(3); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.AckThrough(3); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.TruncateConsumed(); err != nil {
+		t.Fatal(err)
+	}
+	base, err = outbox.log.BaseIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != 4 {
+		t.Fatalf("base index after all consumers = %d, want 4", base)
+	}
+}
+
 func TestOrderbookEventsPersistThroughOutbox(t *testing.T) {
 	dir := t.TempDir()
 	outbox, err := Open(dir, Options{})

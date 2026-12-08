@@ -37,6 +37,26 @@ func TestRegisterNormalizesIdentityAndHashesPassword(t *testing.T) {
 	}
 }
 
+func TestEnsureSystemUserIsDeterministicAndIdempotent(t *testing.T) {
+	service := NewService(NewMemoryStore())
+	if err := service.EnsureSystemUser(context.Background(), 1000, "soak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.EnsureSystemUser(context.Background(), 1000, "soak"); err != nil {
+		t.Fatal(err)
+	}
+	user, err := service.Get(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.Username != "soak_1000" || user.Status != StatusActive {
+		t.Fatalf("unexpected system user: %+v", user)
+	}
+	if _, err := service.Authenticate(context.Background(), "soak_1000", "system-user-no-login"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("system user must not be login-capable, got %v", err)
+	}
+}
+
 func TestRegisterRejectsDuplicateUsernameAndEmail(t *testing.T) {
 	service := NewService(NewMemoryStore())
 	input := CreateInput{

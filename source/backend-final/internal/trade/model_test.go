@@ -77,6 +77,23 @@ func TestFromEngineMapsAggressorAsk(t *testing.T) {
 	}
 }
 
+func TestFromEngineNormalizesNanosecondTimestampAndTinyQuantity(t *testing.T) {
+	engineEvent := testEngineTrade(true)
+	engineEvent.Trade.Timestamp = 1_764_637_323_123_456_789
+	engineEvent.Trade.Size = 1e-12
+
+	event, err := FromEngine(engineEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.CreatedAt != 1_764_637_323_123_456 {
+		t.Fatalf("created_at = %d", event.CreatedAt)
+	}
+	if event.Qty != "0.00000001" {
+		t.Fatalf("qty = %q", event.Qty)
+	}
+}
+
 func TestEventJSONRoundTrip(t *testing.T) {
 	want, err := FromEngine(testEngineTrade(true))
 	if err != nil {

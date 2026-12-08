@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -89,17 +90,22 @@ func main() {
 	defer stop()
 	go retryFundingRequests(appCtx, fundingService)
 	var consumers sync.WaitGroup
-	consumers.Add(2)
+	consumers.Add(1)
 	go func() {
 		defer consumers.Done()
 		runTradeConsumer(appCtx, "clickhouse", kafkaConfig, kafkaConfig.ClickHouseGroup,
 			kafkaConfig.ClickHouseDLQ, marketHandler)
 	}()
-	go func() {
-		defer consumers.Done()
-		runTradeConsumer(appCtx, "mysql", kafkaConfig, kafkaConfig.MySQLGroup,
-			kafkaConfig.MySQLDLQ, userHandler)
-	}()
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER")), "true") {
+		logrus.Warn("MySQL user trade consumer disabled for soak environment")
+	} else {
+		consumers.Add(1)
+		go func() {
+			defer consumers.Done()
+			runTradeConsumer(appCtx, "mysql", kafkaConfig, kafkaConfig.MySQLGroup,
+				kafkaConfig.MySQLDLQ, userHandler)
+		}()
+	}
 
 	go httpapi.StartServer(users, accounts, authService, fundingService, publisher)
 	time.Sleep(1 * time.Second)

@@ -13,6 +13,8 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
@@ -21,6 +23,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
@@ -31,6 +34,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/sirupsen/logrus"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const (
@@ -93,6 +97,23 @@ func StartServer(
 	fundingService *funding.Service,
 	publishers ...kafka.EventPublisher,
 ) {
+	telemetry, err := observability.Setup(context.Background(), observability.Config{
+		ServiceName:    "crypto-exchange",
+		ServiceVersion: os.Getenv("BUILD_VERSION"),
+		MetricsAddr:    envOrDefault("EXCHANGE_METRICS_ADDR", "127.0.0.1:39090"),
+		PprofEnabled:   envBoolOrDefault("EXCHANGE_PPROF_ENABLED", true),
+	})
+	if err != nil {
+		log.Fatalf("initialize telemetry: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := telemetry.Shutdown(ctx); err != nil {
+			logrus.WithError(err).Warn("telemetry shutdown failed")
+		}
+	}()
+
 	e := echo.New()
 	e.HTTPErrorHandler = httpErrorHandler
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
@@ -128,10 +149,34 @@ func StartServer(
 	ex.registerUser("a453611d9419d0e56f499079478fd72c37b251a94bfde4d19872c44cf65386e3", 7)
 	ex.registerUser("e485d098507f54e7733a205420dfddbe58db035fa577fc294ebd14db90767a52", 666)
 	ex.seedDemoAccounts(context.Background())
+	telemetry.SetChecks(
+		func() error { return nil },
+		ex.Ready,
+	)
+	if err := telemetry.RegisterExchangeMetrics(ex.ObservabilitySnapshot); err != nil {
+		log.Fatalf("register exchange metrics: %v", err)
+	}
 
 	ex.registerRoutes(e)
+	e.GET("/livez", func(c echo.Context) error {
+		return c.String(http.StatusOK, "ok\n")
+	})
+	e.GET("/readyz", func(c echo.Context) error {
+		if err := ex.Ready(); err != nil {
+			return c.String(http.StatusServiceUnavailable, err.Error())
+		}
+		return c.String(http.StatusOK, "ready\n")
+	})
 
-	e.Start(serverAddress())
+	server := &http.Server{
+		Addr:              serverAddress(),
+		Handler:           otelhttp.NewHandler(e, "crypto-exchange.http"),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("exchange HTTP server stopped: %v", err)
+	}
 }
 
 func (ex *Exchange) registerRoutes(e *echo.Echo) {
@@ -176,6 +221,25 @@ func serverAddress() string {
 		return addr
 	}
 	return ":3002"
+}
+
+func envOrDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envBoolOrDefault(name string, fallback bool) bool {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		log.Fatalf("parse %s: %v", name, err)
+	}
+	return parsed
 }
 
 type User struct {
@@ -227,6 +291,12 @@ type Exchange struct {
 	runtime      *exchangeRuntime
 	marketData   *marketdata.Aggregator
 	privateData  *privatedata.Hub
+
+	soakBypassAccounts bool
+	soakUserStart      int64
+	soakUserEnd        int64
+	tradeCount         atomic.Uint64
+	tradeQuantityBits  atomic.Uint64
 }
 
 func NewExchange(
@@ -296,6 +366,7 @@ func NewExchange(
 		_ = runtime.close()
 		return nil, err
 	}
+	configureSoakBypass(exchange)
 	return exchange, nil
 }
 
@@ -754,6 +825,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 }
 
 func (ex *Exchange) handleMatches(ctx context.Context, market Market, trades []engine.TradeEvent) error {
+	ex.recordTrades(trades)
 	for _, trade := range trades {
 		assets, err := assetsForMarket(market)
 		if err != nil {

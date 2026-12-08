@@ -200,6 +200,8 @@ func floorToStepInverse(value, step, inverse float64) float64 {
 
 type OrderStatus uint8
 
+const quantityEpsilon = 1e-12
+
 const (
 	OrderStatusNew OrderStatus = iota
 	OrderStatusOpen
@@ -343,7 +345,7 @@ func (o *Order) Side() string {
 }
 
 func (o *Order) IsFilled() bool {
-	return o.Size == 0.0
+	return o.Size <= quantityEpsilon
 }
 
 func (o *Order) fill(size float64) {
@@ -1282,6 +1284,9 @@ func (ob *Orderbook) match(incoming *Order, limitPrice float64, timestamp int64,
 			break
 		}
 		size := math.Min(incoming.Size, maker.Size)
+		if size <= quantityEpsilon {
+			break
+		}
 		matchPrice := best.Price
 
 		trade := ob.applyMatch(incoming, maker, size, size, matchPrice, timestamp, needTrade)
@@ -1321,6 +1326,9 @@ func (ob *Orderbook) matchQuote(incoming *Order, limitPrice float64, timestamp i
 			ob.rules.BaseLotSize,
 			ob.rules.baseLotSizeInv,
 		)
+		if tradeSize <= quantityEpsilon {
+			break
+		}
 		tradeQuote := tradeSize * matchPrice
 		for tradeSize > 0 && tradeQuote > incoming.Size+1e-9 {
 			tradeSize = floorToStepInverse(
@@ -1359,6 +1367,12 @@ func (ob *Orderbook) applyMatch(
 	incoming.FilledSize += incomingDelta
 	maker.Size -= tradeSize
 	maker.FilledSize += tradeSize
+	if incoming.Size <= quantityEpsilon {
+		incoming.Size = 0
+	}
+	if maker.Size <= quantityEpsilon {
+		maker.Size = 0
+	}
 	makerLimit := ob.limits.slot(maker.limitIdx)
 	if makerLimit != nil {
 		makerLimit.TotalVolume -= tradeSize

@@ -108,7 +108,7 @@ func openExchangeRuntime(
 	markets := []Market{MarketETH, MarketBTC}
 	for _, market := range markets {
 		book := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
-			KeepTrades:        true,
+			KeepTrades:        envBoolOrDefault("EXCHANGE_KEEP_TRADES", true),
 			OrderPoolCapacity: orderPoolCapacity,
 		})
 		store, err := snapshotstore.NewStore(filepath.Join(dataDir, "snapshots", marketDir(market)))
@@ -254,7 +254,8 @@ func openExchangeRuntime(
 				marketOutbox,
 				tradePublisher,
 				kafka.DispatcherOptions{
-					CursorName: "kafka-trade-events-" + strings.ToLower(string(market)),
+					CursorName:       "kafka-trade-events-" + strings.ToLower(string(market)),
+					AckSourceThrough: soakBypassConfigured(),
 				},
 			)
 			if err != nil {
@@ -297,25 +298,45 @@ func openExchangeRuntime(
 			defer runtime.wg.Done()
 			runPrivateDataConsumer(ctx, privateDataQueue, projector)
 		}(privateDataQueue, privateProjector)
-		clearingOptions := clearing.Options{}
-		if privateData != nil && privateProjector != nil {
-			clearingOptions.OnBalanceChanged = privateData.PublishBalance
+		if soakBypassConfigured() {
+			// The Kafka dispatcher advances both the named and default cursors in
+			// bypass mode, so no account-clearing consumer is required.
+		} else {
+			clearingOptions := clearing.Options{}
+			if privateData != nil && privateProjector != nil {
+				clearingOptions.OnBalanceChanged = privateData.PublishBalance
+			}
+			consumer, err := clearing.NewConsumer(accounts, clearingOptions)
+			if err != nil {
+				return nil, nil, err
+			}
+			runtime.wg.Add(1)
+			go func(market Market, consumer *clearing.Consumer, marketOutbox *outbox.Outbox) {
+				defer runtime.wg.Done()
+				runClearingConsumer(ctx, market, consumer, marketOutbox)
+			}(market, consumer, marketOutbox)
 		}
-		consumer, err := clearing.NewConsumer(accounts, clearingOptions)
-		if err != nil {
-			return nil, nil, err
-		}
-		runtime.wg.Add(1)
-		go func(market Market, consumer *clearing.Consumer, marketOutbox *outbox.Outbox) {
-			defer runtime.wg.Done()
-			runClearingConsumer(ctx, market, consumer, marketOutbox)
-		}(market, consumer, marketOutbox)
 	}
 
+	sequencerOptions := sequencer.Options{InitialIndexes: initialIndexes}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH")
+		}
+		sequencerOptions.RequestQueueDepth = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_MAX_IN_FLIGHT")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_MAX_IN_FLIGHT")
+		}
+		sequencerOptions.MaxInFlight = parsed
+	}
 	marketSequencer, err := sequencer.New(
 		journal,
 		bookMapByName(books),
-		sequencer.Options{InitialIndexes: initialIndexes},
+		sequencerOptions,
 	)
 	if err != nil {
 		return nil, nil, err
@@ -975,7 +996,11 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 		return 0, fmt.Errorf("gateway: move ingress requires balance amendment support")
 	}
 
+	bypassAccounts := ex.soakBypassUser(cmd.UserID)
 	if cmd.Kind == command.KindCancel {
+		if bypassAccounts {
+			return ex.appendCancelWithoutAccounts(ctx, cmd)
+		}
 		return ex.appendCancel(ctx, cmd)
 	}
 	book, ok := ex.orderbooks[Market(cmd.Market)]
@@ -986,20 +1011,25 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if cmd.Kind == command.KindPlaceMarket {
 		orderType = MarketOrder
 	}
-	reservationID, err := ex.reserveOrderFunds(
-		ctx,
-		Market(cmd.Market),
-		orderType,
-		cmd.Price,
-		cmd.OrderSpec(),
-		book,
-	)
-	if err != nil {
-		return 0, err
+	var reservationID string
+	if !bypassAccounts {
+		reservationID, err = ex.reserveOrderFunds(
+			ctx,
+			Market(cmd.Market),
+			orderType,
+			cmd.Price,
+			cmd.OrderSpec(),
+			book,
+		)
+		if err != nil {
+			return 0, err
+		}
 	}
 	result, err := ex.runtime.sequencer.Submit(ctx, cmd)
 	if err != nil {
-		ex.releaseReservationAfterFailure(ctx, reservationID)
+		if !bypassAccounts {
+			ex.releaseReservationAfterFailure(ctx, reservationID)
+		}
 		return result.Index, err
 	}
 	if cmd.Kind == command.KindPlaceLimit {
@@ -1013,6 +1043,10 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 			ex.mu.Unlock()
 		}
 	}
+	if bypassAccounts {
+		ex.finalizeBypassTrades(result.Trades)
+		return result.Index, nil
+	}
 	if err := ex.handleMatches(ctx, Market(cmd.Market), result.Trades); err != nil {
 		return result.Index, err
 	}
@@ -1022,6 +1056,34 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 			return result.Index, err
 		}
 	}
+	return result.Index, nil
+}
+
+func (ex *Exchange) appendCancelWithoutAccounts(ctx context.Context, cmd command.Command) (uint64, error) {
+	market, ownerID, ok := ex.orderMarket(cmd.OrderID)
+	if !ok {
+		return 0, fmt.Errorf("gateway: order not found")
+	}
+	if cmd.UserID != 0 && cmd.UserID != ownerID {
+		return 0, fmt.Errorf("gateway: order does not belong to user")
+	}
+	cmd.Market = string(market)
+	cmd.UserID = ownerID
+	result, err := ex.runtime.sequencer.Submit(ctx, cmd)
+	if err != nil {
+		return result.Index, err
+	}
+	ex.mu.Lock()
+	delete(ex.orderMarkets, cmd.OrderID)
+	orders := ex.Orders[ownerID]
+	filtered := orders[:0]
+	for _, order := range orders {
+		if order.ID != cmd.OrderID {
+			filtered = append(filtered, order)
+		}
+	}
+	ex.Orders[ownerID] = filtered
+	ex.mu.Unlock()
 	return result.Index, nil
 }
 

@@ -131,7 +131,7 @@ func FromEngine(event engine.Event) (Event, error) {
 		TakerUserID:   taker.UserID,
 		TakerOrderID:  taker.ID.Uint64(),
 		AggressorSide: aggressor,
-		CreatedAt:     tradeEvent.Timestamp * int64(time.Millisecond/time.Microsecond),
+		CreatedAt:     engineTimestampMicros(tradeEvent.Timestamp),
 	}
 	if err := converted.Validate(); err != nil {
 		return Event{}, err
@@ -231,7 +231,22 @@ func (e Event) UserTrades() [2]UserTrade {
 }
 
 func fixedDecimal(value float64) string {
-	return strconv.FormatFloat(value, 'f', AmountScale, 64)
+	formatted := strconv.FormatFloat(value, 'f', AmountScale, 64)
+	if value > 0 && formatted == "0.00000000" {
+		return "0.00000001"
+	}
+	return formatted
+}
+
+func engineTimestampMicros(timestamp int64) int64 {
+	switch {
+	case timestamp >= 100_000_000_000_000_000:
+		return timestamp / int64(time.Microsecond/time.Nanosecond)
+	case timestamp >= 100_000_000_000_000:
+		return timestamp
+	default:
+		return timestamp * int64(time.Millisecond/time.Microsecond)
+	}
 }
 
 func canonicalSymbol(market string) (string, error) {

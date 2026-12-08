@@ -361,7 +361,7 @@ func (s *marketState) applyTradeLocked(trade engine.TradeEvent, now func() time.
 	if trade.Price <= 0 || trade.Size <= 0 {
 		return
 	}
-	timestamp := trade.Timestamp
+	timestamp := timestampMillis(trade.Timestamp)
 	if timestamp <= 0 {
 		timestamp = now().UnixMilli()
 	}
@@ -468,14 +468,25 @@ func eventTimestamp(event engine.Event, now func() time.Time) int64 {
 	switch event.Kind {
 	case engine.EventKindOrderState:
 		if event.Order.Timestamp > 0 {
-			return event.Order.Timestamp
+			return timestampMillis(event.Order.Timestamp)
 		}
 	case engine.EventKindTrade:
 		if event.Trade.Timestamp > 0 {
-			return event.Trade.Timestamp
+			return timestampMillis(event.Trade.Timestamp)
 		}
 	}
 	return now().UnixMilli()
+}
+
+func timestampMillis(timestamp int64) int64 {
+	switch {
+	case timestamp >= 100_000_000_000_000_000:
+		return timestamp / int64(time.Millisecond/time.Nanosecond)
+	case timestamp >= 100_000_000_000_000:
+		return timestamp / int64(time.Millisecond/time.Microsecond)
+	default:
+		return timestamp
+	}
 }
 
 func almostEqual(left, right float64) bool {

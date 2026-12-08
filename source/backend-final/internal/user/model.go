@@ -40,6 +40,7 @@ type CreateInput struct {
 
 var (
 	ErrNotFound           = errors.New("user not found")
+	ErrInvalidUserID      = errors.New("invalid user ID")
 	ErrUserIDTaken        = errors.New("user id already exists")
 	ErrUsernameTaken      = errors.New("username already exists")
 	ErrEmailTaken         = errors.New("email already exists")

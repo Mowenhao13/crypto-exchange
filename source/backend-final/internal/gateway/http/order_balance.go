@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -216,9 +218,13 @@ func (ex *Exchange) releaseReservationAfterFailure(ctx context.Context, reservat
 }
 
 func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
-	const demoAmount = account.Amount(1_000_000_000_000_000)
-	for _, userID := range []int64{7, 8, 666} {
-		for _, currency := range []string{assetETH, assetUSDT} {
+	demoAmount := demoAccountTarget()
+	for _, userID := range demoUserIDs() {
+		if err := ex.users.EnsureSystemUser(ctx, userID, "soak"); err != nil {
+			logrus.WithError(err).WithField("userID", userID).Error("failed to ensure demo user")
+			continue
+		}
+		for _, currency := range []string{assetBTC, assetETH, assetUSDT} {
 			balance, err := ex.accounts.EnsureAccount(ctx, userID, currency)
 			if err != nil {
 				logrus.WithError(err).WithFields(logrus.Fields{
@@ -227,17 +233,67 @@ func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
 				}).Error("failed to create demo account")
 				continue
 			}
-			if balance.Total() > 0 {
+			if balance.Total() >= demoAmount {
 				continue
 			}
-			if _, err := ex.accounts.Deposit(ctx, userID, currency, demoAmount); err != nil {
+			topUp := demoAmount - balance.Total()
+			if _, err := ex.accounts.Deposit(ctx, userID, currency, topUp); err != nil {
 				logrus.WithError(err).WithFields(logrus.Fields{
 					"userID":   userID,
 					"currency": currency,
+					"target":   demoAmount,
+					"topUp":    topUp,
 				}).Error("failed to seed demo account")
 			}
 		}
 	}
+}
+
+func demoUserIDs() []int64 {
+	users := []int64{7, 8, 666}
+	count := demoUserCount()
+	if count == 0 {
+		return users
+	}
+	start := int64(1000)
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SOAK_USER_START_ID")); value != "" {
+		if parsed, err := strconv.ParseInt(value, 10, 64); err == nil && parsed > 0 {
+			start = parsed
+		} else {
+			logrus.WithError(err).WithField("value", value).Error("invalid EXCHANGE_SOAK_USER_START_ID; using default")
+		}
+	}
+	for i := 0; i < count; i++ {
+		users = append(users, start+int64(i))
+	}
+	return users
+}
+
+func demoUserCount() int {
+	value := strings.TrimSpace(os.Getenv("EXCHANGE_SOAK_USER_COUNT"))
+	if value == "" {
+		return 0
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 || parsed > 10_000 {
+		logrus.WithError(err).WithField("value", value).Error("invalid EXCHANGE_SOAK_USER_COUNT; disabling extra users")
+		return 0
+	}
+	return parsed
+}
+
+func demoAccountTarget() account.Amount {
+	const defaultTarget = account.Amount(1_000_000_000_000_000_000)
+	value := strings.TrimSpace(os.Getenv("EXCHANGE_DEMO_ACCOUNT_BALANCE"))
+	if value == "" {
+		return defaultTarget
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || parsed <= 0 {
+		logrus.WithError(err).WithField("value", value).Error("invalid EXCHANGE_DEMO_ACCOUNT_BALANCE; using default")
+		return defaultTarget
+	}
+	return account.Amount(parsed)
 }
 
 func marketBuyQuoteAmount(orderbook *engine.Orderbook, size float64, scale int64) (account.Amount, error) {

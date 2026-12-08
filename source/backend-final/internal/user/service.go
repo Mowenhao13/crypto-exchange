@@ -71,6 +71,31 @@ func (s *Service) Register(ctx context.Context, input CreateInput) (User, error)
 	return u, nil
 }
 
+// EnsureSystemUser creates a deterministic non-login account for trusted
+// staging workloads. Existing rows are treated as idempotent.
+func (s *Service) EnsureSystemUser(ctx context.Context, id int64, prefix string) error {
+	if id <= 0 {
+		return ErrInvalidUserID
+	}
+	prefix = strings.ToLower(strings.TrimSpace(prefix))
+	if prefix == "" {
+		prefix = "system"
+	}
+	if _, err := s.store.ByID(ctx, id); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return s.store.Create(ctx, User{
+		ID:           id,
+		Username:     fmt.Sprintf("%s_%d", prefix, id),
+		Email:        fmt.Sprintf("%s_%d@example.invalid", prefix, id),
+		PasswordHash: "system-user-no-login",
+		Status:       StatusActive,
+		CreatedAt:    s.now().UnixMilli(),
+	})
+}
+
 func (s *Service) Authenticate(ctx context.Context, username, password string) (User, error) {
 	normalizedUsername := strings.ToLower(strings.TrimSpace(username))
 	u, err := s.store.ByUsername(ctx, normalizedUsername)

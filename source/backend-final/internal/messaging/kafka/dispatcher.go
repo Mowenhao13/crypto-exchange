@@ -23,19 +23,24 @@ const (
 )
 
 type DispatcherOptions struct {
-	CursorName    string
-	QueueCapacity int
-	BatchSize     int
-	MaxRecords    int
-	FlushInterval time.Duration
-	PollInterval  time.Duration
-	RetryBackoff  time.Duration
+	CursorName string
+	// AckSourceThrough also advances the outbox default cursor after durable
+	// publication. This is intended for environments where the default clearing
+	// consumer is disabled and Kafka acknowledgement is the only delivery path.
+	AckSourceThrough bool
+	QueueCapacity    int
+	BatchSize        int
+	MaxRecords       int
+	FlushInterval    time.Duration
+	PollInterval     time.Duration
+	RetryBackoff     time.Duration
 }
 
 type DispatcherStats struct {
 	PublishedTrades  uint64
 	PublishedBatches uint64
 	PublishRetries   uint64
+	InvalidEvents    uint64
 	QueueDepth       int
 	Cursor           uint64
 }
@@ -50,6 +55,7 @@ type Dispatcher struct {
 	publishedTrades  uint64
 	publishedBatches uint64
 	publishRetries   uint64
+	invalidEvents    uint64
 	queueDepth       int64
 }
 
@@ -97,6 +103,9 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 			return runCtx.Err()
 		case err := <-readErr:
 			if err == nil {
+				if ctxErr := runCtx.Err(); ctxErr != nil {
+					return ctxErr
+				}
 				return nil
 			}
 			return err
@@ -132,6 +141,7 @@ func (d *Dispatcher) Stats() DispatcherStats {
 		PublishedTrades:  atomic.LoadUint64(&d.publishedTrades),
 		PublishedBatches: atomic.LoadUint64(&d.publishedBatches),
 		PublishRetries:   atomic.LoadUint64(&d.publishRetries),
+		InvalidEvents:    atomic.LoadUint64(&d.invalidEvents),
 		QueueDepth:       int(atomic.LoadInt64(&d.queueDepth)),
 		Cursor:           d.cursor.Index(),
 	}
@@ -176,11 +186,13 @@ func (d *Dispatcher) flush(ctx context.Context, records []outbox.Record) error {
 		}
 		converted, err := trade.FromEngine(record.Event)
 		if err != nil {
-			return fmt.Errorf(
-				"kafka: convert outbox index %d trade event: %w",
-				record.Index,
-				err,
-			)
+			atomic.AddUint64(&d.invalidEvents, 1)
+			logrus.WithError(err).WithFields(logrus.Fields{
+				"market":       d.market,
+				"outbox_index": record.Index,
+				"trade_id":     record.Event.Trade.TradeID,
+			}).Error("skip invalid trade event")
+			continue
 		}
 		trades = append(trades, converted)
 	}
@@ -214,6 +226,14 @@ func (d *Dispatcher) flush(ctx context.Context, records []outbox.Record) error {
 	lastIndex := records[len(records)-1].Index
 	if err := d.cursor.AckThrough(lastIndex); err != nil {
 		return fmt.Errorf("kafka: acknowledge dispatcher cursor: %w", err)
+	}
+	if d.options.AckSourceThrough {
+		if err := d.outbox.AckThrough(lastIndex); err != nil {
+			return fmt.Errorf("kafka: acknowledge outbox default cursor: %w", err)
+		}
+	}
+	if err := d.outbox.TruncateConsumed(); err != nil {
+		return fmt.Errorf("kafka: truncate consumed outbox: %w", err)
 	}
 	return nil
 }

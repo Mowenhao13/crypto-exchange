@@ -281,6 +281,41 @@ func TestQuoteMarketBuyRespectsBudgetAndLotSize(t *testing.T) {
 	assertFloatNear(t, ob.AskTotalVolume(), 1.84)
 }
 
+func TestFloatingPointResidualDoesNotEmitZeroSizedTrade(t *testing.T) {
+	book := NewOrderbookWithOptions(OrderbookOptions{KeepTrades: false})
+	_, err := book.PlaceLimitOrderSpec(100, OrderSpec{
+		ID:           1,
+		UserID:       1,
+		Size:         0.3,
+		Bid:          false,
+		Timestamp:    1,
+		Type:         OrderTypeLimit,
+		QuantityUnit: QuantityUnitBase,
+		TimeInForce:  TimeInForceGTC,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trades, err := book.PlaceLimitOrderSpec(100, OrderSpec{
+		ID:           2,
+		UserID:       2,
+		Size:         0.1 + 0.2,
+		Bid:          true,
+		Timestamp:    2,
+		Type:         OrderTypeLimit,
+		QuantityUnit: QuantityUnitBase,
+		TimeInForce:  TimeInForceIOC,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trade := range trades {
+		if trade.Size <= 0 {
+			t.Fatalf("non-positive trade size: %+v", trade)
+		}
+	}
+}
+
 func TestMarketRulesRejectMisalignedPriceAndQuantity(t *testing.T) {
 	ob := NewOrderbook()
 	if err := ob.SetMarketRules(MarketRules{

@@ -1,0 +1,92 @@
+groups:
+  - name: crypto-exchange
+    rules:
+      - alert: CryptoExchangeTargetDown
+        expr: up{job="crypto-exchange"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Crypto exchange metrics target is down
+          description: Prometheus cannot scrape the exchange OpenTelemetry endpoint.
+
+      - alert: CryptoExchangeSoakTargetDown
+        expr: up{job="crypto-exchange-soak"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Soak workload metrics target is down
+          description: Prometheus cannot scrape the soak OpenTelemetry endpoint.
+
+      - alert: CryptoExchangeNotReady
+        expr: crypto_exchange_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Crypto exchange readiness is failing
+          description: The exchange runtime or sequencer is unavailable.
+
+      - alert: CryptoExchangeNoProgress
+        expr: time() - crypto_exchange_progress_unix > 60
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Crypto exchange sequencing has stalled
+          description: No command has reached the sequencer for more than two minutes during the soak.
+
+      - alert: CryptoExchangeIngressQueueHigh
+        expr: crypto_exchange_sequencer_ingress_queue_depth > 4096
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sequencer ingress queue is above 50 percent capacity
+          description: Admission backlog is sustained and requires investigation.
+
+      - alert: CryptoExchangeInFlightHigh
+        expr: crypto_exchange_sequencer_in_flight > 8000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sequencer in-flight commands are above 80 percent of the default limit
+          description: The matching path is approaching its bounded admission limit.
+
+      - alert: CryptoExchangeSoakErrors
+        expr: increase(crypto_exchange_soak_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Soak workload is reporting errors
+          description: Inspect soak.log and observer-errors.log for the failure reason.
+
+      - alert: CryptoExchangeSoakNotReady
+        expr: crypto_exchange_ready{job="crypto-exchange-soak"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Soak workload readiness is failing
+          description: The workload has not made successful progress for at least 30 seconds.
+
+      - alert: CryptoExchangeClickHouseLagHigh
+        expr: max(kafka_consumergroup_lag{consumergroup="trade-events-clickhouse-v1"}) > 10000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ClickHouse trade consumer lag is above 10000
+          description: The BTC trade partition is not keeping up with matching throughput.
+
+      - alert: CryptoExchangeMemoryHigh
+        expr: process_resident_memory_bytes{job="crypto-exchange"} > 3221225472
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Crypto exchange RSS is above 3 GiB
+          description: Inspect heap and live order retention before continuing the soak.
