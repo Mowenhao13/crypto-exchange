@@ -214,7 +214,7 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -worker-pool-capacity 4096
 -worker-pool-burst 2048
 -queue-depth 262144
--batch-size 2048
+-batch-size 256
 -batch-delay 10ms
 -max-outstanding 32768
 -all-symbols

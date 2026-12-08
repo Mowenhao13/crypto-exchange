@@ -177,9 +177,9 @@ Lane 规则：
 -worker-pool-capacity 4096
 -worker-pool-burst 2048
 -queue-depth 262144
--batch-size 2048
+-batch-size 256
 -batch-delay 10ms
--max-inflight-commands 4096
+-max-inflight-commands 512
 ```
 
 Lane 数上限为 1023，因为 `engine.OrderIDSequencer` 的 node prefix 是 10 bit，
