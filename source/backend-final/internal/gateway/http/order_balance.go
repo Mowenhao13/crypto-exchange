@@ -270,24 +270,33 @@ func (ex *Exchange) seedDemoAccounts(ctx context.Context) {
 			logrus.WithError(err).WithField("userID", userID).Error("failed to ensure demo user")
 			continue
 		}
-		balances, err := ex.accounts.EnsureAccounts(ctx, userID, currencies...)
-		if err != nil {
-			logrus.WithError(err).WithField("userID", userID).Error("failed to create demo accounts")
-			continue
-		}
-		for index, currency := range currencies {
-			balance := balances[index]
-			if balance.Total() >= demoAmount {
+		const ensureBatchSize = 128
+		for start := 0; start < len(currencies); start += ensureBatchSize {
+			end := min(start+ensureBatchSize, len(currencies))
+			balances, err := ex.accounts.EnsureAccounts(ctx, userID, currencies[start:end]...)
+			if err != nil {
+				logrus.WithError(err).WithFields(logrus.Fields{
+					"userID": userID,
+					"start":  start,
+					"end":    end,
+				}).Error("failed to create demo account batch")
 				continue
 			}
-			topUp := demoAmount - balance.Total()
-			if _, err := ex.accounts.Deposit(ctx, userID, currency, topUp); err != nil {
-				logrus.WithError(err).WithFields(logrus.Fields{
-					"userID":   userID,
-					"currency": currency,
-					"target":   demoAmount,
-					"topUp":    topUp,
-				}).Error("failed to seed demo account")
+			for index := start; index < end; index++ {
+				currency := currencies[index]
+				balance := balances[index-start]
+				if balance.Total() >= demoAmount {
+					continue
+				}
+				topUp := demoAmount - balance.Total()
+				if _, err := ex.accounts.Deposit(ctx, userID, currency, topUp); err != nil {
+					logrus.WithError(err).WithFields(logrus.Fields{
+						"userID":   userID,
+						"currency": currency,
+						"target":   demoAmount,
+						"topUp":    topUp,
+					}).Error("failed to seed demo account")
+				}
 			}
 		}
 	}
