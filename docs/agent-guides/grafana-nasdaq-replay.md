@@ -9,6 +9,7 @@
 docs/architecture/market-data/nasdaq-multisymbol-dashboard.md
 docs/architecture/market-data/ordered-batch-ingest.md
 docs/architecture/market-data/submission-latency-p99-diagnosis.md
+docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md
 ```
 
 ## Quick Facts

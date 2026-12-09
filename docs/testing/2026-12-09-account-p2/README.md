@@ -114,3 +114,10 @@ runs/20261208T183653Z/profiles/
 ```text
 runs/20261208T183653Z/observer-summary.json
 ```
+
+8 小时完整运行结果、后期吞吐退化（`snapshotLocked` 全库拷贝热点）、挂单集中度与活跃市场覆盖率排查见：
+
+```text
+docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md
+docs/testing/2026-12-09-account-p2-8h-soak-diagnosis/README.md
+```

@@ -132,3 +132,6 @@ CryptoExchangeAccountProjectionErrors
 - MySQL projection 容量是持续过载时的最终瓶颈。
 - 更进一步的吞吐需要按 `user_id` 分片 account writer，或将 MySQL 投影继续异步化。
 - account snapshot 和 projection cursor 必须与同一个 MySQL projection 数据库配套使用。
+- **8 小时 soak 暴露的实现热点与待修复项**（详见 `docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md`）：
+  1. `MemoryStore.SettleTrades` 当前依赖 `snapshotLocked()` 全库拷贝回滚，且 `tradeSettlements` 尚未实现有界窗口淘汰，高挂单/长时运行下会退化为 CPU 与 GC 主瓶颈；
+  2. `captureAndPublishSnapshot` 在 `writeSnapshot` 写盘完成前提前打开了 `snapshotBarrier`，应改为后台写盘后再做轻量投影水位对齐。

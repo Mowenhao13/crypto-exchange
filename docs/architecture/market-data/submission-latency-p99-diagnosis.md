@@ -11,11 +11,13 @@ docs/testing/2026-12-08-nasdaq-submission-latency/README.md
 docs/testing/2026-12-08-nasdaq-submission-latency/profiles/
 ```
 
-相关设计：
+相关设计与后续 P2 8 小时压测残余问题排查：
 
 ```text
 docs/architecture/market-data/ordered-batch-ingest.md
 docs/agent-guides/grafana-nasdaq-replay.md
+docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md
+docs/testing/2026-12-09-account-p2-8h-soak-diagnosis/README.md
 ```
 
 ## 结论摘要
