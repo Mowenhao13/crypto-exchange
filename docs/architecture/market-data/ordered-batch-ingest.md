@@ -157,9 +157,30 @@ internal/storage/mysql/account_batch_store.go
 internal/sequencer/sequencer.go
 ```
 
-## ITCH Lane 调度
+## ITCH 调度模式
 
-Loader 不再为每个 lane 永久启动一个 goroutine。
+### 静态分区模式
+
+生产 soak 默认使用静态分区计划：
+
+```text
+ITCH reader -> per-CPU SPSC rings -> one pinned worker per partition
+```
+
+同股固定路由到同一分区并保持 FIFO，跨分区不共享 worker、ring 或命令 limiter。
+安装脚本按可用 CPU 数生成计划，systemd 使用：
+
+```text
+-partition-plan .../partition-plan.json
+-pin-cpus
+```
+
+详见 [Static NASDAQ Replay Partitions](replay-partitioning.md)。
+
+### 动态 lane 回退模式
+
+未提供 `-partition-plan` 时，Loader 使用旧的动态 lane 路径，不永久启动每个 lane
+的 goroutine。
 
 Lane 规则：
 
@@ -170,10 +191,10 @@ Lane 规则：
 - lane 队列清空后对应 worker 立即归还动态池；
 - 冷 lane 不持有等待 goroutine。
 
-默认配置：
+回退配置示例：
 
 ```text
--speed 80000
+-speed 100000
 -workers 1023
 -worker-pool-capacity 4096
 -worker-pool-burst 2048

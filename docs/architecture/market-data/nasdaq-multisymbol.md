@@ -68,3 +68,7 @@ symbol mapping needed for sharded deployment.
 The replay path now supports ordered UDS batches, adaptive preflight workers,
 ordered account reservation transactions, and sequencer batch admission. See
 [Ordered Batch Ingest and Adaptive Workers](ordered-batch-ingest.md).
+
+The production soak path now uses a static CPU-aligned partition plan instead of
+1023 adaptive lanes. See
+[Static NASDAQ Replay Partitions](replay-partitioning.md).

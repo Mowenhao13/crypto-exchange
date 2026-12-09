@@ -1,0 +1,56 @@
+wrote 32 partitions for 12056 stocks to /home/halllo-max/.codex/worktrees/multi-symbol-nasdaq/crypto-exchange/docs/testing/2026-12-09-replay-partitioning/partition-plan.json
+partition=0 cpu=0 stocks=1 weight=165223 total_messages=4554704
+partition=1 cpu=1 stocks=322 weight=136587 total_messages=5463540
+partition=2 cpu=2 stocks=360 weight=136573 total_messages=6325897
+partition=3 cpu=3 stocks=362 weight=136572 total_messages=6644469
+partition=4 cpu=4 stocks=386 weight=136572 total_messages=8056449
+partition=5 cpu=5 stocks=389 weight=136572 total_messages=11423950
+partition=6 cpu=6 stocks=390 weight=136572 total_messages=8405731
+partition=7 cpu=7 stocks=388 weight=136587 total_messages=9224968
+partition=8 cpu=8 stocks=388 weight=136587 total_messages=9811734
+partition=9 cpu=9 stocks=390 weight=136586 total_messages=14887253
+partition=10 cpu=10 stocks=392 weight=136586 total_messages=12718650
+partition=11 cpu=11 stocks=393 weight=136589 total_messages=12546261
+partition=12 cpu=12 stocks=393 weight=136588 total_messages=17651726
+partition=13 cpu=13 stocks=394 weight=136588 total_messages=8604380
+partition=14 cpu=14 stocks=394 weight=136588 total_messages=11686439
+partition=15 cpu=15 stocks=394 weight=136587 total_messages=11806686
+partition=16 cpu=16 stocks=394 weight=136587 total_messages=10417812
+partition=17 cpu=17 stocks=394 weight=136587 total_messages=12791720
+partition=18 cpu=18 stocks=395 weight=136587 total_messages=11409803
+partition=19 cpu=19 stocks=395 weight=136587 total_messages=11193959
+partition=20 cpu=20 stocks=395 weight=136587 total_messages=10305412
+partition=21 cpu=21 stocks=395 weight=136587 total_messages=11123928
+partition=22 cpu=22 stocks=395 weight=136586 total_messages=10500469
+partition=23 cpu=23 stocks=396 weight=136571 total_messages=12768821
+partition=24 cpu=24 stocks=396 weight=136571 total_messages=8999497
+partition=25 cpu=25 stocks=395 weight=136584 total_messages=10870123
+partition=26 cpu=26 stocks=395 weight=136582 total_messages=12222962
+partition=27 cpu=27 stocks=395 weight=136582 total_messages=9229360
+partition=28 cpu=28 stocks=395 weight=136580 total_messages=14509566
+partition=29 cpu=29 stocks=395 weight=136577 total_messages=9375520
+partition=30 cpu=30 stocks=395 weight=136575 total_messages=15305717
+partition=31 cpu=31 stocks=395 weight=136572 total_messages=12562053
+	Command being timed: "/tmp/crypto-exchange-itchpartitions -source /var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz -partitions 32 -output /home/halllo-max/.codex/worktrees/multi-symbol-nasdaq/crypto-exchange/docs/testing/2026-12-09-replay-partitioning/partition-plan.json"
+	User time (seconds): 212.52
+	System time (seconds): 5.32
+	Percent of CPU this job got: 96%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:46.02
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 14960
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 19415
+	Voluntary context switches: 58574
+	Involuntary context switches: 1736
+	Swaps: 0
+	File system inputs: 9093008
+	File system outputs: 4272
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

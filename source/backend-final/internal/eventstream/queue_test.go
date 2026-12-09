@@ -83,3 +83,25 @@ func TestQueueNextHonorsCanceledContext(t *testing.T) {
 		t.Fatal("canceled consumer received a value")
 	}
 }
+
+func TestQueueNextBeforeReturnsPublishedValue(t *testing.T) {
+	queue := New[int](1)
+	if !queue.TryPublish(7) {
+		t.Fatal("publish failed")
+	}
+	value, ok := queue.NextBefore(context.Background(), time.Now().Add(time.Second))
+	if !ok || value != 7 {
+		t.Fatalf("NextBefore = (%d, %v), want (7, true)", value, ok)
+	}
+}
+
+func TestQueueNextBeforeHonorsDeadline(t *testing.T) {
+	queue := New[int](1)
+	started := time.Now()
+	if _, ok := queue.NextBefore(context.Background(), started.Add(10*time.Millisecond)); ok {
+		t.Fatal("empty queue returned a value")
+	}
+	if elapsed := time.Since(started); elapsed < 5*time.Millisecond {
+		t.Fatalf("returned before deadline: %s", elapsed)
+	}
+}

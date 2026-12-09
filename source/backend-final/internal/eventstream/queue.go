@@ -3,6 +3,7 @@ package eventstream
 
 import (
 	"context"
+	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc"
 )
@@ -86,6 +87,40 @@ func (q *Queue[T]) Next(ctx context.Context) (T, bool) {
 	}
 }
 
+// NextBefore waits for the oldest value until deadline. It returns false when
+// the deadline expires or the context is canceled.
+func (q *Queue[T]) NextBefore(ctx context.Context, deadline time.Time) (T, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			var zero T
+			return zero, false
+		}
+		if value, ok := q.TryNext(); ok {
+			return value, true
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			var zero T
+			return zero, false
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-q.available:
+			stopTimer(timer)
+		case <-timer.C:
+			var zero T
+			return zero, false
+		case <-ctx.Done():
+			stopTimer(timer)
+			var zero T
+			return zero, false
+		}
+	}
+}
+
 // TryNext attempts one non-blocking dequeue.
 func (q *Queue[T]) TryNext() (T, bool) {
 	value, ok := q.values.TryPop()
@@ -106,5 +141,14 @@ func notify(signal chan struct{}) {
 	select {
 	case signal <- struct{}{}:
 	default:
+	}
+}
+
+func stopTimer(timer *time.Timer) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
 	}
 }

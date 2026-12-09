@@ -6,6 +6,8 @@ BACKEND="$ROOT/source/backend-final"
 STATE_ROOT="/var/lib/crypto-exchange/soak"
 ITCH_STATE_ROOT="/var/lib/crypto-exchange/nasdaq-multisymbol-soak"
 ITCH_SOURCE="${ITCH_SOURCE:-/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz}"
+ITCH_PARTITION_PLAN="${ITCH_PARTITION_PLAN:-$ITCH_STATE_ROOT/partition-plan.json}"
+ITCH_PARTITION_COUNT="${ITCH_PARTITION_COUNT:-$(nproc)}"
 SYSTEMD_ROOT="/etc/systemd/system"
 MONITORING_ROOT="/opt/crypto-exchange/monitoring"
 
@@ -82,6 +84,7 @@ sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-soakload ./cmd/soakload
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchreplay ./cmd/itchreplay
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchmarkets ./cmd/itchmarkets
+  go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchpartitions ./cmd/itchpartitions
 )
 
 if [[ ! -s "$ITCH_STATE_ROOT/markets.list" ]]; then
@@ -89,6 +92,14 @@ if [[ ! -s "$ITCH_STATE_ROOT/markets.list" ]]; then
     -source "$ITCH_SOURCE" \
     -output "$ITCH_STATE_ROOT/markets.list"
   chown crypto-exchange:crypto-exchange "$ITCH_STATE_ROOT/markets.list"
+fi
+
+if [[ ! -s "$ITCH_PARTITION_PLAN" || "${ITCH_REBUILD_PARTITION_PLAN:-false}" == "true" ]]; then
+  /usr/local/bin/crypto-exchange-itchpartitions \
+    -source "$ITCH_SOURCE" \
+    -partitions "$ITCH_PARTITION_COUNT" \
+    -output "$ITCH_PARTITION_PLAN"
+  chown crypto-exchange:crypto-exchange "$ITCH_PARTITION_PLAN"
 fi
 
 install -m 0755 "$ROOT/deploy/soak/observe.sh" /usr/local/libexec/crypto-exchange-soak-observe

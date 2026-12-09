@@ -16,6 +16,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
+	itchpartition "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/partition"
 )
 
 type batchRecordingAppender struct {
@@ -23,6 +24,78 @@ type batchRecordingAppender struct {
 	payloads   [][]byte
 	batches    int
 	batchSizes []int
+}
+
+type partitionRecordingAppender struct {
+	mu sync.Mutex
+
+	commands map[string][]command.Command
+	total    int
+
+	aaplStarted chan struct{}
+	releaseAAPL chan struct{}
+	msftDone    chan struct{}
+	aaplOnce    sync.Once
+	msftOnce    sync.Once
+}
+
+func newPartitionRecordingAppender() *partitionRecordingAppender {
+	return &partitionRecordingAppender{
+		commands:    make(map[string][]command.Command),
+		aaplStarted: make(chan struct{}),
+		releaseAAPL: make(chan struct{}),
+		msftDone:    make(chan struct{}),
+	}
+}
+
+func (a *partitionRecordingAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
+	results, err := a.AppendBatch(ctx, [][]byte{payload})
+	if err != nil {
+		return 0, err
+	}
+	return results[0].Index, results[0].Err
+}
+
+func (a *partitionRecordingAppender) AppendBatch(
+	ctx context.Context,
+	payloads [][]byte,
+) ([]ingest.AppendResult, error) {
+	commands := make([]command.Command, len(payloads))
+	hasAAPL := false
+	hasMSFT := false
+	for i := range payloads {
+		cmd, err := command.Decode(payloads[i])
+		if err != nil {
+			return nil, err
+		}
+		commands[i] = cmd
+		hasAAPL = hasAAPL || cmd.Market == "AAPL-USDT"
+		hasMSFT = hasMSFT || cmd.Market == "MSFT-USDT"
+	}
+	if hasAAPL {
+		a.aaplOnce.Do(func() {
+			close(a.aaplStarted)
+			select {
+			case <-a.releaseAAPL:
+			case <-ctx.Done():
+			}
+		})
+	}
+	if hasMSFT {
+		a.msftOnce.Do(func() {
+			close(a.msftDone)
+		})
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	results := make([]ingest.AppendResult, len(commands))
+	for i := range commands {
+		a.total++
+		a.commands[commands[i].Market] = append(a.commands[commands[i].Market], commands[i])
+		results[i] = ingest.AppendResult{Index: uint64(a.total)}
+	}
+	return results, nil
 }
 
 func (a *batchRecordingAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
@@ -131,6 +204,29 @@ func TestMaxOutstandingPerLaneDoesNotAmplifyTotal(t *testing.T) {
 	}
 	if perLane*1_023 > total {
 		t.Fatalf("configured total=%d exceeds max=%d", perLane*1_023, total)
+	}
+}
+
+func TestPartitionForUsesStaticPlan(t *testing.T) {
+	cfg := config{
+		workers: 2,
+		partitionByLocate: map[uint16]int{
+			1: 0,
+			2: 1,
+		},
+		partitionPlan: &itchpartition.Plan{},
+	}
+	for _, message := range []itchreplay.Message{
+		{StockLocate: 1},
+		{StockLocate: 1},
+		{StockLocate: 2},
+	} {
+		if got, ok := cfg.partitionFor(message); !ok || got != cfg.partitionByLocate[message.StockLocate] {
+			t.Fatalf("locate %d routed to (%d, %v)", message.StockLocate, got, ok)
+		}
+	}
+	if _, ok := cfg.partitionFor(itchreplay.Message{StockLocate: 99}); ok {
+		t.Fatal("unknown stock locate was routed")
 	}
 }
 
@@ -261,6 +357,155 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 	}
 	if second.Kind != command.KindCancel || second.OrderID != first.OrderID {
 		t.Fatalf("unexpected cancel command: %+v", second)
+	}
+}
+
+func TestPartitionReplayKeepsStockOrderAndAllowsParallelPartitions(t *testing.T) {
+	frameData := make([]byte, 0)
+	frameData = append(frameData, itchFrame('R', 19, func(msg []byte) {
+		binary.BigEndian.PutUint16(msg[1:3], 1)
+		copy(msg[11:19], []byte("AAPL    "))
+	})...)
+	frameData = append(frameData, itchFrame('R', 19, func(msg []byte) {
+		binary.BigEndian.PutUint16(msg[1:3], 2)
+		copy(msg[11:19], []byte("MSFT    "))
+	})...)
+	add := func(locate uint16, stock string, timestamp uint64, ref uint64) []byte {
+		return itchFrame('A', 36, func(msg []byte) {
+			binary.BigEndian.PutUint16(msg[1:3], locate)
+			putFrameTimestamp(msg, timestamp)
+			binary.BigEndian.PutUint64(msg[11:19], ref)
+			msg[19] = 'B'
+			binary.BigEndian.PutUint32(msg[20:24], 10)
+			copy(msg[24:32], []byte(stock))
+			binary.BigEndian.PutUint32(msg[32:36], 1_000_000)
+		})
+	}
+	deleteMessage := func(locate uint16, timestamp uint64, ref uint64) []byte {
+		return itchFrame('D', 19, func(msg []byte) {
+			binary.BigEndian.PutUint16(msg[1:3], locate)
+			putFrameTimestamp(msg, timestamp)
+			binary.BigEndian.PutUint64(msg[11:19], ref)
+		})
+	}
+	frameData = append(frameData, add(1, "AAPL    ", 1, 1)...)
+	frameData = append(frameData, add(1, "AAPL    ", 2, 2)...)
+	frameData = append(frameData, add(2, "MSFT    ", 3, 3)...)
+	frameData = append(frameData, deleteMessage(1, 4, 1)...)
+
+	source := filepath.Join(t.TempDir(), "partitioned.itch")
+	if err := os.WriteFile(source, frameData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(t.TempDir(), "ingest.sock")
+	appender := newPartitionRecordingAppender()
+	server, err := ingest.NewServer(socket, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		_ = server.Close()
+		<-serveDone
+	}()
+	releaseOnce := sync.Once{}
+	release := func() {
+		releaseOnce.Do(func() {
+			close(appender.releaseAAPL)
+		})
+	}
+	defer release()
+
+	plan := &itchpartition.Plan{
+		Version:        itchpartition.PlanVersion,
+		Source:         source,
+		Strategy:       itchpartition.Strategy,
+		PartitionCount: 2,
+		CPUs:           []int{0, 1},
+		Partitions: []itchpartition.Spec{
+			{ID: 0, CPU: 0, Stocks: []itchpartition.StockSpec{{StockLocate: 1, Stock: "AAPL", Market: "AAPL-USDT"}}},
+			{ID: 1, CPU: 1, Stocks: []itchpartition.StockSpec{{StockLocate: 2, Stock: "MSFT", Market: "MSFT-USDT"}}},
+		},
+	}
+	cfg := config{
+		socket:                  socket,
+		source:                  source,
+		speed:                   1,
+		markets:                 []string{"AAPL-USDT", "MSFT-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT", "MSFT": "MSFT-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 plan.PartitionCount,
+		queueDepth:              64,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		batchDelay:              5 * time.Millisecond,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 4,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+		requestTimeout:          time.Second,
+		partitionPlan:           plan,
+		partitionByLocate:       plan.PartitionByStock(),
+	}
+	state := newRunState()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	workers, scheduler, err := runWorkers(ctx, cfg, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scheduler.close()
+
+	replayDone := make(chan error, 1)
+	go func() {
+		replayDone <- replaySource(ctx, cfg, state, nil, workers, scheduler)
+	}()
+	select {
+	case <-appender.aaplStarted:
+	case <-time.After(time.Second):
+		t.Fatal("AAPL partition did not submit")
+	}
+	select {
+	case <-appender.msftDone:
+	case <-time.After(time.Second):
+		t.Fatal("MSFT partition was blocked by AAPL")
+	}
+	release()
+	select {
+	case err := <-replayDone:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("partition replay did not finish")
+	}
+	cancel()
+	scheduler.close()
+
+	appender.mu.Lock()
+	aapl := append([]command.Command(nil), appender.commands["AAPL-USDT"]...)
+	msft := append([]command.Command(nil), appender.commands["MSFT-USDT"]...)
+	appender.mu.Unlock()
+	if len(aapl) < 3 {
+		t.Fatalf("AAPL commands=%d want at least 3", len(aapl))
+	}
+	if aapl[0].Kind != command.KindPlaceLimit ||
+		aapl[1].Kind != command.KindPlaceLimit ||
+		aapl[2].Kind != command.KindCancel {
+		t.Fatalf("unexpected AAPL lifecycle order: %+v", aapl[:3])
+	}
+	if aapl[2].OrderID != aapl[0].OrderID {
+		t.Fatalf(
+			"AAPL cancel order=%d want first place order=%d",
+			aapl[2].OrderID,
+			aapl[0].OrderID,
+		)
+	}
+	if len(msft) == 0 || msft[0].Kind != command.KindPlaceLimit {
+		t.Fatalf("unexpected MSFT commands: %+v", msft)
 	}
 }
 

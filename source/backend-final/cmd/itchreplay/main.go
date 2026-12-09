@@ -20,6 +20,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
+	itchpartition "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/partition"
 	"github.com/sirupsen/logrus"
 )
 
@@ -31,6 +32,11 @@ type config struct {
 	quote                   string
 	markets                 []string
 	marketsFile             string
+	partitionPlanPath       string
+	partitionPlan           *itchpartition.Plan
+	partitionByLocate       map[uint16]int
+	pinCPUs                 bool
+	cpuIDs                  []int
 	marketByStock           map[string]string
 	marketByName            map[string]struct{}
 	symbols                 map[string]struct{}
@@ -89,6 +95,8 @@ func parseConfig() (config, error) {
 	flag.StringVar(&cfg.socket, "socket", "/var/lib/crypto-exchange/nasdaq-multisymbol-soak/ingest.sock", "exchange UDS ingress socket")
 	flag.StringVar(&marketsRaw, "markets", "", "comma-separated exchange markets; empty derives from symbols")
 	flag.StringVar(&cfg.marketsFile, "markets-file", "", "newline-separated exchange market list")
+	flag.StringVar(&cfg.partitionPlanPath, "partition-plan", "", "static weighted stock partition plan JSON")
+	flag.BoolVar(&cfg.pinCPUs, "pin-cpus", true, "pin each replay partition to its assigned CPU")
 	flag.StringVar(&symbolsRaw, "symbols", "", "optional comma-separated Nasdaq stock symbols")
 	flag.BoolVar(&cfg.allSymbols, "all-symbols", false, "replay all symbols present in the source")
 	flag.StringVar(&cfg.quote, "quote", "USDT", "quote asset for derived stock markets")
@@ -190,6 +198,44 @@ func parseConfig() (config, error) {
 			}
 		}
 	}
+	if cfg.partitionPlanPath != "" {
+		plan, err := itchpartition.Load(cfg.partitionPlanPath)
+		if err != nil {
+			return config{}, err
+		}
+		cfg.partitionPlan = &plan
+		cfg.partitionByLocate = plan.PartitionByStock()
+		cfg.workers = plan.PartitionCount
+		cfg.cpuIDs = plan.CPUSet()
+		if cfg.workers > cfg.queueDepth {
+			return config{}, errors.New("partition count must not exceed queue-depth")
+		}
+		if cfg.workers > 1_023 {
+			return config{}, errors.New("partition count must not exceed 1023")
+		}
+		if cfg.workers > cfg.maxOutstanding {
+			return config{}, errors.New("partition count must not exceed max-outstanding")
+		}
+		if cfg.pinCPUs {
+			allowed, err := itchpartition.AllowedCPUs()
+			if err != nil {
+				return config{}, err
+			}
+			allowedSet := make(map[int]struct{}, len(allowed))
+			for _, cpu := range allowed {
+				allowedSet[cpu] = struct{}{}
+			}
+			for _, cpu := range cfg.cpuIDs {
+				if _, ok := allowedSet[cpu]; !ok {
+					return config{}, fmt.Errorf(
+						"partition plan CPU %d is outside allowed CPU set %v",
+						cpu,
+						allowed,
+					)
+				}
+			}
+		}
+	}
 	cfg.userIDs, err = parseUserIDs(userIDsRaw)
 	if err != nil {
 		return config{}, err
@@ -219,6 +265,17 @@ func maxOutstandingPerLane(maxOutstanding, workers int) int {
 	return perLane
 }
 
+func (c config) partitionFor(message itchreplay.Message) (int, bool) {
+	if len(c.partitionByLocate) > 0 {
+		partition, ok := c.partitionByLocate[message.StockLocate]
+		return partition, ok
+	}
+	if len(c.partitionByLocate) == 0 && c.partitionPlan == nil {
+		return int(message.StockLocate) % c.workers, true
+	}
+	return 0, false
+}
+
 func run(cfg config) error {
 	if err := os.MkdirAll(cfg.runDir, 0o750); err != nil {
 		return fmt.Errorf("create run directory: %w", err)
@@ -237,6 +294,10 @@ func run(cfg config) error {
 		"source":                 cfg.source,
 		"socket":                 cfg.socket,
 		"markets":                cfg.markets,
+		"partition_plan":         cfg.partitionPlanPath,
+		"partitions":             cfg.workers,
+		"partition_cpus":         cfg.cpuIDs,
+		"pin_cpus":               cfg.pinCPUs,
 		"quote":                  cfg.quote,
 		"symbols":                len(cfg.symbols),
 		"speed":                  cfg.speed,
@@ -301,6 +362,9 @@ func run(cfg config) error {
 	workers, scheduler, err := runWorkers(workerCtx, cfg, state, metrics)
 	if err != nil {
 		workerCancel()
+		if scheduler != nil {
+			scheduler.close()
+		}
 		return err
 	}
 	state.ready.Store(true)
@@ -398,7 +462,12 @@ func replaySource(
 			pace(ctx, cycleStart, firstTimestamp, message.TimestampNanos, cfg.speed)
 			state.relevant.Add(1)
 			state.lastStock.Store(message.Stock)
-			worker := workers[int(message.StockLocate)%len(workers)]
+			partition, ok := cfg.partitionFor(message)
+			if !ok {
+				state.skipped.Add(1)
+				continue
+			}
+			worker := workers[partition]
 			job := replayJob{message: message}
 			if err := scheduler.enqueue(ctx, worker, job); err != nil {
 				_ = reader.Close()

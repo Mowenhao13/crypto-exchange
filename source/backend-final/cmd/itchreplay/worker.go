@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
+	itchpartition "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/partition"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/semaphore"
 )
@@ -34,17 +37,20 @@ type liveOrder struct {
 }
 
 type replayWorker struct {
-	id       int
-	cfg      config
-	state    *runState
-	metrics  *replayMetrics
-	queue    chan replayJob
-	client   *ingest.Client
-	orderIDs *engine.OrderIDSequencer
+	id             int
+	cfg            config
+	state          *runState
+	metrics        *replayMetrics
+	queue          chan replayJob
+	partitionQueue *eventstream.Queue[replayJob]
+	client         *ingest.Client
+	orderIDs       *engine.OrderIDSequencer
+	cpu            int
 
-	scheduleMu sync.Mutex
-	scheduled  bool
-	limiter    *semaphore.Weighted
+	scheduleMu    sync.Mutex
+	scheduled     bool
+	limiter       *semaphore.Weighted
+	discardQueued atomic.Bool
 
 	orders       map[uint64]liveOrder
 	liveRefs     []uint64
@@ -66,20 +72,38 @@ func newReplayWorker(
 	if queueSize < 1 {
 		queueSize = 1
 	}
+	var queue chan replayJob
+	var partitionQueue *eventstream.Queue[replayJob]
+	cpu := -1
+	if cfg.partitionPlan != nil {
+		if id >= len(cfg.partitionPlan.Partitions) {
+			return nil, fmt.Errorf(
+				"worker %d has no partition in plan with %d partitions",
+				id,
+				len(cfg.partitionPlan.Partitions),
+			)
+		}
+		partitionQueue = eventstream.New[replayJob](queueSize)
+		cpu = cfg.partitionPlan.Partitions[id].CPU
+	} else {
+		queue = make(chan replayJob, queueSize)
+	}
 	orderCapacity := min(cfg.maxOutstandingPerWorker*2, 256)
 	if orderCapacity < 1 {
 		orderCapacity = 1
 	}
 	return &replayWorker{
-		id:           id,
-		cfg:          cfg,
-		state:        state,
-		metrics:      metrics,
-		queue:        make(chan replayJob, queueSize),
-		client:       &ingest.Client{Path: cfg.socket},
-		orderIDs:     orderIDs,
-		orders:       make(map[uint64]liveOrder, orderCapacity),
-		marketCounts: make(map[string]int),
+		id:             id,
+		cfg:            cfg,
+		state:          state,
+		metrics:        metrics,
+		queue:          queue,
+		partitionQueue: partitionQueue,
+		client:         &ingest.Client{Path: cfg.socket},
+		orderIDs:       orderIDs,
+		cpu:            cpu,
+		orders:         make(map[uint64]liveOrder, orderCapacity),
+		marketCounts:   make(map[string]int),
 	}, nil
 }
 
@@ -112,9 +136,62 @@ func (w *replayWorker) run(ctx context.Context) {
 	}
 }
 
+func (w *replayWorker) runPartition(ctx context.Context, started chan<- error) {
+	defer func() {
+		_ = w.client.Close()
+	}()
+	release := func() {}
+	if w.cfg.pinCPUs {
+		var err error
+		release, err = itchpartition.PinCurrentGoroutine(w.cpu)
+		if err != nil {
+			w.state.errors.Add(1)
+			started <- err
+			return
+		}
+	}
+	started <- nil
+	defer release()
+
+	for {
+		job, ok := w.partitionQueue.Next(ctx)
+		if !ok {
+			return
+		}
+		resetDone, err := w.processPartitionBatch(ctx, job)
+		if err != nil {
+			if errors.Is(err, context.Canceled) ||
+				errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
+				return
+			}
+			w.recordError(err, itchreplay.Message{})
+		}
+		if resetDone != nil {
+			w.discardQueued.Store(false)
+			w.cancelAll(ctx)
+			close(resetDone)
+		}
+	}
+}
+
 func (w *replayWorker) processQueuedBatch(
 	ctx context.Context,
 	first replayJob,
+) (chan struct{}, error) {
+	return w.processBatch(ctx, first, false)
+}
+
+func (w *replayWorker) processPartitionBatch(
+	ctx context.Context,
+	first replayJob,
+) (chan struct{}, error) {
+	return w.processBatch(ctx, first, true)
+}
+
+func (w *replayWorker) processBatch(
+	ctx context.Context,
+	first replayJob,
+	partition bool,
 ) (chan struct{}, error) {
 	if first.reset {
 		return first.done, nil
@@ -122,28 +199,53 @@ func (w *replayWorker) processQueuedBatch(
 	messages := make([]itchreplay.Message, 0, min(w.cfg.batchSize, 64))
 	messages = append(messages, first.message)
 	var resetDone chan struct{}
-	timer := time.NewTimer(w.cfg.batchDelay)
-	defer timer.Stop()
+	deadline := time.Now().Add(w.cfg.batchDelay)
+	var timer *time.Timer
+	if !partition {
+		timer = time.NewTimer(w.cfg.batchDelay)
+		defer timer.Stop()
+	}
+
+collect:
 	for len(messages) < w.cfg.batchSize {
+		if partition {
+			job, ok := w.partitionQueue.NextBefore(ctx, deadline)
+			if !ok {
+				if err := ctx.Err(); err != nil {
+					return resetDone, err
+				}
+				break collect
+			}
+			if job.reset {
+				resetDone = job.done
+				break collect
+			}
+			messages = append(messages, job.message)
+			continue
+		}
 		select {
 		case job, ok := <-w.queue:
 			if !ok {
-				return nil, w.handleBatch(ctx, messages)
+				break collect
 			}
 			w.state.queueDepth.Add(-1)
 			if job.reset {
 				resetDone = job.done
-				break
+				break collect
 			}
 			messages = append(messages, job.message)
 		case <-timer.C:
-			return resetDone, w.handleBatch(ctx, messages)
+			break collect
 		case <-ctx.Done():
 			return resetDone, ctx.Err()
 		}
-		if resetDone != nil {
-			break
-		}
+	}
+
+	if partition && w.discardQueued.Load() {
+		messages = messages[:0]
+	}
+	if len(messages) == 0 {
+		return resetDone, nil
 	}
 	err := w.handleBatch(ctx, messages)
 	return resetDone, err
@@ -513,6 +615,10 @@ func (w *replayWorker) compactLiveRefs() {
 }
 
 func (w *replayWorker) dropQueued() {
+	if w.partitionQueue != nil {
+		w.discardQueued.Store(true)
+		return
+	}
 	for {
 		select {
 		case _, ok := <-w.queue:
@@ -524,6 +630,13 @@ func (w *replayWorker) dropQueued() {
 			return
 		}
 	}
+}
+
+func (w *replayWorker) queued() int64 {
+	if w.partitionQueue != nil {
+		return int64(w.partitionQueue.Len())
+	}
+	return int64(len(w.queue))
 }
 
 func (w *replayWorker) cancelAll(ctx context.Context) {
@@ -636,6 +749,13 @@ func runWorkers(
 			return nil, nil, fmt.Errorf("create replay worker %d: %w", index, err)
 		}
 		workers[index] = worker
+	}
+	if cfg.partitionPlan != nil {
+		scheduler, err := newPartitionScheduler(ctx, cfg, state, workers)
+		if err != nil {
+			return workers, scheduler, err
+		}
+		return workers, scheduler, nil
 	}
 	return workers, newWorkerScheduler(ctx, cfg, state, workers), nil
 }

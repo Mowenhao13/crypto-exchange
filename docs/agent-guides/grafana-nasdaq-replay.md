@@ -210,10 +210,9 @@ deploy/systemd/crypto-exchange-itchreplay.service
 
 ```text
 -duration 8h
--speed 80000
--workers 1023
--worker-pool-capacity 4096
--worker-pool-burst 2048
+-speed 100000
+-partition-plan /var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
+-pin-cpus
 -queue-depth 262144
 -batch-size 256
 -batch-delay 10ms
@@ -221,6 +220,24 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -all-symbols
 -markets-file .../markets.list
 -source .../S112825-v50.txt.gz
+```
+
+分区计划由安装脚本生成：
+
+```text
+/var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
+```
+
+需要按最新 ITCH 分布重建时：
+
+```bash
+sudo ITCH_REBUILD_PARTITION_PLAN=true deploy/soak/install.sh
+```
+
+分区模型、CPU 绑定和 Exchange 当前边界见：
+
+```text
+docs/architecture/market-data/replay-partitioning.md
 ```
 
 运行环境变量：

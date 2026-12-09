@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"sync"
 	"time"
@@ -13,12 +14,53 @@ import (
 )
 
 type workerScheduler struct {
-	ctx     context.Context
-	cfg     config
-	state   *runState
-	workers []*replayWorker
-	pool    *agilepool.Pool
-	wg      sync.WaitGroup
+	ctx       context.Context
+	cfg       config
+	state     *runState
+	workers   []*replayWorker
+	pool      *agilepool.Pool
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	dedicated bool
+}
+
+func newPartitionScheduler(
+	ctx context.Context,
+	cfg config,
+	state *runState,
+	workers []*replayWorker,
+) (*workerScheduler, error) {
+	schedulerCtx, cancel := context.WithCancel(ctx)
+	scheduler := &workerScheduler{
+		ctx:       schedulerCtx,
+		cfg:       cfg,
+		state:     state,
+		workers:   workers,
+		cancel:    cancel,
+		dedicated: true,
+	}
+	started := make(chan error, len(workers))
+	for _, worker := range workers {
+		worker.limiter = semaphore.NewWeighted(cfg.maxInflightCommands)
+		scheduler.wg.Add(1)
+		go func(worker *replayWorker) {
+			defer scheduler.wg.Done()
+			worker.runPartition(schedulerCtx, started)
+		}(worker)
+	}
+	var startErr error
+	for range workers {
+		if err := <-started; err != nil && startErr == nil {
+			startErr = err
+		}
+	}
+	if startErr != nil {
+		cancel()
+		scheduler.wg.Wait()
+		return scheduler, fmt.Errorf("start replay partitions: %w", startErr)
+	}
+	state.setPoolStatsSource(scheduler.stats)
+	return scheduler, nil
 }
 
 func newWorkerScheduler(
@@ -61,6 +103,12 @@ func (s *workerScheduler) enqueue(
 	worker *replayWorker,
 	job replayJob,
 ) error {
+	if s.dedicated {
+		if !worker.partitionQueue.PublishContext(ctx, job) {
+			return ctx.Err()
+		}
+		return nil
+	}
 	s.state.queueDepth.Add(1)
 	select {
 	case worker.queue <- job:
@@ -73,6 +121,9 @@ func (s *workerScheduler) enqueue(
 }
 
 func (s *workerScheduler) schedule(worker *replayWorker) {
+	if s.dedicated {
+		return
+	}
 	worker.scheduleMu.Lock()
 	if worker.scheduled {
 		worker.scheduleMu.Unlock()
@@ -131,7 +182,15 @@ func (s *workerScheduler) drain(worker *replayWorker) {
 }
 
 func (s *workerScheduler) close() {
-	if s == nil || s.pool == nil {
+	if s == nil {
+		return
+	}
+	if s.dedicated {
+		s.cancel()
+		s.wg.Wait()
+		return
+	}
+	if s.pool == nil {
 		return
 	}
 	s.pool.Close()
@@ -140,21 +199,45 @@ func (s *workerScheduler) close() {
 }
 
 func (s *workerScheduler) runningWorkers() int64 {
-	if s == nil || s.pool == nil {
+	if s == nil {
+		return 0
+	}
+	if s.dedicated {
+		return int64(len(s.workers))
+	}
+	if s.pool == nil {
 		return 0
 	}
 	return s.pool.GetRunningWorkersNum()
 }
 
 func (s *workerScheduler) stats() replayPoolStats {
-	if s == nil || s.pool == nil {
+	if s == nil {
+		return replayPoolStats{}
+	}
+	if s.dedicated {
+		var pending int64
+		for _, worker := range s.workers {
+			pending += worker.queued()
+		}
+		return replayPoolStats{
+			Workers:    int64(len(s.workers)),
+			Queued:     pending,
+			Pending:    pending,
+			Capacity:   int64(len(s.workers)),
+			QueueDepth: pending,
+			Dedicated:  true,
+		}
+	}
+	if s.pool == nil {
 		return replayPoolStats{}
 	}
 	return replayPoolStats{
-		Workers:  s.pool.GetRunningWorkersNum(),
-		Idle:     s.pool.GetIdleWorkerCount(),
-		Queued:   s.pool.GetQueuedTaskCount(),
-		Pending:  s.pool.GetPendingTaskCount(),
-		Capacity: s.pool.GetCapacity(),
+		Workers:    s.pool.GetRunningWorkersNum(),
+		Idle:       s.pool.GetIdleWorkerCount(),
+		Queued:     s.pool.GetQueuedTaskCount(),
+		Pending:    s.pool.GetPendingTaskCount(),
+		Capacity:   s.pool.GetCapacity(),
+		QueueDepth: s.state.queueDepth.Load(),
 	}
 }

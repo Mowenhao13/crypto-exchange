@@ -8,11 +8,13 @@ import (
 )
 
 type replayPoolStats struct {
-	Workers  int64
-	Idle     int64
-	Queued   int64
-	Pending  int64
-	Capacity int64
+	Workers    int64
+	Idle       int64
+	Queued     int64
+	Pending    int64
+	Capacity   int64
+	QueueDepth int64
+	Dedicated  bool
 }
 
 type runState struct {
@@ -135,7 +137,7 @@ func (s *runState) snapshot() statusSnapshot {
 		Errors:       s.errors.Load(),
 		SourceLoops:  s.sourceLoops.Load(),
 		LiveOrders:   s.liveOrders.Load(),
-		QueueDepth:   s.queueDepth.Load(),
+		QueueDepth:   pool.QueueDepth,
 		PoolWorkers:  pool.Workers,
 		PoolIdle:     pool.Idle,
 		PoolQueued:   pool.Queued,

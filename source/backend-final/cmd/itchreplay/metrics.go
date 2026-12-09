@@ -95,21 +95,21 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 	}
 	poolWorkers, err := meter.Int64ObservableGauge(
 		"crypto.exchange.itch.pool.workers",
-		metric.WithDescription("Currently active adaptive ITCH replay workers."),
+		metric.WithDescription("Active ITCH replay workers."),
 	)
 	if err != nil {
 		return nil, err
 	}
 	poolIdle, err := meter.Int64ObservableGauge(
 		"crypto.exchange.itch.pool.idle.workers",
-		metric.WithDescription("Idle adaptive ITCH replay workers."),
+		metric.WithDescription("Idle ITCH replay workers in adaptive mode."),
 	)
 	if err != nil {
 		return nil, err
 	}
 	poolQueued, err := meter.Int64ObservableGauge(
 		"crypto.exchange.itch.pool.queued",
-		metric.WithDescription("Active stock-lane tasks waiting for an adaptive worker."),
+		metric.WithDescription("ITCH replay tasks waiting for a worker."),
 	)
 	if err != nil {
 		return nil, err
@@ -123,7 +123,7 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 	}
 	poolCapacity, err := meter.Int64ObservableGauge(
 		"crypto.exchange.itch.pool.capacity",
-		metric.WithDescription("Configured maximum adaptive ITCH replay workers."),
+		metric.WithDescription("Configured ITCH replay worker capacity."),
 	)
 	if err != nil {
 		return nil, err
@@ -132,7 +132,7 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 		func(_ context.Context, observer metric.Observer) error {
 			pool := state.replayPoolStats()
 			observer.ObserveInt64(liveOrders, state.liveOrders.Load())
-			observer.ObserveInt64(queueDepth, state.queueDepth.Load())
+			observer.ObserveInt64(queueDepth, pool.QueueDepth)
 			observer.ObserveInt64(poolWorkers, pool.Workers)
 			observer.ObserveInt64(poolIdle, pool.Idle)
 			observer.ObserveInt64(poolQueued, pool.Queued)
