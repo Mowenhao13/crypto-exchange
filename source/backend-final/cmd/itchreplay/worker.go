@@ -475,6 +475,9 @@ func (w *replayWorker) addOrder(ref uint64, order liveOrder) {
 	if _, exists := w.orders[ref]; exists {
 		return
 	}
+	if w.marketCounts == nil {
+		w.marketCounts = make(map[string]int)
+	}
 	w.orders[ref] = order
 	w.marketCounts[order.market]++
 	w.liveRefs = append(w.liveRefs, ref)

@@ -315,14 +315,12 @@ func run(cfg config) error {
 		cancel()
 		workerCancel()
 		scheduler.close()
+		writeStatus(filepath.Join(cfg.runDir, "summary.json"), state)
 		writeHeapProfile(filepath.Join(cfg.runDir, "heap-final.pprof"))
 	}()
 
 	statusDone := startStatusWriter(runCtx, cfg, state)
-	defer func() {
-		close(statusDone)
-		writeStatus(filepath.Join(cfg.runDir, "summary.json"), state)
-	}()
+	defer close(statusDone)
 
 	result := replayResult{Reason: "duration-complete"}
 	err = replaySource(runCtx, cfg, state, metrics, workers, scheduler)
