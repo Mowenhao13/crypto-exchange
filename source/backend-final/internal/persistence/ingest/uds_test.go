@@ -19,6 +19,34 @@ type orderedBatchAppender struct {
 	payloads [][]byte
 }
 
+type deadlineBatchAppender struct {
+	deadlines chan time.Time
+}
+
+func (a *deadlineBatchAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
+	results, err := a.AppendBatch(ctx, [][]byte{payload})
+	if err != nil {
+		return 0, err
+	}
+	return results[0].Index, results[0].Err
+}
+
+func (a *deadlineBatchAppender) AppendBatch(
+	ctx context.Context,
+	payloads [][]byte,
+) ([]AppendResult, error) {
+	deadline, _ := ctx.Deadline()
+	select {
+	case a.deadlines <- deadline:
+	default:
+	}
+	results := make([]AppendResult, len(payloads))
+	for i := range results {
+		results[i].Index = uint64(i + 1)
+	}
+	return results, nil
+}
+
 func (a *orderedBatchAppender) Append(_ context.Context, payload []byte) (uint64, error) {
 	results, err := a.AppendBatch(context.Background(), [][]byte{payload})
 	if err != nil {
@@ -86,6 +114,38 @@ func TestUnixSocketOrderedBatchPreservesPayloadOrder(t *testing.T) {
 	}
 	if err := <-serveDone; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUnixSocketBatchPropagatesClientDeadline(t *testing.T) {
+	appender := &deadlineBatchAppender{deadlines: make(chan time.Time, 1)}
+	socketPath := filepath.Join(t.TempDir(), "ingest.sock")
+	server, err := NewServer(socketPath, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		_ = server.Close()
+		<-serveDone
+	}()
+
+	client := &Client{Path: socketPath}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := client.AppendBatch(ctx, [][]byte{[]byte("timeout")}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case deadline := <-appender.deadlines:
+		remaining := time.Until(deadline)
+		if remaining <= 0 || remaining > 500*time.Millisecond {
+			t.Fatalf("server deadline remaining=%s", remaining)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server did not receive a deadline")
 	}
 }
 

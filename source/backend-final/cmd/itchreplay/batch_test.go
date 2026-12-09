@@ -16,9 +16,11 @@ func TestBatchPlannerMaintainsITCHLifecycleOrder(t *testing.T) {
 		workers:                 1,
 		queueDepth:              16,
 		batchSize:               16,
+		maxBatchCommands:        128,
 		maxInflightCommands:     4_096,
 		maxOutstanding:          8,
 		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
 		maxSharesPerOrder:       1_000,
 		sizeMultiplier:          1,
 	}, newRunState(), nil)
@@ -72,5 +74,52 @@ func TestBatchPlannerMaintainsITCHLifecycleOrder(t *testing.T) {
 	}
 	if order, ok := planner.lookup(42); !ok || order.remaining != 6 {
 		t.Fatalf("planned order=%+v ok=%v want remaining=6", order, ok)
+	}
+}
+
+func TestBatchPlannerEvictsWithinHotMarketBeforeColdMarket(t *testing.T) {
+	worker, err := newReplayWorker(0, config{
+		markets:                 []string{"COLD-USDT", "HOT-USDT"},
+		marketByStock:           map[string]string{"COLD": "COLD-USDT", "HOT": "HOT-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          100,
+		maxOutstandingPerWorker: 100,
+		maxOutstandingPerMarket: 2,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planner := newBatchPlanner(worker)
+	planner.planAdd(itchreplay.Message{
+		Type: itchreplay.MessageAddNoMPID, StockLocate: 0, Stock: "COLD",
+		OrderRef: 1, Side: 'B', Shares: 10, Price: 1_000_000,
+	})
+	for ref := uint64(2); ref <= 4; ref++ {
+		planner.planAdd(itchreplay.Message{
+			Type: itchreplay.MessageAddNoMPID, StockLocate: 1, Stock: "HOT",
+			OrderRef: ref, Side: 'B', Shares: 10, Price: 1_000_000,
+		})
+	}
+	if _, ok := planner.lookup(1); !ok {
+		t.Fatal("cold market order was evicted")
+	}
+	if planner.marketLive["HOT-USDT"] != 2 {
+		t.Fatalf("hot market live=%d want=2", planner.marketLive["HOT-USDT"])
+	}
+	if len(planner.actions) != 5 {
+		t.Fatalf("actions=%d want=5", len(planner.actions))
+	}
+	eviction := planner.actions[3]
+	if eviction.kind != batchActionEvict ||
+		eviction.order.market != "HOT-USDT" ||
+		eviction.ref != 2 {
+		t.Fatalf("unexpected eviction action: %+v", eviction)
 	}
 }

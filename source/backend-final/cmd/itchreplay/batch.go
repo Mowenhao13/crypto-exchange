@@ -39,11 +39,13 @@ type pendingOrder struct {
 }
 
 type batchPlanner struct {
-	worker   *replayWorker
-	overlay  map[uint64]pendingOrder
-	liveRefs []uint64
-	evictAt  int
-	live     int
+	worker        *replayWorker
+	overlay       map[uint64]pendingOrder
+	liveRefs      []uint64
+	evictAt       int
+	live          int
+	marketLive    map[string]int
+	marketEvictAt map[string]int
 
 	commands []command.Command
 	actions  []batchAction
@@ -51,9 +53,14 @@ type batchPlanner struct {
 
 func newBatchPlanner(worker *replayWorker) *batchPlanner {
 	planner := &batchPlanner{
-		worker:  worker,
-		overlay: make(map[uint64]pendingOrder),
-		live:    len(worker.orders),
+		worker:        worker,
+		overlay:       make(map[uint64]pendingOrder),
+		live:          len(worker.orders),
+		marketLive:    make(map[string]int, len(worker.marketCounts)),
+		marketEvictAt: make(map[string]int),
+	}
+	for market, count := range worker.marketCounts {
+		planner.marketLive[market] = count
 	}
 	for _, ref := range worker.liveRefs {
 		if _, ok := worker.orders[ref]; ok {
@@ -72,8 +79,13 @@ func (p *batchPlanner) lookup(ref uint64) (liveOrder, bool) {
 }
 
 func (p *batchPlanner) set(ref uint64, order liveOrder) {
-	if _, ok := p.lookup(ref); !ok {
+	existing, ok := p.lookup(ref)
+	if !ok {
 		p.live++
+		p.marketLive[order.market]++
+	} else if existing.market != order.market {
+		p.marketLive[existing.market]--
+		p.marketLive[order.market]++
 	}
 	p.overlay[ref] = pendingOrder{order: order, exists: true}
 	p.liveRefs = append(p.liveRefs, ref)
@@ -84,6 +96,7 @@ func (p *batchPlanner) remove(ref uint64) bool {
 	if !ok {
 		return false
 	}
+	p.marketLive[order.market]--
 	p.overlay[ref] = pendingOrder{order: order, exists: false}
 	p.live--
 	return true
@@ -95,15 +108,24 @@ func (p *batchPlanner) appendCommand(cmd command.Command) int {
 	return index
 }
 
-func (p *batchPlanner) planEviction() bool {
+func (p *batchPlanner) planEviction(market string) bool {
+	cursor := &p.evictAt
+	if market != "" {
+		value := p.marketEvictAt[market]
+		cursor = &value
+		defer func() { p.marketEvictAt[market] = value }()
+	}
 	for attempts := 0; attempts < len(p.liveRefs); attempts++ {
-		if p.evictAt >= len(p.liveRefs) {
-			p.evictAt = 0
+		if *cursor >= len(p.liveRefs) {
+			*cursor = 0
 		}
-		ref := p.liveRefs[p.evictAt]
-		p.evictAt++
+		ref := p.liveRefs[*cursor]
+		(*cursor)++
 		order, ok := p.lookup(ref)
 		if !ok {
+			continue
+		}
+		if market != "" && order.market != market {
 			continue
 		}
 		p.remove(ref)
@@ -133,8 +155,15 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 		p.worker.state.skipped.Add(1)
 		return
 	}
+	market := p.worker.marketFor(message.Stock, message.StockLocate)
+	for p.marketLive[market] >= p.worker.cfg.maxOutstandingPerMarket {
+		if !p.planEviction(market) {
+			p.worker.state.skipped.Add(1)
+			return
+		}
+	}
 	for p.live >= p.worker.cfg.maxOutstandingPerWorker {
-		if !p.planEviction() {
+		if !p.planEviction("") {
 			p.worker.state.skipped.Add(1)
 			return
 		}
@@ -144,7 +173,7 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 		message.Side == 'B',
 		message.Shares,
 		priceTicks(message.Price),
-		p.worker.marketFor(message.Stock, message.StockLocate),
+		market,
 		engine.TimeInForceGTC,
 	)
 	if err != nil {
@@ -334,6 +363,12 @@ func (w *replayWorker) handleBatch(
 	}
 	planner := newBatchPlanner(w)
 	for i := range messages {
+		if len(planner.commands) >= w.cfg.maxBatchCommands-2 {
+			if err := w.flushPlanner(ctx, planner); err != nil {
+				return err
+			}
+			planner = newBatchPlanner(w)
+		}
 		message := messages[i]
 		switch message.Type {
 		case itchreplay.MessageAddNoMPID, itchreplay.MessageAddMPID:
@@ -348,6 +383,10 @@ func (w *replayWorker) handleBatch(
 			planner.planReplace(message)
 		}
 	}
+	return w.flushPlanner(ctx, planner)
+}
+
+func (w *replayWorker) flushPlanner(ctx context.Context, planner *batchPlanner) error {
 	if len(planner.commands) == 0 {
 		return nil
 	}
@@ -455,9 +494,7 @@ func (w *replayWorker) applyBatchActions(
 			if !ok {
 				continue
 			}
-			w.orders[action.ref] = action.order
-			w.liveRefs = append(w.liveRefs, action.ref)
-			w.state.liveOrders.Add(1)
+			w.addOrder(action.ref, action.order)
 			w.state.placements.Add(1)
 		case batchActionExecute:
 			if !ok {
@@ -476,9 +513,7 @@ func (w *replayWorker) applyBatchActions(
 			w.removeOrder(action.ref)
 			w.state.cancels.Add(1)
 			if success(action.replacementIdx) {
-				w.orders[action.ref] = action.order
-				w.liveRefs = append(w.liveRefs, action.ref)
-				w.state.liveOrders.Add(1)
+				w.addOrder(action.ref, action.order)
 				w.state.placements.Add(1)
 			}
 		case batchActionDelete:
@@ -493,9 +528,7 @@ func (w *replayWorker) applyBatchActions(
 				w.state.cancels.Add(1)
 			}
 			if success(action.replacementIdx) {
-				w.orders[action.newRef] = action.order
-				w.liveRefs = append(w.liveRefs, action.newRef)
-				w.state.liveOrders.Add(1)
+				w.addOrder(action.newRef, action.order)
 				w.state.placements.Add(1)
 				w.state.replaces.Add(1)
 			}

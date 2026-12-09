@@ -15,12 +15,14 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
+	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
 )
 
 type batchRecordingAppender struct {
-	mu       sync.Mutex
-	payloads [][]byte
-	batches  int
+	mu         sync.Mutex
+	payloads   [][]byte
+	batches    int
+	batchSizes []int
 }
 
 func (a *batchRecordingAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
@@ -38,6 +40,7 @@ func (a *batchRecordingAppender) AppendBatch(
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.batches++
+	a.batchSizes = append(a.batchSizes, len(payloads))
 	results := make([]ingest.AppendResult, len(payloads))
 	for i := range payloads {
 		if _, err := command.Decode(payloads[i]); err != nil {
@@ -120,6 +123,17 @@ func TestPaceDoesNotBlockWhenReplayIsBehind(t *testing.T) {
 	}
 }
 
+func TestMaxOutstandingPerLaneDoesNotAmplifyTotal(t *testing.T) {
+	const total = 32_768
+	perLane := maxOutstandingPerLane(total, 1_023)
+	if perLane != 32 {
+		t.Fatalf("per-lane=%d want=32", perLane)
+	}
+	if perLane*1_023 > total {
+		t.Fatalf("configured total=%d exceeds max=%d", perLane*1_023, total)
+	}
+}
+
 func TestRunWorkersDoesNotStartGoroutinePerColdLane(t *testing.T) {
 	before := runtime.NumGoroutine()
 	cfg := config{
@@ -128,9 +142,11 @@ func TestRunWorkersDoesNotStartGoroutinePerColdLane(t *testing.T) {
 		workerPoolBurst:         2_048,
 		queueDepth:              65_536,
 		batchSize:               2_048,
+		maxBatchCommands:        128,
 		batchDelay:              time.Millisecond,
 		maxInflightCommands:     4_096,
 		maxOutstandingPerWorker: 512,
+		maxOutstandingPerMarket: 64,
 		markets:                 []string{"AAPL-USDT"},
 	}
 	_, scheduler, err := runWorkers(context.Background(), cfg, newRunState(), nil)
@@ -197,9 +213,11 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 		workerPoolBurst:         4,
 		queueDepth:              16,
 		batchSize:               16,
+		maxBatchCommands:        128,
 		batchDelay:              25 * time.Millisecond,
 		maxInflightCommands:     4_096,
 		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
 		maxSharesPerOrder:       1_000,
 		sizeMultiplier:          1,
 		statusEvery:             time.Second,
@@ -243,6 +261,160 @@ func TestReplaySourceSendsAddAndDeleteCommands(t *testing.T) {
 	}
 	if second.Kind != command.KindCancel || second.OrderID != first.OrderID {
 		t.Fatalf("unexpected cancel command: %+v", second)
+	}
+}
+
+func TestHandleBatchCapsExpandedCommandsPerUDSTransaction(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "ingest.sock")
+	appender := &batchRecordingAppender{}
+	server, err := ingest.NewServer(socket, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		_ = server.Close()
+		<-serveDone
+	}()
+
+	cfg := config{
+		socket:                  socket,
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               128,
+		maxBatchCommands:        64,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          128,
+		maxOutstandingPerWorker: 128,
+		maxOutstandingPerMarket: 128,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+		requestTimeout:          time.Second,
+	}
+	worker, err := newReplayWorker(0, cfg, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.client.Close()
+
+	messages := make([]itchreplay.Message, 100)
+	for i := range messages {
+		messages[i] = itchreplay.Message{
+			Type:        itchreplay.MessageAddNoMPID,
+			StockLocate: 1,
+			Stock:       "AAPL",
+			OrderRef:    uint64(i + 1),
+			Side:        'B',
+			Shares:      10,
+			Price:       1_000_000,
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := worker.handleBatch(ctx, messages); err != nil {
+		t.Fatal(err)
+	}
+	appender.mu.Lock()
+	defer appender.mu.Unlock()
+	if len(appender.payloads) != len(messages) {
+		t.Fatalf("commands=%d want=%d", len(appender.payloads), len(messages))
+	}
+	if len(appender.batchSizes) < 2 {
+		t.Fatalf("batch sizes=%v want multiple transactions", appender.batchSizes)
+	}
+	for _, size := range appender.batchSizes {
+		if size > cfg.maxBatchCommands {
+			t.Fatalf("batch size=%d exceeds limit=%d", size, cfg.maxBatchCommands)
+		}
+	}
+}
+
+func TestResetWorkersCleansOrdersAfterReplayContextEnds(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "ingest.sock")
+	appender := &batchRecordingAppender{}
+	server, err := ingest.NewServer(socket, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		_ = server.Close()
+		<-serveDone
+	}()
+
+	cfg := config{
+		socket:                  socket,
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+		requestTimeout:          time.Second,
+	}
+	state := newRunState()
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	defer workerCancel()
+	workers, scheduler, err := runWorkers(workerCtx, cfg, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scheduler.close()
+
+	orderID, err := workers[0].orderIDs.NextOrderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	workers[0].addOrder(1, liveOrder{
+		exchangeID: orderID,
+		userID:     7,
+		market:     "AAPL-USDT",
+		price:      1_000_000,
+		remaining:  10,
+		bid:        true,
+		stock:      "AAPL",
+	})
+
+	replayCtx, replayCancel := context.WithCancel(context.Background())
+	replayCancel()
+	if !errors.Is(replayCtx.Err(), context.Canceled) {
+		t.Fatal("replay context did not end")
+	}
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cleanupCancel()
+	if err := resetWorkers(cleanupCtx, workers, scheduler, state, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(workers[0].orders) != 0 || state.liveOrders.Load() != 0 {
+		t.Fatalf(
+			"cleanup left orders=%d live_orders=%d",
+			len(workers[0].orders),
+			state.liveOrders.Load(),
+		)
+	}
+	appender.mu.Lock()
+	defer appender.mu.Unlock()
+	if len(appender.payloads) != 1 {
+		t.Fatalf("cleanup payloads=%d want=1", len(appender.payloads))
+	}
+	cancelCommand, err := command.Decode(appender.payloads[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelCommand.Kind != command.KindCancel || cancelCommand.OrderID != orderID {
+		t.Fatalf("unexpected cleanup command: %+v", cancelCommand)
 	}
 }
 

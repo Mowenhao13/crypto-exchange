@@ -46,9 +46,10 @@ type replayWorker struct {
 	scheduled  bool
 	limiter    *semaphore.Weighted
 
-	orders   map[uint64]liveOrder
-	liveRefs []uint64
-	evictAt  int
+	orders       map[uint64]liveOrder
+	liveRefs     []uint64
+	evictAt      int
+	marketCounts map[string]int
 }
 
 func newReplayWorker(
@@ -70,14 +71,15 @@ func newReplayWorker(
 		orderCapacity = 1
 	}
 	return &replayWorker{
-		id:       id,
-		cfg:      cfg,
-		state:    state,
-		metrics:  metrics,
-		queue:    make(chan replayJob, queueSize),
-		client:   &ingest.Client{Path: cfg.socket},
-		orderIDs: orderIDs,
-		orders:   make(map[uint64]liveOrder, orderCapacity),
+		id:           id,
+		cfg:          cfg,
+		state:        state,
+		metrics:      metrics,
+		queue:        make(chan replayJob, queueSize),
+		client:       &ingest.Client{Path: cfg.socket},
+		orderIDs:     orderIDs,
+		orders:       make(map[uint64]liveOrder, orderCapacity),
+		marketCounts: make(map[string]int),
 	}, nil
 }
 
@@ -173,23 +175,22 @@ func (w *replayWorker) handleAdd(ctx context.Context, message itchreplay.Message
 		w.state.skipped.Add(1)
 		return nil
 	}
-	w.makeRoom(ctx)
+	market := w.marketFor(message.Stock, message.StockLocate)
+	w.makeRoom(ctx, market)
 	order, ok := w.place(
 		ctx,
 		w.userFor(message.OrderRef, 0),
 		message.Side == 'B',
 		message.Shares,
 		priceTicks(message.Price),
-		w.marketFor(message.Stock, message.StockLocate),
+		market,
 		engine.TimeInForceGTC,
 	)
 	if !ok {
 		return nil
 	}
 	order.stock = message.Stock
-	w.orders[message.OrderRef] = order
-	w.liveRefs = append(w.liveRefs, message.OrderRef)
-	w.state.liveOrders.Add(1)
+	w.addOrder(message.OrderRef, order)
 	w.state.placements.Add(1)
 	w.compactLiveRefs()
 	return nil
@@ -261,9 +262,7 @@ func (w *replayWorker) handleCancel(ctx context.Context, message itchreplay.Mess
 			order.market,
 			engine.TimeInForceGTC,
 		); placed {
-			w.orders[message.OrderRef] = replacement
-			w.liveRefs = append(w.liveRefs, message.OrderRef)
-			w.state.liveOrders.Add(1)
+			w.addOrder(message.OrderRef, replacement)
 			w.state.placements.Add(1)
 		}
 	}
@@ -310,9 +309,7 @@ func (w *replayWorker) handleReplace(ctx context.Context, message itchreplay.Mes
 		return nil
 	}
 	order.stock = old.stock
-	w.orders[message.NewOrderRef] = order
-	w.liveRefs = append(w.liveRefs, message.NewOrderRef)
-	w.state.liveOrders.Add(1)
+	w.addOrder(message.NewOrderRef, order)
 	w.state.placements.Add(1)
 	w.state.replaces.Add(1)
 	w.compactLiveRefs()
@@ -435,11 +432,21 @@ func isOrderNotFound(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "order not found")
 }
 
-func (w *replayWorker) makeRoom(ctx context.Context) {
-	if len(w.orders) < w.cfg.maxOutstandingPerWorker {
-		return
-	}
+func (w *replayWorker) makeRoom(ctx context.Context, market string) {
 	w.compactLiveRefs()
+	for w.marketCounts[market] >= w.cfg.maxOutstandingPerMarket {
+		if !w.evictOne(ctx, market) {
+			return
+		}
+	}
+	for len(w.orders) >= w.cfg.maxOutstandingPerWorker {
+		if !w.evictOne(ctx, "") {
+			return
+		}
+	}
+}
+
+func (w *replayWorker) evictOne(ctx context.Context, market string) bool {
 	for attempt := 0; attempt < len(w.liveRefs); attempt++ {
 		if w.evictAt >= len(w.liveRefs) {
 			w.evictAt = 0
@@ -450,21 +457,41 @@ func (w *replayWorker) makeRoom(ctx context.Context) {
 		if !ok {
 			continue
 		}
+		if market != "" && order.market != market {
+			continue
+		}
 		w.removeOrder(ref)
 		if err := w.cancel(ctx, order); err != nil {
 			w.recordError(err, itchreplay.Message{})
 		} else {
 			w.state.cancels.Add(1)
 		}
+		return true
+	}
+	return false
+}
+
+func (w *replayWorker) addOrder(ref uint64, order liveOrder) {
+	if _, exists := w.orders[ref]; exists {
 		return
 	}
+	w.orders[ref] = order
+	w.marketCounts[order.market]++
+	w.liveRefs = append(w.liveRefs, ref)
+	w.state.liveOrders.Add(1)
 }
 
 func (w *replayWorker) removeOrder(ref uint64) {
-	if _, ok := w.orders[ref]; !ok {
+	order, ok := w.orders[ref]
+	if !ok {
 		return
 	}
 	delete(w.orders, ref)
+	if w.marketCounts[order.market] <= 1 {
+		delete(w.marketCounts, order.market)
+	} else {
+		w.marketCounts[order.market]--
+	}
 	w.state.liveOrders.Add(-1)
 }
 
@@ -480,6 +507,20 @@ func (w *replayWorker) compactLiveRefs() {
 	}
 	w.liveRefs = active
 	w.evictAt = 0
+}
+
+func (w *replayWorker) dropQueued() {
+	for {
+		select {
+		case _, ok := <-w.queue:
+			if !ok {
+				return
+			}
+			w.state.queueDepth.Add(-1)
+		default:
+			return
+		}
+	}
 }
 
 func (w *replayWorker) cancelAll(ctx context.Context) {
@@ -532,6 +573,7 @@ func (w *replayWorker) cancelAll(ctx context.Context) {
 	}
 	w.state.liveOrders.Add(-int64(len(w.orders)))
 	w.orders = make(map[uint64]liveOrder, min(w.cfg.maxOutstandingPerWorker*2, 256))
+	w.marketCounts = make(map[string]int)
 	w.liveRefs = w.liveRefs[:0]
 	w.evictAt = 0
 }
