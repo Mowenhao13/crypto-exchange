@@ -35,6 +35,7 @@ type config struct {
 	partitionPlanPath       string
 	partitionPlan           *itchpartition.Plan
 	partitionByLocate       map[uint16]int
+	marketPeakByLocate      map[uint16]int64
 	pinCPUs                 bool
 	cpuIDs                  []int
 	marketByStock           map[string]string
@@ -54,6 +55,13 @@ type config struct {
 	maxOutstanding          int
 	maxOutstandingPerWorker int
 	maxOutstandingPerMarket int
+	maxOutstandingUltraHot  int
+	maxOutstandingActive    int
+	maxOutstandingNormal    int
+	maxOutstandingCold      int
+	ultraHotPeakMessages    int64
+	activeMarketPeak        int64
+	normalMarketPeak        int64
 	maxSharesPerOrder       int64
 	sizeMultiplier          int64
 	userIDs                 []int64
@@ -110,8 +118,16 @@ func parseConfig() (config, error) {
 	flag.IntVar(&cfg.maxBatchCommands, "max-batch-commands", 128, "maximum expanded Exchange commands in one UDS batch")
 	flag.DurationVar(&cfg.batchDelay, "batch-delay", 10*time.Millisecond, "maximum wait to fill an ordered UDS batch")
 	flag.Int64Var(&cfg.maxInflightCommands, "max-inflight-commands", 512, "global weighted command limit across replay lanes")
-	flag.IntVar(&cfg.maxOutstanding, "max-outstanding", 32_768, "maximum live exchange orders")
-	flag.IntVar(&cfg.maxOutstandingPerMarket, "max-outstanding-per-market", 16, "maximum live exchange orders per market")
+	flag.IntVar(&cfg.maxOutstanding, "max-outstanding", 65_536, "maximum live exchange orders across the replay process")
+	flag.IntVar(&cfg.maxOutstandingPerWorker, "max-outstanding-per-worker", 0, "maximum live orders in one replay worker; 0 uses max-outstanding")
+	flag.IntVar(&cfg.maxOutstandingPerMarket, "max-outstanding-per-market", 32_768, "fallback maximum live orders per market when no tier applies")
+	flag.IntVar(&cfg.maxOutstandingUltraHot, "max-outstanding-ultra-hot-market", 32_768, "maximum live orders per ultra-hot market")
+	flag.IntVar(&cfg.maxOutstandingActive, "max-outstanding-active-market", 4_096, "maximum live orders per active market")
+	flag.IntVar(&cfg.maxOutstandingNormal, "max-outstanding-normal-market", 256, "maximum live orders per normal market")
+	flag.IntVar(&cfg.maxOutstandingCold, "max-outstanding-cold-market", 64, "maximum live orders per cold market")
+	flag.Int64Var(&cfg.ultraHotPeakMessages, "ultra-hot-peak-messages", 100_000, "minimum peak messages per second for an ultra-hot market")
+	flag.Int64Var(&cfg.activeMarketPeak, "active-market-peak-messages", 10_000, "minimum peak messages per second for an active market")
+	flag.Int64Var(&cfg.normalMarketPeak, "normal-market-peak-messages", 1_000, "minimum peak messages per second for a normal market")
 	flag.Int64Var(&cfg.maxSharesPerOrder, "max-shares-per-order", 1_000, "maximum shares retained from one ITCH order")
 	flag.Int64Var(&cfg.sizeMultiplier, "size-multiplier", 1, "base quantity multiplier")
 	flag.StringVar(&userIDsRaw, "user-ids", "2000-2511", "seeded user IDs, comma-separated or ranges")
@@ -128,10 +144,34 @@ func parseConfig() (config, error) {
 		cfg.workers <= 0 || cfg.workerPoolCapacity <= 0 || cfg.workerPoolBurst <= 0 ||
 		cfg.queueDepth <= 0 || cfg.batchSize <= 0 || cfg.maxBatchCommands <= 0 || cfg.batchDelay <= 0 ||
 		cfg.maxInflightCommands <= 0 || cfg.maxOutstanding <= 0 ||
-		cfg.maxOutstandingPerMarket <= 0 ||
+		cfg.maxOutstandingPerMarket <= 0 || cfg.maxOutstandingUltraHot <= 0 ||
+		cfg.maxOutstandingActive <= 0 || cfg.maxOutstandingNormal <= 0 ||
+		cfg.maxOutstandingCold <= 0 || cfg.ultraHotPeakMessages <= 0 ||
+		cfg.activeMarketPeak <= 0 || cfg.normalMarketPeak <= 0 ||
 		cfg.maxSharesPerOrder <= 0 || cfg.sizeMultiplier <= 0 ||
 		cfg.statusEvery <= 0 || cfg.requestTimeout <= 0 {
-		return config{}, errors.New("source, socket, speed, duration, workers, worker-pool-capacity, worker-pool-burst, queue-depth, batch-size, max-batch-commands, batch-delay, max-inflight-commands, max-outstanding, max-outstanding-per-market, max-shares-per-order, size-multiplier, status-interval, and request-timeout must be positive")
+		return config{}, errors.New("source, socket, speed, duration, workers, pool, queue, batch, outstanding, market-tier, size, status, and timeout settings must be positive")
+	}
+	if cfg.maxOutstandingPerWorker == 0 {
+		cfg.maxOutstandingPerWorker = cfg.maxOutstanding
+	}
+	if cfg.maxOutstandingPerWorker <= 0 {
+		return config{}, errors.New("max-outstanding-per-worker must be positive")
+	}
+	if cfg.maxOutstanding < cfg.maxOutstandingUltraHot {
+		return config{}, errors.New("max-outstanding must be at least max-outstanding-ultra-hot-market")
+	}
+	if cfg.maxOutstanding < cfg.maxOutstandingPerMarket {
+		return config{}, errors.New("max-outstanding must be at least max-outstanding-per-market")
+	}
+	if !(cfg.maxOutstandingUltraHot >= cfg.maxOutstandingActive &&
+		cfg.maxOutstandingActive >= cfg.maxOutstandingNormal &&
+		cfg.maxOutstandingNormal >= cfg.maxOutstandingCold) {
+		return config{}, errors.New("market outstanding limits must be ordered ultra-hot >= active >= normal >= cold")
+	}
+	if !(cfg.ultraHotPeakMessages > cfg.activeMarketPeak &&
+		cfg.activeMarketPeak > cfg.normalMarketPeak) {
+		return config{}, errors.New("market peak thresholds must be ordered ultra-hot > active > normal")
 	}
 	if cfg.workers > cfg.queueDepth {
 		return config{}, errors.New("workers must not exceed queue-depth")
@@ -205,6 +245,12 @@ func parseConfig() (config, error) {
 		}
 		cfg.partitionPlan = &plan
 		cfg.partitionByLocate = plan.PartitionByStock()
+		cfg.marketPeakByLocate = make(map[uint16]int64, len(cfg.partitionByLocate))
+		for _, spec := range plan.Partitions {
+			for _, stock := range spec.Stocks {
+				cfg.marketPeakByLocate[stock.StockLocate] = stock.PeakMessages1s
+			}
+		}
 		cfg.workers = plan.PartitionCount
 		cfg.cpuIDs = plan.CPUSet()
 		if cfg.workers > cfg.queueDepth {
@@ -240,7 +286,6 @@ func parseConfig() (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	cfg.maxOutstandingPerWorker = maxOutstandingPerLane(cfg.maxOutstanding, cfg.workers)
 	if int64(cfg.workerPoolBurst) > cfg.workerPoolCapacity {
 		cfg.workerPoolBurst = int(cfg.workerPoolCapacity)
 	}
@@ -254,17 +299,6 @@ func parseConfig() (config, error) {
 	return cfg, nil
 }
 
-func maxOutstandingPerLane(maxOutstanding, workers int) int {
-	if workers <= 0 {
-		return 0
-	}
-	perLane := maxOutstanding / workers
-	if perLane < 1 {
-		perLane = 1
-	}
-	return perLane
-}
-
 func (c config) partitionFor(message itchreplay.Message) (int, bool) {
 	if len(c.partitionByLocate) > 0 {
 		partition, ok := c.partitionByLocate[message.StockLocate]
@@ -274,6 +308,23 @@ func (c config) partitionFor(message itchreplay.Message) (int, bool) {
 		return int(message.StockLocate) % c.workers, true
 	}
 	return 0, false
+}
+
+func (c config) maxOutstandingForMarket(stockLocate uint16) int {
+	peak, ok := c.marketPeakByLocate[stockLocate]
+	if !ok {
+		return c.maxOutstandingPerMarket
+	}
+	switch {
+	case peak >= c.ultraHotPeakMessages:
+		return c.maxOutstandingUltraHot
+	case peak >= c.activeMarketPeak:
+		return c.maxOutstandingActive
+	case peak >= c.normalMarketPeak:
+		return c.maxOutstandingNormal
+	default:
+		return c.maxOutstandingCold
+	}
 }
 
 func run(cfg config) error {
@@ -311,7 +362,15 @@ func run(cfg config) error {
 		"batch_delay":            cfg.batchDelay,
 		"max_inflight_commands":  cfg.maxInflightCommands,
 		"max_outstanding":        cfg.maxOutstanding,
+		"max_outstanding_worker": cfg.maxOutstandingPerWorker,
 		"max_outstanding_market": cfg.maxOutstandingPerMarket,
+		"max_outstanding_ultra":  cfg.maxOutstandingUltraHot,
+		"max_outstanding_active": cfg.maxOutstandingActive,
+		"max_outstanding_normal": cfg.maxOutstandingNormal,
+		"max_outstanding_cold":   cfg.maxOutstandingCold,
+		"ultra_hot_peak":         cfg.ultraHotPeakMessages,
+		"active_market_peak":     cfg.activeMarketPeak,
+		"normal_market_peak":     cfg.normalMarketPeak,
 		"cleanup_on_exit":        cfg.cleanupOnExit,
 		"user_count":             len(cfg.userIDs),
 		"loop":                   cfg.loop,

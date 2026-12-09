@@ -196,14 +196,34 @@ func TestPaceDoesNotBlockWhenReplayIsBehind(t *testing.T) {
 	}
 }
 
-func TestMaxOutstandingPerLaneDoesNotAmplifyTotal(t *testing.T) {
-	const total = 32_768
-	perLane := maxOutstandingPerLane(total, 1_023)
-	if perLane != 32 {
-		t.Fatalf("per-lane=%d want=32", perLane)
+func TestMarketOutstandingLimitsUseWeightTiers(t *testing.T) {
+	cfg := config{
+		marketPeakByLocate: map[uint16]int64{
+			1: 100_000,
+			2: 10_000,
+			3: 1_000,
+			4: 999,
+		},
+		ultraHotPeakMessages:    100_000,
+		activeMarketPeak:        10_000,
+		normalMarketPeak:        1_000,
+		maxOutstandingUltraHot:  32_768,
+		maxOutstandingActive:    4_096,
+		maxOutstandingNormal:    256,
+		maxOutstandingCold:      64,
+		maxOutstandingPerMarket: 128,
 	}
-	if perLane*1_023 > total {
-		t.Fatalf("configured total=%d exceeds max=%d", perLane*1_023, total)
+	cases := map[uint16]int{
+		1:  32_768,
+		2:  4_096,
+		3:  256,
+		4:  64,
+		99: 128,
+	}
+	for locate, want := range cases {
+		if got := cfg.maxOutstandingForMarket(locate); got != want {
+			t.Fatalf("locate %d limit=%d want=%d", locate, got, want)
+		}
 	}
 }
 

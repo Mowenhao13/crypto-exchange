@@ -125,6 +125,12 @@ crypto.exchange.itch.pool.pending
 均为所有分区 SPSC ring 当前长度之和。`pool.workers` 和 `pool.capacity` 等于
 静态分区数。
 
+`-max-inflight-commands` 在分区模式下是“每分区”额度。systemd 使用 `256`，
+因为单批最多展开 128 条命令，256 允许每分区最多两个 batch 并行，同时把 32
+分区的理论瞬时在途上限限制为 `32 * 256 = 8192`。早期使用 512 时理论上限为
+16384，账户扣减尾部会把多个分区同时放大成 sequencer ingress 突发，产生
+`ingress full` 拒绝和约 2 秒的 UDS batch p99。
+
 ## 6. 运行配置
 
 systemd 入口：
@@ -141,9 +147,27 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -queue-depth 262144
 -batch-size 256
 -max-batch-commands 128
--max-inflight-commands 512
--max-outstanding 32768
+-max-inflight-commands 256
+-max-outstanding 65536
+-max-outstanding-per-worker 65536
+-max-outstanding-per-market 32768
 ```
+
+市场挂单上限按计划内的峰值 1 秒消息量分档：
+
+```text
+tier       minimum peak messages/s   live-order limit
+ultra-hot                    100000              32768
+active                        10000               4096
+normal                         1000                256
+cold                              0                 64
+```
+
+阈值和额度都可分别通过 `-ultra-hot-peak-messages`、
+`-active-market-peak-messages`、`-normal-market-peak-messages` 以及对应的
+`-max-outstanding-*-market` 参数控制。全局 `-max-outstanding=65536` 是进程级
+上限；`-max-outstanding-per-worker=65536` 允许单个热点分区暂时使用更多额度，
+而不是被 `65536 / 32 = 2048` 错误封顶。
 
 未提供 `-partition-plan` 时，仍保留旧的 `-workers` 加 agilePool 模式用于兼容
 小规模测试和回退。

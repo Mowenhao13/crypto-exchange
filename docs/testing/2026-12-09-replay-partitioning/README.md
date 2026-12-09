@@ -101,6 +101,31 @@ go-test-race.log
 go-vet.log
 ```
 
+## 市场挂单分档
+
+第二轮压测前将挂单限制改为：
+
+```text
+process total             65536
+per worker                65536
+ultra-hot (>=100k msg/s)  32768
+active    (>=10k msg/s)    4096
+normal    (>=1k msg/s)      256
+cold                        64
+```
+
+`max-inflight-commands` 从每分区 512 降到 256。旧配置下 32 个分区理论上可同时
+持有 16384 条在途命令，实测出现 52 次 sequencer ingress full，14% 左右的 UDS
+batch 落在 1 到 2.5 秒桶。新配置把理论瞬时在途上限降到 8192，仍允许每分区
+两个 128-command batch 并行。
+
+分档测试：
+
+```text
+go-test-limits.log
+go-test-race-limits.log
+```
+
 ## 尚存边界
 
 本轮只重构 replay 入口和提交路径。Exchange 内部仍保留全局 Sequencer 和单个

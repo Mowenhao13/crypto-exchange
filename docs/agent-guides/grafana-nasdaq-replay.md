@@ -216,7 +216,17 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -queue-depth 262144
 -batch-size 256
 -batch-delay 10ms
--max-outstanding 32768
+-max-inflight-commands 256
+-max-outstanding 65536
+-max-outstanding-per-worker 65536
+-max-outstanding-per-market 32768
+-max-outstanding-ultra-hot-market 32768
+-max-outstanding-active-market 4096
+-max-outstanding-normal-market 256
+-max-outstanding-cold-market 64
+-ultra-hot-peak-messages 100000
+-active-market-peak-messages 10000
+-normal-market-peak-messages 1000
 -all-symbols
 -markets-file .../markets.list
 -source .../S112825-v50.txt.gz

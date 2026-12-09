@@ -123,3 +123,45 @@ func TestBatchPlannerEvictsWithinHotMarketBeforeColdMarket(t *testing.T) {
 		t.Fatalf("unexpected eviction action: %+v", eviction)
 	}
 }
+
+func TestBatchPlannerEnforcesGlobalOutstandingCap(t *testing.T) {
+	worker, err := newReplayWorker(0, config{
+		markets:                 []string{"HOT-USDT"},
+		marketByStock:           map[string]string{"HOT": "HOT-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          2,
+		maxOutstandingPerWorker: 100,
+		maxOutstandingPerMarket: 100,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planner := newBatchPlanner(worker)
+	for ref := uint64(1); ref <= 3; ref++ {
+		planner.planAdd(itchreplay.Message{
+			Type:        itchreplay.MessageAddNoMPID,
+			StockLocate: 1,
+			Stock:       "HOT",
+			OrderRef:    ref,
+			Side:        'B',
+			Shares:      10,
+			Price:       1_000_000,
+		})
+	}
+	if planner.live != 2 {
+		t.Fatalf("planned live=%d want=2", planner.live)
+	}
+	if _, ok := planner.lookup(1); ok {
+		t.Fatal("oldest order was not evicted")
+	}
+	if _, ok := planner.lookup(3); !ok {
+		t.Fatal("new order was rejected")
+	}
+}

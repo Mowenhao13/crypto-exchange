@@ -156,8 +156,15 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 		return
 	}
 	market := p.worker.marketFor(message.Stock, message.StockLocate)
-	for p.marketLive[market] >= p.worker.cfg.maxOutstandingPerMarket {
+	marketLimit := p.worker.cfg.maxOutstandingForMarket(message.StockLocate)
+	for p.marketLive[market] >= marketLimit {
 		if !p.planEviction(market) {
+			p.worker.state.skipped.Add(1)
+			return
+		}
+	}
+	for p.projectedGlobalLive() >= p.worker.cfg.maxOutstanding {
+		if !p.planEviction("") {
 			p.worker.state.skipped.Add(1)
 			return
 		}
@@ -189,6 +196,11 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 		commandIndex:   index,
 		replacementIdx: -1,
 	})
+}
+
+func (p *batchPlanner) projectedGlobalLive() int {
+	delta := p.live - len(p.worker.orders)
+	return int(p.worker.state.liveOrders.Load()) + delta
 }
 
 func (p *batchPlanner) planExecute(message itchreplay.Message) {

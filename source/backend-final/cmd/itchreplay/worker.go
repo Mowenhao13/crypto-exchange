@@ -278,7 +278,7 @@ func (w *replayWorker) handleAdd(ctx context.Context, message itchreplay.Message
 		return nil
 	}
 	market := w.marketFor(message.Stock, message.StockLocate)
-	w.makeRoom(ctx, market)
+	w.makeRoom(ctx, market, w.cfg.maxOutstandingForMarket(message.StockLocate))
 	order, ok := w.place(
 		ctx,
 		w.userFor(message.OrderRef, 0),
@@ -534,10 +534,15 @@ func isOrderNotFound(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "order not found")
 }
 
-func (w *replayWorker) makeRoom(ctx context.Context, market string) {
+func (w *replayWorker) makeRoom(ctx context.Context, market string, marketLimit int) {
 	w.compactLiveRefs()
-	for w.marketCounts[market] >= w.cfg.maxOutstandingPerMarket {
+	for w.marketCounts[market] >= marketLimit {
 		if !w.evictOne(ctx, market) {
+			return
+		}
+	}
+	for w.state.liveOrders.Load() >= int64(w.cfg.maxOutstanding) {
+		if !w.evictOne(ctx, "") {
 			return
 		}
 	}
