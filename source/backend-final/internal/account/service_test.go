@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -297,6 +298,145 @@ func TestSettleTradesRollsBackWholeBatchOnDomainError(t *testing.T) {
 	assertBalance(t, buyerQuote.Frozen, 400)
 	assertBalance(t, sellerBase.Available, 5)
 	assertBalance(t, sellerBase.Frozen, 5)
+}
+
+func TestSettleTradesAllocsDoNotScaleWithReservationUniverse(t *testing.T) {
+	measure := func(unrelatedReservations int) float64 {
+		_, service := seededSettlementStore(t)
+		for i := 0; i < unrelatedReservations; i++ {
+			if err := service.Reserve(
+				context.Background(),
+				fmt.Sprintf("unrelated-%d", i),
+				7,
+				"USDT",
+				1,
+			); err != nil {
+				t.Fatal(err)
+			}
+		}
+		iteration := 0
+		return testing.AllocsPerRun(20, func() {
+			if err := service.Reserve(context.Background(), "buy", 7, "USDT", 10); err != nil {
+				t.Fatal(err)
+			}
+			if err := service.Reserve(context.Background(), "sell", 8, "ETH", 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := service.SettleTrades(context.Background(), []TradeSettlement{{
+				Reference:               fmt.Sprintf("trade-%d", iteration),
+				BuyerUserID:             7,
+				SellerUserID:            8,
+				BuyerQuoteReservationID: "buy",
+				SellerBaseReservationID: "sell",
+				BaseCurrency:            "ETH",
+				QuoteCurrency:           "USDT",
+				BaseAmount:              1,
+				QuoteAmount:             10,
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			iteration++
+		})
+	}
+	small := measure(10)
+	large := measure(10_000)
+	if large > small*2 {
+		t.Fatalf("allocations grew with reservation universe: small=%.1f large=%.1f", small, large)
+	}
+}
+
+func TestMemoryStoreBoundsIdempotencyHistory(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore(MemoryStoreOptions{
+		KeepLedger:   true,
+		HistoryLimit: 3,
+	})
+	if _, err := store.EnsureAccounts(ctx, 7, []string{"ETH", "USDT"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureAccounts(ctx, 8, []string{"ETH", "USDT"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit-7", 7, "USDT", 1_000, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit-8", 8, "ETH", 100, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 5; i++ {
+		buyID := fmt.Sprintf("buy-%d", i)
+		sellID := fmt.Sprintf("sell-%d", i)
+		if err := store.Reserve(ctx, buyID, 7, "USDT", 10, int64(i+10)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Reserve(ctx, sellID, 8, "ETH", 1, int64(i+10)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SettleTrades(ctx, []TradeSettlement{{
+			Reference:               fmt.Sprintf("trade-%d", i),
+			BuyerUserID:             7,
+			SellerUserID:            8,
+			BuyerQuoteReservationID: buyID,
+			SellerBaseReservationID: sellID,
+			BaseCurrency:            "ETH",
+			QuoteCurrency:           "USDT",
+			BaseAmount:              1,
+			QuoteAmount:             10,
+		}}, int64(i+20)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(store.tradeSettlements) != 3 {
+		t.Fatalf("trade settlements=%d want=3", len(store.tradeSettlements))
+	}
+	if _, ok := store.tradeSettlements["trade-0"]; ok {
+		t.Fatal("oldest trade settlement was not evicted")
+	}
+	if _, ok := store.tradeSettlements["trade-4"]; !ok {
+		t.Fatal("newest trade settlement missing")
+	}
+	if len(store.operations) > 3 {
+		t.Fatalf("operation history=%d exceeds limit", len(store.operations))
+	}
+
+	state := store.ExportState()
+	restored := NewMemoryStore(MemoryStoreOptions{HistoryLimit: 3})
+	if err := restored.RestoreState(state); err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.tradeSettlements) != 3 {
+		t.Fatalf("restored trade settlements=%d want=3", len(restored.tradeSettlements))
+	}
+	if _, ok := restored.tradeSettlements["trade-4"]; !ok {
+		t.Fatal("restored newest trade settlement missing")
+	}
+}
+
+func seededSettlementStore(t *testing.T) (*MemoryStore, *Service) {
+	t.Helper()
+	store := NewMemoryStore()
+	service := NewService(store)
+	for _, account := range []struct {
+		userID   int64
+		currency string
+	}{
+		{userID: 7, currency: "USDT"},
+		{userID: 7, currency: "ETH"},
+		{userID: 8, currency: "USDT"},
+		{userID: 8, currency: "ETH"},
+	} {
+		if _, err := service.EnsureAccount(context.Background(), account.userID, account.currency); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := service.Deposit(context.Background(), 7, "USDT", 10_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Deposit(context.Background(), 8, "ETH", 10_000_000); err != nil {
+		t.Fatal(err)
+	}
+	return store, service
 }
 
 func TestConcurrentReservationsNeverOverdraw(t *testing.T) {

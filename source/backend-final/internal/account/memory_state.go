@@ -2,10 +2,12 @@ package account
 
 import (
 	"fmt"
-	"sort"
 )
 
-const memoryStateVersion = 1
+const (
+	memoryStateVersionV1 = 1
+	memoryStateVersion   = 2
+)
 
 type ReservationSnapshot struct {
 	ReservationID string
@@ -21,6 +23,11 @@ type SettlementSnapshot struct {
 	ToUserID      int64
 	Currency      string
 	Amount        Amount
+}
+
+type SettlementOrderSnapshot struct {
+	Reference     string
+	ReservationID string
 }
 
 type AccountOperationSnapshot struct {
@@ -39,6 +46,9 @@ type MemoryState struct {
 	Settlements      []SettlementSnapshot
 	TradeSettlements []TradeSettlement
 	Operations       []AccountOperationSnapshot
+	SettlementOrder  []SettlementOrderSnapshot
+	TradeOrder       []string
+	OperationOrder   []string
 	Ledger           []LedgerEntry
 	NextLedgerID     int64
 }
@@ -60,12 +70,6 @@ func (s *MemoryStore) ExportState() MemoryState {
 	for _, balance := range s.accounts {
 		state.Accounts = append(state.Accounts, balance.Snapshot())
 	}
-	sort.Slice(state.Accounts, func(i, j int) bool {
-		if state.Accounts[i].UserID == state.Accounts[j].UserID {
-			return state.Accounts[i].Currency < state.Accounts[j].Currency
-		}
-		return state.Accounts[i].UserID < state.Accounts[j].UserID
-	})
 	for reservationID, reservation := range s.reservations {
 		state.Reservations = append(state.Reservations, ReservationSnapshot{
 			ReservationID: reservationID,
@@ -75,9 +79,6 @@ func (s *MemoryStore) ExportState() MemoryState {
 			Remaining:     reservation.remaining,
 		})
 	}
-	sort.Slice(state.Reservations, func(i, j int) bool {
-		return state.Reservations[i].ReservationID < state.Reservations[j].ReservationID
-	})
 	for key, settlement := range s.settlements {
 		state.Settlements = append(state.Settlements, SettlementSnapshot{
 			Reference:     key.reference,
@@ -87,18 +88,9 @@ func (s *MemoryStore) ExportState() MemoryState {
 			Amount:        settlement.amount,
 		})
 	}
-	sort.Slice(state.Settlements, func(i, j int) bool {
-		if state.Settlements[i].Reference == state.Settlements[j].Reference {
-			return state.Settlements[i].ReservationID < state.Settlements[j].ReservationID
-		}
-		return state.Settlements[i].Reference < state.Settlements[j].Reference
-	})
 	for _, settlement := range s.tradeSettlements {
 		state.TradeSettlements = append(state.TradeSettlements, settlement.settlement)
 	}
-	sort.Slice(state.TradeSettlements, func(i, j int) bool {
-		return state.TradeSettlements[i].Reference < state.TradeSettlements[j].Reference
-	})
 	for reference, operation := range s.operations {
 		state.Operations = append(state.Operations, AccountOperationSnapshot{
 			Reference:     reference,
@@ -109,14 +101,29 @@ func (s *MemoryStore) ExportState() MemoryState {
 			Amount:        operation.amount,
 		})
 	}
-	sort.Slice(state.Operations, func(i, j int) bool {
-		return state.Operations[i].Reference < state.Operations[j].Reference
-	})
+	for _, key := range s.settlementOrder.order() {
+		if _, ok := s.settlements[key]; ok {
+			state.SettlementOrder = append(state.SettlementOrder, SettlementOrderSnapshot{
+				Reference:     key.reference,
+				ReservationID: key.reservationID,
+			})
+		}
+	}
+	for _, reference := range s.tradeSettlementOrder.order() {
+		if _, ok := s.tradeSettlements[reference]; ok {
+			state.TradeOrder = append(state.TradeOrder, reference)
+		}
+	}
+	for _, reference := range s.operationOrder.order() {
+		if _, ok := s.operations[reference]; ok {
+			state.OperationOrder = append(state.OperationOrder, reference)
+		}
+	}
 	return state
 }
 
 func (s *MemoryStore) RestoreState(state MemoryState) error {
-	if state.Version != memoryStateVersion {
+	if state.Version != memoryStateVersionV1 && state.Version != memoryStateVersion {
 		return fmt.Errorf("account: unsupported memory state version %d", state.Version)
 	}
 	s.mu.Lock()
@@ -172,5 +179,89 @@ func (s *MemoryStore) RestoreState(state MemoryState) error {
 	s.operations = operations
 	s.ledger = append([]LedgerEntry(nil), state.Ledger...)
 	s.nextLedgerID = state.NextLedgerID
+
+	settlementOrder := make([]settlementKey, 0, len(state.SettlementOrder))
+	for _, snapshot := range state.SettlementOrder {
+		settlementOrder = append(settlementOrder, settlementKey{
+			reference:     snapshot.Reference,
+			reservationID: snapshot.ReservationID,
+		})
+	}
+	if len(settlementOrder) == 0 {
+		for key := range s.settlements {
+			settlementOrder = append(settlementOrder, key)
+		}
+	}
+	tradeOrder := append([]string(nil), state.TradeOrder...)
+	if len(tradeOrder) == 0 {
+		for reference := range s.tradeSettlements {
+			tradeOrder = append(tradeOrder, reference)
+		}
+	}
+	operationOrder := append([]string(nil), state.OperationOrder...)
+	if len(operationOrder) == 0 {
+		for reference := range s.operations {
+			operationOrder = append(operationOrder, reference)
+		}
+	}
+	s.settlementOrder.reset(settlementOrder, s.historyLimit)
+	s.tradeSettlementOrder.reset(tradeOrder, s.historyLimit)
+	s.operationOrder.reset(operationOrder, s.historyLimit)
+	s.pruneHistory()
 	return nil
+}
+
+func (s *MemoryStore) pruneHistory() {
+	if s.historyLimit <= 0 {
+		return
+	}
+	if len(s.settlements) > s.historyLimit {
+		order := s.settlementOrder.order()
+		order = keepLast(order, s.historyLimit)
+		keep := make(map[settlementKey]struct{}, len(order))
+		for _, key := range order {
+			keep[key] = struct{}{}
+		}
+		for key := range s.settlements {
+			if _, ok := keep[key]; !ok {
+				delete(s.settlements, key)
+			}
+		}
+		s.settlementOrder.reset(order, s.historyLimit)
+	}
+	if len(s.tradeSettlements) > s.historyLimit {
+		order := s.tradeSettlementOrder.order()
+		order = keepLast(order, s.historyLimit)
+		keep := make(map[string]struct{}, len(order))
+		for _, key := range order {
+			keep[key] = struct{}{}
+		}
+		for key := range s.tradeSettlements {
+			if _, ok := keep[key]; !ok {
+				delete(s.tradeSettlements, key)
+			}
+		}
+		s.tradeSettlementOrder.reset(order, s.historyLimit)
+	}
+	if len(s.operations) > s.historyLimit {
+		order := s.operationOrder.order()
+		order = keepLast(order, s.historyLimit)
+		keep := make(map[string]struct{}, len(order))
+		for _, key := range order {
+			keep[key] = struct{}{}
+		}
+		for key := range s.operations {
+			if _, ok := keep[key]; !ok {
+				delete(s.operations, key)
+			}
+		}
+		s.operationOrder.reset(order, s.historyLimit)
+	}
+}
+
+func keepLast[K comparable](keys []K, limit int) []K {
+	if limit <= 0 || len(keys) <= limit {
+		return keys
+	}
+	return keys[len(keys)-limit:]
 }

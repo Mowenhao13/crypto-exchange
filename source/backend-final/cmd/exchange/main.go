@@ -80,6 +80,7 @@ func main() {
 			"queue_depth":                config.QueueDepth,
 			"max_batch_size":             config.MaxBatchSize,
 			"snapshot_interval":          config.SnapshotInterval.String(),
+			"history_limit":              config.HistoryLimit,
 			"max_projection_lag":         config.MaxProjectionLag,
 			"projection_cursor_interval": config.ProjectionCursorInterval.String(),
 		}).Info("durable in-memory account state enabled")

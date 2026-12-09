@@ -26,6 +26,7 @@ const (
 	defaultAccountProjectionDrain        = 30 * time.Second
 	defaultAccountWALAppendTimeout       = 15 * time.Second
 	defaultAccountProjectionBatchSize    = 128
+	defaultAccountHistoryLimit           = 131_072
 )
 
 var ErrClosed = errors.New("account durable: closed")
@@ -41,6 +42,7 @@ type Config struct {
 	ProjectionBatchSize       int
 	MaxProjectionLag          uint64
 	ProjectionLowWatermark    uint64
+	HistoryLimit              int
 	ProjectionDrainTimeout    time.Duration
 	SnapshotProjectionTimeout time.Duration
 	WALAppendTimeout          time.Duration
@@ -129,6 +131,9 @@ func normalizeConfig(config Config) Config {
 	if config.ProjectionBatchSize <= 0 {
 		config.ProjectionBatchSize = defaultAccountProjectionBatchSize
 	}
+	if config.HistoryLimit <= 0 {
+		config.HistoryLimit = defaultAccountHistoryLimit
+	}
 	if config.MaxProjectionLag == 0 {
 		config.MaxProjectionLag = defaultAccountProjectionLag
 	}
@@ -175,7 +180,10 @@ func Open(config Config) (*Store, error) {
 		return nil, err
 	}
 
-	memory := account.NewMemoryStore(account.MemoryStoreOptions{KeepLedger: false})
+	memory := account.NewMemoryStore(account.MemoryStoreOptions{
+		KeepLedger:   false,
+		HistoryLimit: config.HistoryLimit,
+	})
 	snapshotPath := filepath.Join(config.Directory, "snapshot.gob")
 	snapshot, err := loadSnapshot(snapshotPath)
 	hasSnapshot := err == nil
@@ -962,12 +970,14 @@ func (s *Store) captureAndPublishSnapshot(ctx context.Context) error {
 	if snapshot.WALIndex == 0 || snapshot.WALIndex <= s.snapshotIndex.Load() {
 		return nil
 	}
-	s.snapshotBarrier.Store(snapshot.WALIndex)
-	defer s.snapshotBarrier.Store(0)
 	if err := writeSnapshot(s.snapshotPath, snapshot); err != nil {
 		return err
 	}
 	s.snapshotIndex.Store(snapshot.WALIndex)
+	if s.projectedIndex.Load() < snapshot.WALIndex {
+		s.snapshotBarrier.Store(snapshot.WALIndex)
+		defer s.snapshotBarrier.Store(0)
+	}
 	if err := s.waitProjected(ctx, snapshot.WALIndex); err != nil {
 		return fmt.Errorf(
 			"account durable: projection has not reached snapshot %d: %w",

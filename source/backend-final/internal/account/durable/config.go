@@ -62,6 +62,12 @@ func ConfigFromEnv(projection account.Store, directory string) (Config, error) {
 	); err != nil {
 		return Config{}, err
 	}
+	if config.HistoryLimit, err = envPositiveInt(
+		"EXCHANGE_ACCOUNT_HISTORY_LIMIT",
+		defaultAccountHistoryLimit,
+	); err != nil {
+		return Config{}, err
+	}
 	if config.MaxProjectionLag, err = envPositiveUint64(
 		"EXCHANGE_ACCOUNT_PROJECTION_MAX_LAG",
 		defaultAccountProjectionLag,
