@@ -151,7 +151,8 @@ deploy/clickhouse/schema/001_market_trades.sql
 `market_trades` 使用：
 
 - `ReplacingMergeTree`，按同一排序键最终去重。
-- `(symbol, toYYYYMM(created_at))` 物理分区。
+- `toYYYYMM(created_at)` 物理分区。全市场 replay 单批可包含数千个 symbol，
+  不能按 `(symbol, month)` 分区，否则会触发 ClickHouse 单批 100 partitions 上限。
 - `(symbol, created_at)` 稀疏主键和 `(symbol, created_at, trade_id)` 排序键。
 - 24 个月 TTL，课程阶段可按数据规模调整。
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
 )
+
+var errReplayOverload = errors.New("replay: upstream overloaded")
 
 type batchActionKind uint8
 
@@ -164,6 +167,10 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 		}
 	}
 	for p.projectedGlobalLive() >= p.worker.cfg.maxOutstanding {
+		if len(p.commands) >= p.worker.cfg.maxBatchCommands-2 {
+			p.worker.state.skipped.Add(1)
+			return
+		}
 		if !p.planEviction("") {
 			p.worker.state.skipped.Add(1)
 			return
@@ -402,9 +409,30 @@ func (w *replayWorker) flushPlanner(ctx context.Context, planner *batchPlanner) 
 	if len(planner.commands) == 0 {
 		return nil
 	}
-	results, err := w.submitBatch(ctx, planner.commands)
-	if err != nil {
-		return err
+	retryDelay := 50 * time.Millisecond
+	var results []ingest.AppendResult
+	for {
+		var err error
+		results, err = w.submitBatch(ctx, planner.commands)
+		if err == nil {
+			break
+		}
+		if !isRetryableOverload(err) {
+			return err
+		}
+		timer := time.NewTimer(retryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if retryDelay < time.Second {
+			retryDelay *= 2
+			if retryDelay > time.Second {
+				retryDelay = time.Second
+			}
+		}
 	}
 	w.applyBatchActions(planner.actions, results)
 	return nil
@@ -452,6 +480,9 @@ func (w *replayWorker) submitBatch(
 		w.metrics.recordBatch(ctx, len(commands), elapsed)
 	}
 	if err != nil {
+		if isRetryableOverload(err) {
+			return nil, errReplayOverload
+		}
 		w.state.errors.Add(uint64(len(commands)))
 		if w.metrics != nil {
 			for range commands {
@@ -459,6 +490,9 @@ func (w *replayWorker) submitBatch(
 			}
 		}
 		return nil, err
+	}
+	if resultsOverloaded(results) {
+		return nil, errReplayOverload
 	}
 	for i := range results {
 		if results[i].Err == nil {
@@ -476,6 +510,32 @@ func (w *replayWorker) submitBatch(
 		w.recordError(results[i].Err, itchreplay.Message{})
 	}
 	return results, nil
+}
+
+func resultsOverloaded(results []ingest.AppendResult) bool {
+	if len(results) == 0 {
+		return false
+	}
+	for _, result := range results {
+		if result.Err == nil || !isRetryableOverload(result.Err) {
+			return false
+		}
+	}
+	return true
+}
+
+func isRetryableOverload(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errReplayOverload) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "projection overloaded") ||
+		strings.Contains(message, "sequencer: overloaded") ||
+		strings.Contains(message, "in-flight limit reached") ||
+		strings.Contains(message, "ingress queue full")
 }
 
 func isExpectedLifecycleDrift(err error) bool {

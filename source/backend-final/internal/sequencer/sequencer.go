@@ -162,6 +162,7 @@ type Sequencer struct {
 	rejectedIngressFull   uint64
 	walBatches            uint64
 	walRecords            uint64
+	dispatchedIndex       atomic.Uint64
 	maxObservedBatch      uint64
 	maxObservedBatchBytes uint64
 	lastProgressUnix      int64
@@ -340,6 +341,41 @@ func (s *Sequencer) Stats() Stats {
 		OrderingQueueSize:     len(s.ordered),
 		LastProgressUnix:      atomic.LoadInt64(&s.lastProgressUnix),
 	}
+}
+
+// Barrier ensures every market has applied all commands dispatched through
+// the latest completed sequencer/WAL commit. Snapshot coordinators use it to
+// establish a safe lower bound before capturing many markets independently.
+func (s *Sequencer) Barrier(ctx context.Context) (uint64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	target := s.dispatchedIndex.Load()
+	if target == 0 {
+		return 0, nil
+	}
+	for _, market := range s.markets {
+		if err := market.advance(target); err != nil {
+			return 0, err
+		}
+	}
+	for _, market := range s.markets {
+		for {
+			last, err := market.LastIndex()
+			if err != nil {
+				return 0, err
+			}
+			if last >= target {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return last, ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	return target, nil
 }
 
 func (s *Sequencer) Close() error {
@@ -561,6 +597,7 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 			}
 		}
 	}
+	s.dispatchedIndex.Store(maxIndex)
 	return nil
 }
 

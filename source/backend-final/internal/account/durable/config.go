@@ -98,6 +98,12 @@ func ConfigFromEnv(projection account.Store, directory string) (Config, error) {
 	); err != nil {
 		return Config{}, err
 	}
+	if config.RejectProjectionOverload, err = envBool(
+		"EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD",
+		false,
+	); err != nil {
+		return Config{}, err
+	}
 	segmentBytes, err := envPositiveInt64(
 		"EXCHANGE_ACCOUNT_WAL_SEGMENT_BYTES",
 		wal.DefaultMaxSegmentBytes,
@@ -153,6 +159,18 @@ func envPositiveDuration(name string, fallback time.Duration) (time.Duration, er
 	parsed, err := time.ParseDuration(value)
 	if err != nil || parsed <= 0 {
 		return 0, fmt.Errorf("%s must be a positive duration", name)
+	}
+	return parsed, nil
+}
+
+func envBool(name string, fallback bool) (bool, error) {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean", name)
 	}
 	return parsed, nil
 }

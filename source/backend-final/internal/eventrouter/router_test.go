@@ -237,6 +237,52 @@ func nextEvent(
 	return event
 }
 
+func TestShardRouterFansOutMultipleMarketEvents(t *testing.T) {
+	upstream := eventstream.NewMPSC[engine.Event](16)
+	marketDataQueue := eventstream.New[engine.Event](4)
+	outboxQueue := eventstream.New[engine.Event](4)
+	privateDataQueue := eventstream.New[engine.Event](4)
+	router, err := NewShard(
+		"shard-00",
+		upstream,
+		marketDataQueue,
+		outboxQueue,
+		privateDataQueue,
+		newTestOrderIDs(t),
+		Options{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go router.Run(ctx)
+
+	trade := engine.Event{
+		Market: "AAPL-USDT",
+		Kind:   engine.EventKindTrade,
+		Trade: engine.TradeEvent{
+			BidOrder: engine.OrderSnapshot{ID: 1, UserID: 7},
+			AskOrder: engine.OrderSnapshot{ID: 2, UserID: 8},
+			Size:     1,
+			Price:    1,
+		},
+	}
+	if !upstream.PublishContext(ctx, trade) {
+		t.Fatal("publish upstream")
+	}
+	for name, queue := range map[string]*eventstream.Queue[engine.Event]{
+		"market-data": marketDataQueue,
+		"outbox":      outboxQueue,
+		"private":     privateDataQueue,
+	} {
+		event := nextEvent(t, queue, ctx)
+		if event.Kind != engine.EventKindTrade || event.Trade.TradeID == 0 {
+			t.Fatalf("%s event=%+v", name, event)
+		}
+	}
+}
+
 func consumeSequences(
 	ctx context.Context,
 	queue *eventstream.Queue[engine.Event],

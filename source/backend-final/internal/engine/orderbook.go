@@ -554,7 +554,7 @@ type Orderbook struct {
 	bidVolume QtyLots
 
 	market         string
-	events         *EventQueue
+	events         EventSink
 	nextEventIndex uint64
 	orderPool      *OrderPool
 	orderPoolShard int
@@ -735,7 +735,7 @@ func (ob *Orderbook) MarketRules() MarketRules {
 
 // NewOrderbookWithEventQueue creates a market orderbook that emits value-only
 // events while it still holds the orderbook lock, preserving event order.
-func NewOrderbookWithEventQueue(market string, events *EventQueue) *Orderbook {
+func NewOrderbookWithEventQueue(market string, events EventSink) *Orderbook {
 	if market == "" {
 		panic("engine: event market must not be empty")
 	}
@@ -750,7 +750,7 @@ func NewOrderbookWithEventQueue(market string, events *EventQueue) *Orderbook {
 
 // SetEventQueue attaches an event sink to a recovered book. It rejects
 // replacing an existing sink so event ownership remains unambiguous.
-func (ob *Orderbook) SetEventQueue(market string, events *EventQueue) error {
+func (ob *Orderbook) SetEventQueue(market string, events EventSink) error {
 	if market == "" {
 		return fmt.Errorf("engine: event market must not be empty")
 	}

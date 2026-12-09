@@ -116,6 +116,20 @@ func TestEventCodecRoundTrip(t *testing.T) {
 	}
 }
 
+func TestOutboxWakeBroadcastsToAllConsumers(t *testing.T) {
+	outbox := &Outbox{wake: make(chan struct{})}
+	first := outbox.waitChannel()
+	second := outbox.waitChannel()
+	outbox.signal()
+	for i, channel := range []<-chan struct{}{first, second} {
+		select {
+		case <-channel:
+		default:
+			t.Fatalf("consumer %d was not awakened", i)
+		}
+	}
+}
+
 func TestEventCodecPreservesScaleMetadata(t *testing.T) {
 	event := limitEvent(1, 1)
 	event.PriceScale = 8

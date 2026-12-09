@@ -90,6 +90,23 @@ func (ex *Exchange) ObservabilitySnapshot() observability.Snapshot {
 	snapshot.LastProgressUnix = stats.LastProgressUnix
 	snapshot.TradeCount = ex.tradeCount.Load()
 	snapshot.TradeQuantity = float64(ex.tradeQuantityLots.Load())
+	snapshot.PersistenceShards = len(runtime.outboxes)
+	for _, persistedOutbox := range runtime.outboxes {
+		last, lastErr := persistedOutbox.LastIndex()
+		if lastErr == nil && last > persistedOutbox.Cursor() {
+			snapshot.OutboxBacklog += int64(last - persistedOutbox.Cursor())
+		}
+	}
+	for _, dispatcher := range runtime.dispatchers {
+		stats := dispatcher.Stats()
+		snapshot.KafkaPublishedTrades += stats.PublishedTrades
+		snapshot.KafkaDispatchRetries += stats.PublishRetries
+		snapshot.KafkaCursorLag += int64(stats.CursorLag)
+	}
+	if runtime.shardedSnapshot != nil {
+		snapshot.SnapshotLastDuration = runtime.shardedSnapshot.lastDuration.Load()
+		snapshot.SnapshotWALIndex = runtime.shardedSnapshot.lastWALIndex.Load()
+	}
 	applyAccountStats(&snapshot, ex.accounts.AccountStats())
 	if runtime.journal != nil {
 		snapshot.WALDurableIndex = runtime.journal.DurableIndex()

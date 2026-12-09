@@ -672,8 +672,6 @@ func TestExchangeMarketsCanBeLoadedFromFile(t *testing.T) {
 
 func TestDynamicInstrumentMarketCanPlaceOrder(t *testing.T) {
 	t.Setenv("EXCHANGE_MARKETS", "AAPL-USDT")
-	t.Setenv("EXCHANGE_LIGHTWEIGHT_MARKETS", "true")
-	t.Setenv("EXCHANGE_LIGHTWEIGHT_EVENT_QUEUE", "8")
 	ex := newOrderTestExchange(t)
 	e := echo.New()
 	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))

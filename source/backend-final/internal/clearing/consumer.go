@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
@@ -29,10 +30,13 @@ func assetsForMarket(market string) (marketAssets, error) {
 }
 
 type Options struct {
-	OnBalanceChanged func(account.BalanceSnapshot)
-	AlreadySettled   func(reference string) bool
-	OnTradeSettled   func(reference string)
-	BatchSize        int
+	OnBalanceChanged      func(account.BalanceSnapshot)
+	AlreadySettled        func(reference string) bool
+	OnTradeSettled        func(reference string)
+	BatchSize             int
+	OrderStatesOnly       bool
+	WaitTradeProjection   func(context.Context, engine.Event) error
+	SettlementWaitTimeout time.Duration
 }
 
 type Consumer struct {
@@ -50,6 +54,9 @@ func NewConsumer(accounts *account.Service, options ...Options) (*Consumer, erro
 	}
 	if config.BatchSize <= 0 {
 		config.BatchSize = 64
+	}
+	if config.SettlementWaitTimeout <= 0 {
+		config.SettlementWaitTimeout = 30 * time.Second
 	}
 	return &Consumer{accounts: accounts, options: config}, nil
 }
@@ -98,6 +105,20 @@ func (c *Consumer) HandleBatch(ctx context.Context, records []outbox.Record) err
 	}
 
 	for _, record := range records {
+		if c.options.OrderStatesOnly && record.Event.Kind != engine.EventKindOrderState {
+			if record.Event.Kind == engine.EventKindTrade {
+				if c.options.WaitTradeProjection != nil {
+					if err := c.options.WaitTradeProjection(ctx, record.Event); err != nil {
+						return err
+					}
+				}
+				if err := c.waitSettled(ctx, record.Event); err != nil {
+					return err
+				}
+				c.publishTradeBalances(ctx, record.Event)
+			}
+			continue
+		}
 		if record.Event.Kind == engine.EventKindTrade {
 			pendingTrades = append(pendingTrades, record)
 			continue
@@ -113,6 +134,30 @@ func (c *Consumer) HandleBatch(ctx context.Context, records []outbox.Record) err
 		}
 	}
 	return flushTrades()
+}
+
+func (c *Consumer) waitSettled(ctx context.Context, event engine.Event) error {
+	if c.options.AlreadySettled == nil {
+		return nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, c.options.SettlementWaitTimeout)
+	defer cancel()
+	reference := tradeSettlementReference(event)
+	if c.options.AlreadySettled(reference) {
+		return nil
+	}
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if c.options.AlreadySettled(reference) {
+			return nil
+		}
+		select {
+		case <-waitCtx.Done():
+			return waitCtx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func (c *Consumer) handleTradeBatch(ctx context.Context, records []outbox.Record) error {

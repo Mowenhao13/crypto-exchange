@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
@@ -150,6 +151,9 @@ func (ex *Exchange) AppendBatch(
 		}
 		successful = append(successful, index)
 		sequencerResults[index] = result.Result
+		if ex.runtime != nil && ex.runtime.asyncClearing {
+			continue
+		}
 		switch prepared[index].command.Kind {
 		case command.KindCancel:
 			releaseIndexes = append(releaseIndexes, index)
@@ -378,12 +382,32 @@ func (ex *Exchange) reserveBatchFunds(
 		return
 	}
 	reservationResults := ex.accounts.ReserveBatch(ctx, reservations)
+	var overloadErr error
 	for i, index := range indexes {
 		if i < len(reservationResults) && reservationResults[i] != nil {
 			prepared[index].preflightErr = reservationResults[i]
+			if errors.Is(reservationResults[i], accountdurable.ErrProjectionOverloaded) {
+				overloadErr = accountdurable.ErrProjectionOverloaded
+			}
 			continue
 		}
 		prepared[index].reserved = true
+	}
+	if overloadErr == nil {
+		return
+	}
+	releaseIDs := make([]string, 0, len(prepared))
+	for i := range prepared {
+		if prepared[i].reserved {
+			releaseIDs = append(releaseIDs, prepared[i].plan.reservationID)
+		}
+	}
+	if len(releaseIDs) > 0 {
+		_, _ = ex.accounts.ReleaseReservations(context.Background(), releaseIDs)
+	}
+	for i := range prepared {
+		prepared[i].reserved = false
+		prepared[i].preflightErr = overloadErr
 	}
 }
 

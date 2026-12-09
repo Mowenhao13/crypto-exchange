@@ -1,0 +1,4 @@
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable	1.355s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	77.376s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/trade	1.028s
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/cmd/itchreplay	1.244s

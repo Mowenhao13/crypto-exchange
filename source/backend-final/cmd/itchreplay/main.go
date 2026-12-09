@@ -131,7 +131,7 @@ func parseConfig() (config, error) {
 	flag.Int64Var(&cfg.maxSharesPerOrder, "max-shares-per-order", 1_000, "maximum shares retained from one ITCH order")
 	flag.Int64Var(&cfg.sizeMultiplier, "size-multiplier", 1, "base quantity multiplier")
 	flag.StringVar(&userIDsRaw, "user-ids", "2000-2511", "seeded user IDs, comma-separated or ranges")
-	flag.BoolVar(&cfg.loop, "loop", true, "restart source after EOF")
+	flag.BoolVar(&cfg.loop, "loop", false, "restart source after EOF")
 	flag.StringVar(&cfg.metricsAddr, "metrics-addr", "127.0.0.1:39091", "OpenTelemetry/Prometheus listener")
 	flag.StringVar(&cfg.runDir, "run-dir", "", "artifact directory")
 	flag.StringVar(&cfg.stateRoot, "state-root", "/var/lib/crypto-exchange/nasdaq-multisymbol-soak", "state root")

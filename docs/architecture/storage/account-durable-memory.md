@@ -59,7 +59,7 @@ ledger 数组无限增长。
 
 ## Projection
 
-projection follower 一次读取多条 WAL record，默认最多 128 条，然后通过
+projection follower 一次读取多条 WAL record，默认最多 32 条，然后通过
 `ApplyMutations` 在 MySQL 的单事务中按顺序应用：
 
 ```text
@@ -76,15 +76,18 @@ WAL records
 
 ## Backpressure
 
-projection lag 使用高低水位：
+projection lag 使用容量水位与可选快速拒绝：
 
 ```text
 high watermark = 1024 WAL records
 low watermark  = 960 WAL records
 ```
 
-达到高水位后，新 account mutation 等待 projection 回落到低水位。常规背压窗口
-很短，避免把 p99 拉长。
+达到高水位后，`Reserve` / `ReserveBatch` 默认等待 projection 回落到 high
+watermark 以下。开环 soak 可设置
+`EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD=true`，立即返回可重试 overload；
+replay 在本地按原序退避重试，避免把 Exchange UDS p99 拉到 deadline。完成类
+account mutation 不经过该水位检查，防止撮合后的解冻/结算被二次冻结。
 
 到 snapshot 时间点时，writer 捕获当前 account state，并设置一次性 snapshot
 barrier。新 mutation 等待 projection 追到 snapshot index，随后 cursor 持久化并
@@ -99,9 +102,10 @@ EXCHANGE_ACCOUNT_DURABLE_BATCH_SIZE=64
 EXCHANGE_ACCOUNT_DURABLE_BATCH_DELAY=250us
 EXCHANGE_ACCOUNT_SNAPSHOT_INTERVAL=30m
 EXCHANGE_ACCOUNT_PROJECTION_CURSOR_INTERVAL=1s
-EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE=128
+EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE=32
 EXCHANGE_ACCOUNT_PROJECTION_MAX_LAG=1024
 EXCHANGE_ACCOUNT_PROJECTION_LOW_WATERMARK=960
+EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD=true
 EXCHANGE_ACCOUNT_PROJECTION_DRAIN_TIMEOUT=30s
 EXCHANGE_ACCOUNT_SNAPSHOT_PROJECTION_TIMEOUT=30s
 EXCHANGE_ACCOUNT_WAL_APPEND_TIMEOUT=15s
@@ -132,6 +136,8 @@ CryptoExchangeAccountProjectionErrors
 - MySQL projection 容量是持续过载时的最终瓶颈。
 - 更进一步的吞吐需要按 `user_id` 分片 account writer，或将 MySQL 投影继续异步化。
 - account snapshot 和 projection cursor 必须与同一个 MySQL projection 数据库配套使用。
-- **8 小时 soak 暴露的实现热点与待修复项**（详见 `docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md`）：
-  1. `MemoryStore.SettleTrades` 当前依赖 `snapshotLocked()` 全库拷贝回滚，且 `tradeSettlements` 尚未实现有界窗口淘汰，高挂单/长时运行下会退化为 CPU 与 GC 主瓶颈；
-  2. `captureAndPublishSnapshot` 在 `writeSnapshot` 写盘完成前提前打开了 `snapshotBarrier`，应改为后台写盘后再做轻量投影水位对齐。
+- **投影背压修复已完成**（详见 `docs/architecture/market-data/projection-backpressure-p99-diagnosis.md`）：
+  1. 只有 `Reserve` / `ReserveBatch` 准入路径执行 `waitProjectionLag`；解冻、结算和账户初始化直接持久化，不再二次冻结撮合后的完成路径；
+  2. projection 推进改为关闭-重建广播 channel，一次推进唤醒全部等待者；
+  3. projection 默认事务粒度从 128 降到 32，降低单次 MySQL 尾延迟；
+  4. lightweight 模式已移除，统一使用 sharded Router / Outbox / Clearing / Kafka / Snapshot 全链路持久化。

@@ -1,12 +1,29 @@
 package main
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	itchreplay "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replay/itch"
 )
+
+func TestRetryableOverloadClassification(t *testing.T) {
+	for _, err := range []error{
+		errReplayOverload,
+		errors.New("account durable: projection overloaded"),
+		errors.New("sequencer: overloaded: in-flight limit reached"),
+		errors.New("sequencer: overloaded: ingress queue full"),
+	} {
+		if !isRetryableOverload(err) {
+			t.Fatalf("not classified as retryable: %v", err)
+		}
+	}
+	if isRetryableOverload(errors.New("permission denied")) {
+		t.Fatal("permission error was classified as retryable")
+	}
+}
 
 func TestBatchPlannerMaintainsITCHLifecycleOrder(t *testing.T) {
 	worker, err := newReplayWorker(0, config{
@@ -163,5 +180,54 @@ func TestBatchPlannerEnforcesGlobalOutstandingCap(t *testing.T) {
 	}
 	if _, ok := planner.lookup(3); !ok {
 		t.Fatal("new order was rejected")
+	}
+}
+
+func TestBatchPlannerBoundsGlobalEvictionCommands(t *testing.T) {
+	state := newRunState()
+	worker, err := newReplayWorker(0, config{
+		markets:                 []string{"HOT-USDT"},
+		marketByStock:           map[string]string{"HOT": "HOT-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        4,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          10,
+		maxOutstandingPerWorker: 100,
+		maxOutstandingPerMarket: 100,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref := uint64(1); ref <= 20; ref++ {
+		worker.addOrder(ref, liveOrder{
+			exchangeID: engine.OrderID(ref),
+			userID:     7,
+			market:     "HOT-USDT",
+			price:      1_000_000,
+			remaining:  10,
+			bid:        true,
+			stock:      "HOT",
+		})
+	}
+	planner := newBatchPlanner(worker)
+	planner.planAdd(itchreplay.Message{
+		Type:        itchreplay.MessageAddNoMPID,
+		StockLocate: 1,
+		Stock:       "HOT",
+		OrderRef:    99,
+		Side:        'B',
+		Shares:      10,
+		Price:       1_000_000,
+	})
+	if len(planner.commands) > worker.cfg.maxBatchCommands-2 {
+		t.Fatalf("eviction commands=%d exceeds bound", len(planner.commands))
+	}
+	if _, ok := planner.lookup(99); ok {
+		t.Fatal("new order bypassed bounded eviction limit")
 	}
 }

@@ -82,6 +82,13 @@ type Snapshot struct {
 	BatchPoolQueued         int64
 	BatchPoolPending        int64
 	BatchPoolCapacity       int64
+	PersistenceShards       int
+	OutboxBacklog           int64
+	KafkaPublishedTrades    uint64
+	KafkaDispatchRetries    uint64
+	KafkaCursorLag          int64
+	SnapshotLastDuration    uint64
+	SnapshotWALIndex        uint64
 	TradeCount              uint64
 	TradeQuantity           float64
 	ConfiguredMarkets       int
@@ -490,6 +497,55 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 	if err != nil {
 		return err
 	}
+	persistenceShards, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.persistence.shards",
+		metric.WithDescription("Active full-persistence shards."),
+	)
+	if err != nil {
+		return err
+	}
+	outboxBacklog, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.outbox.backlog.records",
+		metric.WithDescription("Records not yet acknowledged through the default outbox cursors."),
+	)
+	if err != nil {
+		return err
+	}
+	kafkaPublishedTrades, err := p.meter.Int64ObservableCounter(
+		"crypto.exchange.kafka.dispatcher.published.trades",
+		metric.WithDescription("Trades acknowledged by Kafka dispatch."),
+	)
+	if err != nil {
+		return err
+	}
+	kafkaDispatchRetries, err := p.meter.Int64ObservableCounter(
+		"crypto.exchange.kafka.dispatcher.retries",
+		metric.WithDescription("Kafka dispatch retries."),
+	)
+	if err != nil {
+		return err
+	}
+	kafkaCursorLag, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.kafka.dispatcher.cursor.lag",
+		metric.WithDescription("Trades waiting behind shard Kafka dispatch cursors."),
+	)
+	if err != nil {
+		return err
+	}
+	snapshotDuration, err := p.meter.Float64ObservableGauge(
+		"crypto.exchange.snapshot.last.duration.seconds",
+		metric.WithDescription("Duration of the latest sharded snapshot attempt."),
+	)
+	if err != nil {
+		return err
+	}
+	snapshotWALIndex, err := p.meter.Int64ObservableGauge(
+		"crypto.exchange.snapshot.wal.index",
+		metric.WithDescription("Minimum WAL index captured by the latest sharded snapshot."),
+	)
+	if err != nil {
+		return err
+	}
 	configuredMarkets, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.market.configured",
 		metric.WithDescription("Configured instrument markets."),
@@ -607,6 +663,22 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 			observer.ObserveInt64(batchPoolQueued, snapshot.BatchPoolQueued)
 			observer.ObserveInt64(batchPoolPending, snapshot.BatchPoolPending)
 			observer.ObserveInt64(batchPoolCapacity, snapshot.BatchPoolCapacity)
+			observer.ObserveInt64(persistenceShards, int64(snapshot.PersistenceShards))
+			observer.ObserveInt64(outboxBacklog, snapshot.OutboxBacklog)
+			observer.ObserveInt64(
+				kafkaPublishedTrades,
+				int64(snapshot.KafkaPublishedTrades),
+			)
+			observer.ObserveInt64(
+				kafkaDispatchRetries,
+				int64(snapshot.KafkaDispatchRetries),
+			)
+			observer.ObserveInt64(kafkaCursorLag, snapshot.KafkaCursorLag)
+			observer.ObserveFloat64(
+				snapshotDuration,
+				float64(snapshot.SnapshotLastDuration)/float64(time.Second),
+			)
+			observer.ObserveInt64(snapshotWALIndex, int64(snapshot.SnapshotWALIndex))
 			observer.ObserveInt64(configuredMarkets, int64(snapshot.ConfiguredMarkets))
 			observer.ObserveInt64(activeMarkets, int64(snapshot.ActiveMarkets))
 			observer.ObserveInt64(totalActiveOrders, int64(snapshot.TotalActiveOrders))
@@ -659,6 +731,13 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 		batchPoolQueued,
 		batchPoolPending,
 		batchPoolCapacity,
+		persistenceShards,
+		outboxBacklog,
+		kafkaPublishedTrades,
+		kafkaDispatchRetries,
+		kafkaCursorLag,
+		snapshotDuration,
+		snapshotWALIndex,
 		configuredMarkets,
 		activeMarkets,
 		totalActiveOrders,

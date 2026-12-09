@@ -50,6 +50,16 @@ func TestFromEngineMapsAggressorBid(t *testing.T) {
 	}
 }
 
+func TestCanonicalSymbolAllowsDigits(t *testing.T) {
+	symbol, err := canonicalSymbol("PBR_A_8148-USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if symbol != "PBRA8148USDT" {
+		t.Fatalf("symbol=%q", symbol)
+	}
+}
+
 func TestFromEngineMapsAggressorAsk(t *testing.T) {
 	engineEvent := testEngineTrade(false)
 	engineEvent.Trade.BidOrder = engineEvent.Trade.AskOrder

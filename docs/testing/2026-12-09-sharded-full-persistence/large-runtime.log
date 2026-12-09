@@ -1,0 +1,8 @@
+# internal/fuzz
+gc 1 @0.192s 1%: 0.54+7.9+0.42 ms clock, 17+2.5/46/11+13 ms cpu, 67->71->28 MB, 70 MB goal, 0 MB stacks, 1 MB globals, 32 P
+=== RUN   TestLargeShardedRuntime
+time="2026-12-09T20:58:20+08:00" level=info msg="sharded full persistence enabled" async_clearing=false kafka_enabled=false markets=12056 persist_non_terminal=false persistence_shards=32 shadow_snapshot=false strategy=fnv64a-v1
+    persistence_test.go:250: markets=12056 shards=32 goroutines_before=2 goroutines_after=12254 heap_alloc_mb=328.8 heap_sys_mb=337.5
+--- PASS: TestLargeShardedRuntime (0.83s)
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http	0.920s

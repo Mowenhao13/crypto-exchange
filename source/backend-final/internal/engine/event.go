@@ -35,6 +35,12 @@ type Event struct {
 	Trade        TradeEvent
 }
 
+// EventSink is the matching-core boundary for immutable event publication.
+// Production may attach either a per-market SPSC queue or a shard MPSC queue.
+type EventSink interface {
+	Publish(Event)
+}
+
 // OrderStateEvent contains a detached order snapshot at the moment a state
 // transition becomes visible outside the matching core.
 type OrderStateEvent struct {

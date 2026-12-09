@@ -676,7 +676,7 @@ func (w *replayWorker) cancelAll(ctx context.Context) {
 			UserID:  order.userID,
 		})
 	}
-	chunkSize := w.cfg.batchSize
+	chunkSize := min(w.cfg.batchSize, w.cfg.maxBatchCommands)
 	if chunkSize <= 0 {
 		chunkSize = 1
 	}

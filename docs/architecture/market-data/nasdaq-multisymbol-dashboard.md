@@ -1,6 +1,6 @@
 # NASDAQ 多标的 Grafana Dashboard 面板说明
 
-本文说明 `Crypto Exchange Soak` dashboard 中 23 个数据面板的指标含义、
+本文说明 `Crypto Exchange Soak` dashboard 中 30 个数据面板的指标含义、
 查询口径和判读方法。Dashboard 源文件为：
 
 ```text
@@ -762,6 +762,18 @@ max(rate(crypto_exchange_itch_batch_duration_seconds_bucket{le="+Inf"}[5m]))
 - histogram 已扩展 `15s`、`30s`、`60s`、`120s`、`300s` bucket，新样本可以直接
   区分更长延迟。
 - 历史样本不会因为 bucket 定义变化而重新分桶。
+
+### 29. Sharded Outbox and Kafka Backlog
+
+展示所有 persistence shard 的默认 Outbox backlog 总和、Kafka named cursor lag、
+Kafka trade 发布速率和活跃 shard 数。正常稳态下 backlog 与 cursor lag 应保持在
+低位；任一持续上升说明 Kafka 或下游 consumer 落后于本地 Durable Outbox。
+
+### 30. Sharded Snapshot and Projection Watermarks
+
+展示最近一次 shard snapshot 的耗时、已捕获最小 WAL index 和 account projection
+lag。snapshot 时长应显著低于快照周期；WAL index 应随命令推进；account projection
+在快速拒绝模式下可短时高于 1024，但不应伴随 failed account batches。
 
 ## 快速诊断顺序
 

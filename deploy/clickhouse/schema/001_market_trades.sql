@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS crypto_exchange.market_trades
     INDEX idx_market_trades_trade_id trade_id TYPE bloom_filter(0.001) GRANULARITY 4
 )
 ENGINE = ReplacingMergeTree
-PARTITION BY (symbol, toYYYYMM(created_at))
+PARTITION BY toYYYYMM(created_at)
 PRIMARY KEY (symbol, created_at)
 ORDER BY (symbol, created_at, trade_id)
 TTL toDateTime(created_at) + INTERVAL 24 MONTH DELETE

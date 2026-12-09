@@ -402,13 +402,67 @@ func (s *AccountBatchStore) ApplyMutations(
 		return results
 	}
 	err := s.submit(ctx, func(opCtx context.Context, tx *sqlx.Tx) error {
-		for i, mutation := range mutations {
+		for i := 0; i < len(mutations); {
+			mutation := mutations[i]
+			switch mutation.Kind {
+			case account.MutationReserveBatch:
+				end := i + 1
+				reservations := append([]account.ReservationRequest(nil), mutation.Reservations...)
+				for end < len(mutations) &&
+					mutations[end].Kind == account.MutationReserveBatch &&
+					mutations[end].CreatedAt == mutation.CreatedAt {
+					reservations = append(reservations, mutations[end].Reservations...)
+					end++
+				}
+				batchResults, err := reserveReservationsTx(
+					opCtx,
+					tx,
+					reservations,
+					mutation.CreatedAt,
+				)
+				if err != nil {
+					return err
+				}
+				for _, result := range batchResults {
+					if result != nil && !account.IsDomainError(result) {
+						return result
+					}
+				}
+				i = end
+				continue
+			case account.MutationReleaseReservations:
+				end := i + 1
+				ids := append([]string(nil), mutation.ReleaseReservationIDs...)
+				for end < len(mutations) &&
+					mutations[end].Kind == account.MutationReleaseReservations &&
+					mutations[end].CreatedAt == mutation.CreatedAt {
+					ids = append(ids, mutations[end].ReleaseReservationIDs...)
+					end++
+				}
+				_, releaseResults, err := releaseReservationsTx(
+					opCtx,
+					tx,
+					ids,
+					mutation.CreatedAt,
+				)
+				if err != nil {
+					return err
+				}
+				for _, result := range releaseResults {
+					if result != nil && !account.IsDomainError(result) {
+						return result
+					}
+				}
+				i = end
+				continue
+			}
 			if mutation.Kind != account.MutationSettleTrades {
 				applyErr := applyAccountMutationTx(opCtx, tx, mutation)
 				results[i] = applyErr
 				if applyErr != nil && !account.IsDomainError(applyErr) {
 					return applyErr
 				}
+				i++
 				continue
 			}
 
@@ -432,6 +486,7 @@ func (s *AccountBatchStore) ApplyMutations(
 			if applyErr != nil && !account.IsDomainError(applyErr) {
 				return applyErr
 			}
+			i++
 		}
 		return nil
 	})

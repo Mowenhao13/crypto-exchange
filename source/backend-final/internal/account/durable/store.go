@@ -25,11 +25,14 @@ const (
 	defaultAccountProjectionLowWatermark = 960
 	defaultAccountProjectionDrain        = 30 * time.Second
 	defaultAccountWALAppendTimeout       = 15 * time.Second
-	defaultAccountProjectionBatchSize    = 128
+	defaultAccountProjectionBatchSize    = 32
 	defaultAccountHistoryLimit           = 131_072
 )
 
-var ErrClosed = errors.New("account durable: closed")
+var (
+	ErrClosed               = errors.New("account durable: closed")
+	ErrProjectionOverloaded = errors.New("account durable: projection overloaded")
+)
 
 type Config struct {
 	Directory                 string
@@ -46,6 +49,7 @@ type Config struct {
 	ProjectionDrainTimeout    time.Duration
 	SnapshotProjectionTimeout time.Duration
 	WALAppendTimeout          time.Duration
+	RejectProjectionOverload  bool
 	WALOptions                wal.Options
 }
 
@@ -63,7 +67,6 @@ type Store struct {
 
 	queue         chan *writerRequest
 	stop          chan struct{}
-	wake          chan struct{}
 	writerDone    chan struct{}
 	projectorDone chan struct{}
 	snapshotDone  chan struct{}
@@ -76,6 +79,8 @@ type Store struct {
 	cursorMu        sync.Mutex
 	persistedCursor uint64
 	truncateMu      sync.Mutex
+	wakeMu          sync.Mutex
+	wake            chan struct{}
 
 	projectedIndex  atomic.Uint64
 	snapshotIndex   atomic.Uint64
@@ -299,7 +304,7 @@ func Open(config Config) (*Store, error) {
 		cursorPath:      cursorPath,
 		queue:           make(chan *writerRequest, config.QueueDepth),
 		stop:            make(chan struct{}),
-		wake:            make(chan struct{}, 1),
+		wake:            make(chan struct{}),
 		writerDone:      make(chan struct{}),
 		projectorDone:   make(chan struct{}),
 		snapshotDone:    make(chan struct{}),
@@ -329,7 +334,7 @@ func (s *Store) EnsureAccount(
 		UserID:    userID,
 		Currency:  currency,
 		UpdatedAt: updatedAt,
-	})
+	}, false)
 	if err != nil {
 		return account.BalanceSnapshot{}, err
 	}
@@ -348,7 +353,7 @@ func (s *Store) EnsureAccounts(
 		UserID:     userID,
 		Currencies: append([]string(nil), currencies...),
 		UpdatedAt:  updatedAt,
-	})
+	}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +376,7 @@ func (s *Store) CreditDeposit(
 		Reference: reference,
 		Amount:    amount,
 		CreatedAt: createdAt,
-	})
+	}, false)
 	if err != nil {
 		return account.BalanceSnapshot{}, err
 	}
@@ -409,7 +414,7 @@ func (s *Store) Reserve(
 		ReservationID: reservationID,
 		Amount:        amount,
 		CreatedAt:     createdAt,
-	})
+	}, true)
 	if err != nil {
 		return err
 	}
@@ -425,7 +430,7 @@ func (s *Store) ReleaseReservation(
 		Kind:          operationReleaseReservation,
 		ReservationID: reservationID,
 		CreatedAt:     createdAt,
-	})
+	}, false)
 	if err != nil {
 		return 0, err
 	}
@@ -444,7 +449,7 @@ func (s *Store) SettleWithdrawal(
 		Reference:     reference,
 		ReservationID: reservationID,
 		CreatedAt:     createdAt,
-	})
+	}, false)
 	if err != nil {
 		return err
 	}
@@ -462,7 +467,7 @@ func (s *Store) ReleaseWithdrawal(
 		Reference:     reference,
 		ReservationID: reservationID,
 		CreatedAt:     createdAt,
-	})
+	}, false)
 	if err != nil {
 		return err
 	}
@@ -484,7 +489,7 @@ func (s *Store) SettleReservation(
 		ToUserID:      toUserID,
 		Amount:        amount,
 		CreatedAt:     createdAt,
-	})
+	}, false)
 	if err != nil {
 		return err
 	}
@@ -500,7 +505,7 @@ func (s *Store) SettleTrade(
 		Kind:       operationSettleTrade,
 		Settlement: settlement,
 		CreatedAt:  createdAt,
-	})
+	}, false)
 	if err != nil {
 		return err
 	}
@@ -516,7 +521,7 @@ func (s *Store) ReserveBatch(
 		Kind:         operationReserveBatch,
 		Reservations: append([]account.ReservationRequest(nil), requests...),
 		CreatedAt:    createdAt,
-	})
+	}, true)
 	if err != nil {
 		results := make([]error, len(requests))
 		for i := range results {
@@ -543,7 +548,7 @@ func (s *Store) ReleaseReservations(
 		Kind:                  operationReleaseReservations,
 		ReleaseReservationIDs: append([]string(nil), reservationIDs...),
 		CreatedAt:             createdAt,
-	})
+	}, false)
 	if err != nil {
 		errs := make([]error, len(reservationIDs))
 		for i := range errs {
@@ -572,7 +577,7 @@ func (s *Store) SettleTrades(
 		Kind:        operationSettleTrades,
 		Settlements: append([]account.TradeSettlement(nil), settlements...),
 		CreatedAt:   createdAt,
-	})
+	}, false)
 	if err != nil {
 		return err
 	}
@@ -618,15 +623,21 @@ func (s *Store) AccountStats() account.RuntimeStats {
 	}
 }
 
-func (s *Store) submit(ctx context.Context, op operation) (writerResult, error) {
+func (s *Store) submit(
+	ctx context.Context,
+	op operation,
+	waitForProjection bool,
+) (writerResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return writerResult{}, err
 	}
-	if err := s.waitProjectionLag(ctx); err != nil {
-		return writerResult{}, err
+	if waitForProjection {
+		if err := s.waitProjectionLag(ctx); err != nil {
+			return writerResult{}, err
+		}
 	}
 	request := &writerRequest{
 		operation: &op,
@@ -665,7 +676,6 @@ func (s *Store) waitProjectionLag(ctx context.Context) error {
 	if limit == 0 {
 		return nil
 	}
-	lowWatermark := s.config.ProjectionLowWatermark
 	throttled := false
 	for {
 		durable := s.journal.DurableIndex()
@@ -675,18 +685,21 @@ func (s *Store) waitProjectionLag(ctx context.Context) error {
 			lag = durable - projected
 		}
 		if lag >= limit {
+			if s.config.RejectProjectionOverload {
+				return ErrProjectionOverloaded
+			}
 			throttled = true
 		}
 		if !throttled && lag < limit {
 			return nil
 		}
-		if throttled && lag <= lowWatermark {
+		if throttled && lag < limit {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-s.wake:
+		case <-s.waitChannel():
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -996,7 +1009,7 @@ func (s *Store) waitProjected(ctx context.Context, index uint64) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-s.wake:
+		case <-s.waitChannel():
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
@@ -1033,10 +1046,17 @@ func (s *Store) persistCursor(index uint64) error {
 }
 
 func (s *Store) signalWake() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
+	s.wakeMu.Lock()
+	close(s.wake)
+	s.wake = make(chan struct{})
+	s.wakeMu.Unlock()
+}
+
+func (s *Store) waitChannel() <-chan struct{} {
+	s.wakeMu.Lock()
+	channel := s.wake
+	s.wakeMu.Unlock()
+	return channel
 }
 
 func updateMax(target *atomic.Uint64, value uint64) {

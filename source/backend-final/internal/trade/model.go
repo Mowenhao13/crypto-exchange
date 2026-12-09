@@ -323,7 +323,7 @@ func validateSymbol(symbol string) error {
 		return fmt.Errorf("%w: symbol length=%d", ErrInvalidEvent, len(symbol))
 	}
 	for _, char := range symbol {
-		if char < 'A' || char > 'Z' {
+		if (char < 'A' || char > 'Z') && (char < '0' || char > '9') {
 			return fmt.Errorf("%w: symbol=%q", ErrInvalidEvent, symbol)
 		}
 	}

@@ -23,9 +23,14 @@ type Options struct {
 	OnError func(error)
 }
 
+type eventSource interface {
+	Next(context.Context) (engine.Event, bool)
+}
+
 type Router struct {
 	market      string
-	upstream    *eventstream.Queue[engine.Event]
+	scope       string
+	upstream    eventSource
 	marketData  *eventstream.Queue[engine.Event]
 	outbox      *eventstream.Queue[engine.Event]
 	privateData *eventstream.Queue[engine.Event]
@@ -35,7 +40,7 @@ type Router struct {
 
 func New(
 	market string,
-	upstream *eventstream.Queue[engine.Event],
+	upstream eventSource,
 	marketData *eventstream.Queue[engine.Event],
 	outbox *eventstream.Queue[engine.Event],
 	privateData *eventstream.Queue[engine.Event],
@@ -55,6 +60,40 @@ func New(
 	}
 	return &Router{
 		market:      market,
+		scope:       market,
+		upstream:    upstream,
+		marketData:  marketData,
+		outbox:      outbox,
+		privateData: privateData,
+		orderIDs:    orderIDs,
+		onError:     options.OnError,
+	}, nil
+}
+
+// NewShard creates one router for multiple markets assigned to the same
+// persistence shard. Market identity remains on every engine.Event.
+func NewShard(
+	scope string,
+	upstream eventSource,
+	marketData *eventstream.Queue[engine.Event],
+	outbox *eventstream.Queue[engine.Event],
+	privateData *eventstream.Queue[engine.Event],
+	orderIDs *engine.OrderIDSequencer,
+	options Options,
+) (*Router, error) {
+	if scope == "" ||
+		upstream == nil ||
+		marketData == nil ||
+		outbox == nil ||
+		privateData == nil ||
+		orderIDs == nil {
+		return nil, ErrInvalidRouter
+	}
+	if options.OnError == nil {
+		options.OnError = func(error) {}
+	}
+	return &Router{
+		scope:       scope,
 		upstream:    upstream,
 		marketData:  marketData,
 		outbox:      outbox,
@@ -74,7 +113,7 @@ func (r *Router) Run(ctx context.Context) {
 		if !ok {
 			return
 		}
-		if event.Market != r.market {
+		if r.market != "" && event.Market != r.market {
 			r.onError(fmt.Errorf("%w: got=%q want=%q", ErrMarketMismatch, event.Market, r.market))
 			continue
 		}

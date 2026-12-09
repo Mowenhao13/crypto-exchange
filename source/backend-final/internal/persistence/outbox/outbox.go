@@ -49,10 +49,14 @@ type Outbox struct {
 	log    *wal.Log
 	lock   *filelock.Lock
 	poll   time.Duration
-	notify chan struct{}
+	wakeMu sync.Mutex
+	wake   chan struct{}
 
 	cursorMu sync.Mutex
 	cursor   uint64
+
+	namedCursorMu sync.Mutex
+	namedCursors  map[string]*Cursor
 
 	consumeMu sync.Mutex
 	readMu    sync.Mutex
@@ -109,12 +113,13 @@ func Open(dir string, options Options) (*Outbox, error) {
 	}
 
 	return &Outbox{
-		dir:    dir,
-		log:    log,
-		lock:   lock,
-		poll:   options.PollInterval,
-		notify: make(chan struct{}, 1),
-		cursor: cursor,
+		dir:          dir,
+		log:          log,
+		lock:         lock,
+		poll:         options.PollInterval,
+		wake:         make(chan struct{}),
+		namedCursors: make(map[string]*Cursor),
+		cursor:       cursor,
 	}, nil
 }
 
@@ -216,12 +221,16 @@ func (o *Outbox) OpenCursor(name string, initializeAtLatest bool) (*Cursor, erro
 			index = lastIndex
 		}
 	}
-	return &Cursor{
+	cursor := &Cursor{
 		outbox: o,
 		name:   name,
 		path:   path,
 		index:  index,
-	}, nil
+	}
+	o.namedCursorMu.Lock()
+	o.namedCursors[name] = cursor
+	o.namedCursorMu.Unlock()
+	return cursor, nil
 }
 
 func (c *Cursor) Name() string {
@@ -338,7 +347,7 @@ func (o *Outbox) Run(ctx context.Context, handler Handler) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-o.notify:
+		case <-o.waitChannel():
 		case <-timer.C:
 		}
 	}
@@ -401,7 +410,7 @@ func (o *Outbox) RunBatch(ctx context.Context, limit int, handler BatchHandler) 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-o.notify:
+		case <-o.waitChannel():
 		case <-timer.C:
 		}
 	}
@@ -444,18 +453,14 @@ func (o *Outbox) TruncateConsumed() error {
 	defer o.truncMu.Unlock()
 
 	minimum := o.Cursor()
-	entries, err := os.ReadDir(filepath.Join(o.dir, "cursors"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("outbox: list named cursors: %w", err)
+	o.namedCursorMu.Lock()
+	cursors := make([]*Cursor, 0, len(o.namedCursors))
+	for _, cursor := range o.namedCursors {
+		cursors = append(cursors, cursor)
 	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		index, err := readCursor(filepath.Join(o.dir, "cursors", entry.Name()))
-		if err != nil {
-			return err
-		}
+	o.namedCursorMu.Unlock()
+	for _, cursor := range cursors {
+		index := cursor.Index()
 		if index < minimum {
 			minimum = index
 		}
@@ -486,10 +491,17 @@ func (o *Outbox) Close() error {
 }
 
 func (o *Outbox) signal() {
-	select {
-	case o.notify <- struct{}{}:
-	default:
-	}
+	o.wakeMu.Lock()
+	close(o.wake)
+	o.wake = make(chan struct{})
+	o.wakeMu.Unlock()
+}
+
+func (o *Outbox) waitChannel() <-chan struct{} {
+	o.wakeMu.Lock()
+	channel := o.wake
+	o.wakeMu.Unlock()
+	return channel
 }
 
 func (o *Outbox) persistCursorLocked(index uint64) error {

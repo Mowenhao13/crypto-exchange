@@ -2,6 +2,7 @@ package durable
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -196,14 +197,19 @@ func TestStoreAppliesProjectionLagBackpressure(t *testing.T) {
 		t.Fatal("projection did not block")
 	}
 
+	if _, err := store.EnsureAccount(ctx, 8, "USDT", 2); err != nil {
+		t.Fatalf("completion-class write blocked on projection: %v", err)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit-8", 8, "USDT", 100, 3); err != nil {
+		t.Fatalf("deposit blocked on projection: %v", err)
+	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := store.EnsureAccount(ctx, 8, "USDT", 2)
-		done <- err
+		done <- store.Reserve(ctx, "admission-8", 8, "USDT", 10, 4)
 	}()
 	select {
 	case err := <-done:
-		t.Fatalf("second write bypassed projection backpressure: %v", err)
+		t.Fatalf("admission write bypassed projection backpressure: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	close(projection.release)
@@ -214,6 +220,61 @@ func TestStoreAppliesProjectionLagBackpressure(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("second write did not resume after projection advanced")
+	}
+}
+
+func TestStoreProjectionWakeBroadcastsToAllWaiters(t *testing.T) {
+	store := &Store{wake: make(chan struct{})}
+	first := store.waitChannel()
+	second := store.waitChannel()
+	store.signalWake()
+	for i, channel := range []<-chan struct{}{first, second} {
+		select {
+		case <-channel:
+		default:
+			t.Fatalf("waiter %d was not awakened", i)
+		}
+	}
+}
+
+func TestStoreRejectsAdmissionWhenProjectionOverloaded(t *testing.T) {
+	ctx := context.Background()
+	projection := &blockingProjection{
+		MemoryStore: account.NewMemoryStore(),
+		blocked:     make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	config := testConfig(t, projection)
+	config.MaxProjectionLag = 1
+	config.RejectProjectionOverload = true
+	store, err := Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		close(projection.release)
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close store: %v", closeErr)
+		}
+	}()
+	if _, err := store.EnsureAccount(ctx, 7, "USDT", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit", 7, "USDT", 100, 2); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-projection.blocked:
+	case <-time.After(time.Second):
+		t.Fatal("projection did not block")
+	}
+	started := time.Now()
+	err = store.Reserve(ctx, "overloaded", 7, "USDT", 10, 3)
+	if !errors.Is(err, ErrProjectionOverloaded) {
+		t.Fatalf("reserve error=%v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("overload rejection took %s", elapsed)
 	}
 }
 

@@ -124,6 +124,56 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 	}
 }
 
+func TestSequencerBarrierAdvancesIdleMarkets(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{
+			"ETH-USDT": engine.NewOrderbook(),
+			"BTC-USDT": engine.NewOrderbook(),
+		},
+		Options{SkipIdleMarketAdvance: true},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+	result, err := sequencer.Submit(context.Background(), command.Command{
+		Kind:      command.KindPlaceLimit,
+		Market:    "ETH-USDT",
+		OrderID:   1,
+		UserID:    1,
+		Size:      1,
+		Price:     100,
+		Bid:       true,
+		Timestamp: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := sequencer.Barrier(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != result.Index {
+		t.Fatalf("barrier target=%d want=%d", target, result.Index)
+	}
+	for _, market := range []string{"ETH-USDT", "BTC-USDT"} {
+		worker, _ := sequencer.Market(market)
+		last, err := worker.LastIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last < target {
+			t.Fatalf("%s last=%d target=%d", market, last, target)
+		}
+	}
+}
+
 func TestSequencerSubmitBatchPreservesContiguousCommandOrder(t *testing.T) {
 	journal, err := command.Open(t.TempDir(), wal.Options{})
 	if err != nil {

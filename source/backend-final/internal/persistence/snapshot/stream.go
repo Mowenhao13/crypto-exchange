@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 )
@@ -77,6 +78,8 @@ type BookSource struct {
 	WALIndex  uint64
 	Timestamp int64
 	Book      *engine.Orderbook
+	Gate      *sync.Mutex
+	Sequence  SequenceSource
 }
 
 func validateBookSource(source BookSource) error {
@@ -212,9 +215,48 @@ func writeV4BookStream(
 	options StreamOptions,
 	scratch []byte,
 ) (int64, uint32, error) {
-	if err := validateBookSource(source); err != nil {
+	source, release, err := lockBookSource(source)
+	if err != nil {
 		return 0, 0, err
 	}
+	defer release()
+	return writeV4BookStreamLocked(ctx, out, source, options, scratch)
+}
+
+func lockBookSource(source BookSource) (BookSource, func(), error) {
+	if err := validateBookSource(source); err != nil {
+		return BookSource{}, nil, err
+	}
+	if source.Gate != nil {
+		source.Gate.Lock()
+	}
+	release := func() {
+		if source.Gate != nil {
+			source.Gate.Unlock()
+		}
+	}
+	if source.Sequence != nil {
+		index, err := source.Sequence.LastIndex()
+		if err != nil {
+			release()
+			return BookSource{}, nil, fmt.Errorf(
+				"snapshot: read WAL index for %s: %w",
+				source.Market,
+				err,
+			)
+		}
+		source.WALIndex = index
+	}
+	return source, release, nil
+}
+
+func writeV4BookStreamLocked(
+	ctx context.Context,
+	out *countingWriter,
+	source BookSource,
+	options StreamOptions,
+	scratch []byte,
+) (int64, uint32, error) {
 	start := out.n
 	var (
 		chunks       *v4ChunkWriter
@@ -330,21 +372,21 @@ func writeBundleV2(
 	path string,
 	sources []BookSource,
 	options StreamOptions,
-) (int64, error) {
+) ([]Header, int64, error) {
 	if path == "" {
-		return 0, fmt.Errorf("snapshot: bundle path must not be empty")
+		return nil, 0, fmt.Errorf("snapshot: bundle path must not be empty")
 	}
 	if len(sources) > maxBundleEntries {
-		return 0, fmt.Errorf("snapshot: too many bundle entries: %d", len(sources))
+		return nil, 0, fmt.Errorf("snapshot: too many bundle entries: %d", len(sources))
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return 0, fmt.Errorf("snapshot: create bundle directory: %w", err)
+		return nil, 0, fmt.Errorf("snapshot: create bundle directory: %w", err)
 	}
 
 	tempPath := path + ".tmp"
 	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
-		return 0, fmt.Errorf("snapshot: create bundle temp file: %w", err)
+		return nil, 0, fmt.Errorf("snapshot: create bundle temp file: %w", err)
 	}
 	cleanup := true
 	defer func() {
@@ -357,15 +399,32 @@ func writeBundleV2(
 	out := &countingWriter{file: file}
 	bundleCRC, err := writeBundleHeaderV2(out, len(sources))
 	if err != nil {
-		return 0, fmt.Errorf("snapshot: write bundle header: %w", err)
+		return nil, 0, fmt.Errorf("snapshot: write bundle header: %w", err)
 	}
 	entriesStart := out.n
 	entryCRCs := make([]uint32, 0, len(sources))
+	headers := make([]Header, 0, len(sources))
 	scratch := make([]byte, options.ChunkSize+8)
 	for _, source := range sources {
-		_, streamCRC, err := writeV4BookStream(ctx, out, source, options, scratch)
+		prepared, release, err := lockBookSource(source)
 		if err != nil {
-			return 0, fmt.Errorf("snapshot: write bundle market=%s: %w", source.Market, err)
+			return nil, 0, fmt.Errorf("snapshot: write bundle market=%s: %w", source.Market, err)
+		}
+		rules := prepared.Book.MarketRules()
+		headers = append(headers, Header{
+			Version:      snapshotVersionV4,
+			Market:       prepared.Market,
+			PriceScale:   rules.PriceScale,
+			QtyScale:     rules.QtyScale,
+			QuoteScale:   rules.QuoteScale,
+			ScaleVersion: rules.ScaleVersion,
+			WALIndex:     prepared.WALIndex,
+			Timestamp:    prepared.Timestamp,
+		})
+		_, streamCRC, err := writeV4BookStreamLocked(ctx, out, prepared, options, scratch)
+		release()
+		if err != nil {
+			return nil, 0, fmt.Errorf("snapshot: write bundle market=%s: %w", source.Market, err)
 		}
 		entryCRCs = append(entryCRCs, streamCRC)
 		var crcBytes [4]byte
@@ -381,23 +440,23 @@ func writeBundleV2(
 	bundleCRC = crc32.Update(bundleCRC, crc32.IEEETable, trailer[:20])
 	binary.LittleEndian.PutUint32(trailer[20:24], bundleCRC)
 	if err := out.write(trailer[:]); err != nil {
-		return 0, fmt.Errorf("snapshot: write bundle trailer: %w", err)
+		return nil, 0, fmt.Errorf("snapshot: write bundle trailer: %w", err)
 	}
 
 	if err := file.Sync(); err != nil {
-		return 0, fmt.Errorf("snapshot: sync bundle: %w", err)
+		return nil, 0, fmt.Errorf("snapshot: sync bundle: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return 0, fmt.Errorf("snapshot: close bundle: %w", err)
+		return nil, 0, fmt.Errorf("snapshot: close bundle: %w", err)
 	}
 	if err := os.Rename(tempPath, path); err != nil {
-		return 0, fmt.Errorf("snapshot: publish bundle: %w", err)
+		return nil, 0, fmt.Errorf("snapshot: publish bundle: %w", err)
 	}
 	if err := syncDirectory(filepath.Dir(path)); err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	cleanup = false
-	return out.n, nil
+	return headers, out.n, nil
 }
 
 // WriteBundleStream writes V4 book streams in a forward-only Bundle V2.
@@ -410,6 +469,22 @@ func WriteBundleStream(
 	normalized, err := options.normalized()
 	if err != nil {
 		return 0, err
+	}
+	_, written, err := writeBundleV2(ctx, path, sources, normalized)
+	return written, err
+}
+
+// WriteBundleStreamWithHeaders is the sharded-snapshot variant that returns
+// the per-market checkpoint metadata published in the bundle.
+func WriteBundleStreamWithHeaders(
+	ctx context.Context,
+	path string,
+	sources []BookSource,
+	options StreamOptions,
+) ([]Header, int64, error) {
+	normalized, err := options.normalized()
+	if err != nil {
+		return nil, 0, err
 	}
 	return writeBundleV2(ctx, path, sources, normalized)
 }

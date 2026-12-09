@@ -10,6 +10,8 @@ docs/architecture/market-data/nasdaq-multisymbol-dashboard.md
 docs/architecture/market-data/ordered-batch-ingest.md
 docs/architecture/market-data/submission-latency-p99-diagnosis.md
 docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md
+docs/architecture/market-data/projection-backpressure-p99-diagnosis.md
+docs/architecture/storage/sharded-full-persistence-design.md
 ```
 
 ## Quick Facts
@@ -211,6 +213,7 @@ deploy/systemd/crypto-exchange-itchreplay.service
 ```text
 -duration 8h
 -speed 100000
+-loop=false
 -partition-plan /var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
 -pin-cpus
 -queue-depth 262144
@@ -231,6 +234,21 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -markets-file .../markets.list
 -source .../S112825-v50.txt.gz
 ```
+
+Exchange 统一使用分片完整持久化，不再支持 lightweight 分支：
+
+```text
+EXCHANGE_PERSISTENCE_SHARDS=32
+EXCHANGE_PARTITION_PLAN=/var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
+EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS=false
+EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE=32
+EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD=true
+EXCHANGE_ASYNC_ACCOUNT_CLEARING=true
+```
+
+完整持久化 soak 使用异步 Clearing：成交结算、终态撤单解冻和私有余额推送由 shard
+Clearing consumer 完成，不进入撮合请求的返回延迟。Kafka Dispatcher 继续按 shard
+的独立 cursor 推进，至少一次投递语义不变。
 
 分区计划由安装脚本生成：
 

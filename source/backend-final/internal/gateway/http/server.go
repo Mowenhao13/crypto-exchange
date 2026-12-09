@@ -1019,6 +1019,8 @@ func (ex *Exchange) handleMatchBatch(
 		ex.finalizeAsyncMatchedOrders(allTrades)
 		return nil
 	}
+	settlementCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	settlements := make([]account.TradeSettlement, 0, len(allTrades))
 	settlementTrades := make([]engine.TradeEvent, 0, len(allTrades))
 	references := make([]string, 0, len(allTrades))
@@ -1056,7 +1058,7 @@ func (ex *Exchange) handleMatchBatch(
 			references = append(references, reference)
 		}
 	}
-	if err := ex.accounts.SettleTrades(ctx, settlements); err != nil {
+	if err := ex.accounts.SettleTrades(settlementCtx, settlements); err != nil {
 		return fmt.Errorf("settle trades: %w", err)
 	}
 	for i, trade := range settlementTrades {

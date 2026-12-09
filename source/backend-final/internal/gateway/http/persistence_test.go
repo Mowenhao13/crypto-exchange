@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +163,107 @@ func TestShadowSnapshotPublishesAndRecoversBundle(t *testing.T) {
 	defer reopened.Close()
 	if got := reopened.orderbooks[MarketETH].ActiveOrderCount(); got != 1 {
 		t.Fatalf("recovered active orders=%d", got)
+	}
+}
+
+func TestShardedSnapshotPublishesAndRecoversBundle(t *testing.T) {
+	dataDir := t.TempDir()
+	ex := newPersistedTestExchangeAtWithInterval(t, dataDir, "off", "20ms")
+
+	e := echo.New()
+	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
+		"UserID": 1,
+		"Type": "LIMIT",
+		"Bid": true,
+		"Size": 2,
+		"Price": 9000,
+		"Market": "ETH"
+	}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("place order status %d body %s", response.Code, response.Body.String())
+	}
+
+	waitFor(t, func() bool {
+		matches, err := filepath.Glob(filepath.Join(
+			dataDir,
+			"snapshots",
+			"shard-*",
+			"exchange.bundle.meta",
+		))
+		if err != nil || len(matches) == 0 {
+			return false
+		}
+		for _, path := range matches {
+			if _, err := snapshotstore.ReadManifest(path); err != nil {
+				return false
+			}
+		}
+		return true
+	})
+	if err := ex.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := newPersistedTestExchangeAtWithInterval(t, dataDir, "off", "20ms")
+	defer reopened.Close()
+	if got := reopened.orderbooks[MarketETH].ActiveOrderCount(); got != 1 {
+		t.Fatalf("recovered active orders=%d", got)
+	}
+}
+
+func TestLargeShardedRuntime(t *testing.T) {
+	if os.Getenv("EXCHANGE_RUN_LARGE_MARKET_TEST") != "true" {
+		t.Skip("set EXCHANGE_RUN_LARGE_MARKET_TEST=true to run")
+	}
+	dataDir := t.TempDir()
+	marketsPath := filepath.Join(dataDir, "markets.list")
+	var contents strings.Builder
+	for i := 0; i < 12_056; i++ {
+		fmt.Fprintf(&contents, "S%05d-USDT\n", i)
+	}
+	if err := os.WriteFile(marketsPath, []byte(contents.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EXCHANGE_DATA_DIR", dataDir)
+	t.Setenv("EXCHANGE_INGEST_SOCKET", "off")
+	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "1h")
+	t.Setenv("EXCHANGE_WAL_SEGMENT_BYTES", "1048576")
+	t.Setenv("EXCHANGE_ORDER_POOL_CAPACITY", "0")
+	t.Setenv("EXCHANGE_MARKETS", "")
+	t.Setenv("EXCHANGE_MARKETS_FILE", marketsPath)
+	t.Setenv("EXCHANGE_PERSISTENCE_SHARDS", "32")
+	t.Setenv("EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH", "16")
+	t.Setenv("SEQUENCER_NODE_ID", "3")
+
+	users := userservice.NewService(userservice.NewMemoryStore())
+	accounts := account.NewService()
+	authService := newHTTPTestAuthService(t, users)
+	before := runtime.NumGoroutine()
+	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts, authService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := runtime.NumGoroutine()
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	t.Logf(
+		"markets=%d shards=%d goroutines_before=%d goroutines_after=%d heap_alloc_mb=%.1f heap_sys_mb=%.1f",
+		len(ex.orderbooks),
+		len(ex.runtime.shards),
+		before,
+		after,
+		float64(mem.HeapAlloc)/(1<<20),
+		float64(mem.HeapSys)/(1<<20),
+	)
+	if len(ex.orderbooks) != 12_056 {
+		t.Fatalf("markets=%d", len(ex.orderbooks))
+	}
+	if len(ex.runtime.shards) != 32 {
+		t.Fatalf("shards=%d", len(ex.runtime.shards))
+	}
+	if err := ex.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

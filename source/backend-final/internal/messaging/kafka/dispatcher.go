@@ -43,6 +43,7 @@ type DispatcherStats struct {
 	InvalidEvents    uint64
 	QueueDepth       int
 	Cursor           uint64
+	CursorLag        uint64
 }
 
 type Dispatcher struct {
@@ -137,13 +138,19 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 }
 
 func (d *Dispatcher) Stats() DispatcherStats {
+	cursor := d.cursor.Index()
+	lag := uint64(0)
+	if last, err := d.outbox.LastIndex(); err == nil && last > cursor {
+		lag = last - cursor
+	}
 	return DispatcherStats{
 		PublishedTrades:  atomic.LoadUint64(&d.publishedTrades),
 		PublishedBatches: atomic.LoadUint64(&d.publishedBatches),
 		PublishRetries:   atomic.LoadUint64(&d.publishRetries),
 		InvalidEvents:    atomic.LoadUint64(&d.invalidEvents),
 		QueueDepth:       int(atomic.LoadInt64(&d.queueDepth)),
-		Cursor:           d.cursor.Index(),
+		Cursor:           cursor,
+		CursorLag:        lag,
 	}
 }
 
