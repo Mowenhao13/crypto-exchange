@@ -28,7 +28,7 @@ func ConfigFromEnv() (Config, error) {
 		MaxOpenConns:    50,
 		MaxIdleConns:    25,
 		ConnMaxLifetime: 30 * time.Minute,
-		ConnMaxIdleTime: 5 * time.Minute,
+		ConnMaxIdleTime: 2 * time.Minute,
 	}, nil
 }
 

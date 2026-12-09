@@ -95,7 +95,7 @@ sudo install -m 0600 -o "$USER" -g "$USER" /dev/null \
 `/etc/crypto-exchange/mysql.env` 内容格式：
 
 ```text
-EXCHANGE_MYSQL_DSN="crypto_exchange:<password>@tcp(127.0.0.1:3306)/crypto_exchange?charset=utf8mb4&collation=utf8mb4_0900_ai_ci&parseTime=true&loc=UTC&interpolateParams=true&timeout=5s&readTimeout=5s&writeTimeout=5s"
+EXCHANGE_MYSQL_DSN="crypto_exchange:<password>@tcp(127.0.0.1:3306)/crypto_exchange?charset=utf8mb4&collation=utf8mb4_0900_ai_ci&parseTime=true&loc=UTC&interpolateParams=true&timeout=5s&readTimeout=30s&writeTimeout=30s"
 ```
 
 ## 5. 数据表与迁移
