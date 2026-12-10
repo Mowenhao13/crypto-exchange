@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
@@ -71,9 +72,13 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	if book.ActiveOrderCount() != 1 {
 		t.Fatalf("active orders = %d", book.ActiveOrderCount())
 	}
+	lastIndex, err := ex.runtime.journal.LastIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool {
 		base, err := ex.runtime.journal.BaseIndex()
-		return err == nil && base >= 2
+		return err == nil && base >= lastIndex+1
 	})
 	dataDir := exchangeDataDir()
 	if err := ex.Close(); err != nil {
@@ -88,8 +93,8 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if base != 2 {
-		t.Fatalf("WAL base index = %d, want 2", base)
+	if base < lastIndex+1 {
+		t.Fatalf("WAL base index=%d want at least %d", base, lastIndex+1)
 	}
 	count := 0
 	if err := journal.ReplayFrom(base, func(_ uint64, cmd command.Command) error {
@@ -133,42 +138,6 @@ func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	}
 	if len(refs) != 1 || !ok || market != MarketETH {
 		t.Fatalf("recovered user order index: %+v", refs)
-	}
-}
-
-func TestShadowSnapshotPublishesAndRecoversBundle(t *testing.T) {
-	t.Setenv("EXCHANGE_SHADOW_SNAPSHOT", "true")
-	dataDir := t.TempDir()
-	ex := newPersistedTestExchangeAtWithInterval(t, dataDir, "off", "20ms")
-
-	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
-	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
-		"UserID": 1,
-		"Type": "LIMIT",
-		"Bid": true,
-		"Size": 2,
-		"Price": 9000,
-		"Market": "ETH"
-	}`)
-	if response.Code != http.StatusOK {
-		t.Fatalf("place order status %d body %s", response.Code, response.Body.String())
-	}
-
-	bundlePath := filepath.Join(dataDir, "snapshots", "exchange.bundle")
-	manifestPath := snapshotstore.ManifestPath(bundlePath)
-	waitFor(t, func() bool {
-		manifest, err := snapshotstore.ReadManifest(manifestPath)
-		return err == nil && manifest.WALIndex >= 1
-	})
-	if err := ex.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	reopened := newPersistedTestExchangeAtWithInterval(t, dataDir, "off", "20ms")
-	defer reopened.Close()
-	if got := reopened.orderbooks[MarketETH].ActiveOrderCount(); got != 1 {
-		t.Fatalf("recovered active orders=%d", got)
 	}
 }
 
@@ -273,56 +242,6 @@ func TestLargeShardedRuntime(t *testing.T) {
 	}
 }
 
-func TestExternalShadowManifestTruncatesWAL(t *testing.T) {
-	walDir := t.TempDir()
-	journal, err := command.Open(walDir, wal.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
-	cmd := command.Command{
-		Kind:         command.KindPlaceLimit,
-		Market:       string(MarketETH),
-		OrderID:      1,
-		UserID:       1,
-		Size:         1,
-		Price:        100,
-		Bid:          true,
-		Timestamp:    1,
-		QuantityUnit: engine.QuantityUnitBase,
-		TimeInForce:  engine.TimeInForceGTC,
-	}
-	future, err := journal.Append(context.Background(), cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := future.Wait(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-
-	bundlePath := filepath.Join(t.TempDir(), "external.bundle")
-	if err := snapshotstore.WriteManifest(
-		snapshotstore.ManifestPath(bundlePath),
-		snapshotstore.NewManifest(1, 1, 0, 1),
-	); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go runShadowManifestTruncator(ctx, journal, bundlePath)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		base, err := journal.BaseIndex()
-		if err == nil && base >= 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("external manifest did not advance WAL base")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 func TestExchangeUsesSequencerAssignedTimestampInWAL(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	e := echo.New()
@@ -401,8 +320,9 @@ func TestExchangeUDSIngressAppliesCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if index != 1 {
-		t.Fatalf("WAL index = %d", index)
+	manager, _ := ex.accounts.UnifiedTransactions()
+	if index == 0 || manager.UnifiedCommandIndex() != index {
+		t.Fatalf("WAL index=%d unified index=%d", index, manager.UnifiedCommandIndex())
 	}
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
@@ -551,78 +471,6 @@ func TestExchangeRoutesMarketsIndependently(t *testing.T) {
 	}
 }
 
-func TestSnapshotTruncatorUsesMinimumMarketIndex(t *testing.T) {
-	journal, err := command.Open(t.TempDir(), wal.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
-	for i := 0; i < 3; i++ {
-		future, err := journal.Append(context.Background(), command.Command{
-			Kind:      command.KindPlaceMarket,
-			Market:    string(MarketETH),
-			OrderID:   engine.OrderID(i + 1),
-			UserID:    int64(i + 1),
-			Size:      1,
-			Timestamp: int64(i + 1),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := future.Wait(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ethStore, err := snapshotstore.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	btcStore, err := snapshotstore.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	truncator := &snapshotTruncator{
-		journal: journal,
-		stores: map[Market]*snapshotstore.Store{
-			MarketETH:     ethStore,
-			Market("BTC"): btcStore,
-		},
-	}
-	if err := ethStore.Write(snapshotstore.Snapshot{
-		Market:   string(MarketETH),
-		WALIndex: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := truncator.afterCapture(snapshotstore.Snapshot{}); err != nil {
-		t.Fatal(err)
-	}
-	base, err := journal.BaseIndex()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if base != 0 {
-		t.Fatalf("base advanced without all market snapshots: %d", base)
-	}
-
-	if err := btcStore.Write(snapshotstore.Snapshot{
-		Market:   "BTC",
-		WALIndex: 3,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := truncator.afterCapture(snapshotstore.Snapshot{}); err != nil {
-		t.Fatal(err)
-	}
-	base, err = journal.BaseIndex()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if base != 3 {
-		t.Fatalf("base index = %d, want 3", base)
-	}
-}
-
 func newPersistedTestExchange(t *testing.T, socket string) *Exchange {
 	t.Helper()
 	return newPersistedTestExchangeAt(t, t.TempDir(), socket)
@@ -650,8 +498,12 @@ func newPersistedTestExchangeAtWithInterval(
 	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", interval)
 	t.Setenv("EXCHANGE_WAL_SEGMENT_BYTES", "128")
 	t.Setenv("SEQUENCER_NODE_ID", "3")
+	store, err := accountdurable.Open(unifiedAccountTestConfig(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
 	users := userservice.NewService(userservice.NewMemoryStore())
-	accounts := account.NewService()
+	accounts := account.NewService(store)
 	if _, err := users.Register(context.Background(), userservice.CreateInput{
 		Username: "test_user",
 		Email:    "test-user@example.com",
@@ -672,8 +524,10 @@ func newPersistedTestExchangeAtWithInterval(
 	authService := newHTTPTestAuthService(t, users)
 	ex, err := NewExchange(exchangePrivateKey, nil, users, accounts, authService)
 	if err != nil {
+		_ = store.Close()
 		t.Fatal(err)
 	}
+	ex.addCloser(store)
 	return ex
 }
 

@@ -2,9 +2,7 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -74,15 +72,7 @@ func TestAppendBatchPreservesOrderAndSettlesMatchingCommands(t *testing.T) {
 }
 
 func TestAppendBatchUsesOneUnifiedCommandTransactionWAL(t *testing.T) {
-	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
-	projection := account.NewMemoryStore()
-	store, err := accountdurable.Open(accountdurable.Config{
-		Directory:        t.TempDir(),
-		Projection:       projection,
-		SnapshotInterval: time.Hour,
-		MaxBatchSize:     64,
-		MaxBatchDelay:    time.Millisecond,
-	})
+	store, err := accountdurable.Open(unifiedAccountTestConfig(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +84,6 @@ func TestAppendBatchUsesOneUnifiedCommandTransactionWAL(t *testing.T) {
 	exchange := newBatchIngestTestExchange(t, []int64{7, 8}, store)
 	exchange.rememberEnsuredAssets(7, []string{"ETH", "USDT"})
 	exchange.rememberEnsuredAssets(8, []string{"ETH", "USDT"})
-	accountWALBefore := store.AccountStats().DurableIndex
-
 	commands := []command.Command{
 		{
 			Kind:      command.KindPlaceLimit,
@@ -133,9 +121,6 @@ func TestAppendBatchUsesOneUnifiedCommandTransactionWAL(t *testing.T) {
 		if results[i].Err != nil {
 			t.Fatalf("result %d: %v", i, results[i].Err)
 		}
-	}
-	if got := store.AccountStats().DurableIndex; got != accountWALBefore {
-		t.Fatalf("account WAL advanced from %d to %d for unified commands", accountWALBefore, got)
 	}
 	manager, ok := exchange.accounts.UnifiedTransactions()
 	if !ok {
@@ -182,21 +167,13 @@ func TestAppendBatchUsesOneUnifiedCommandTransactionWAL(t *testing.T) {
 }
 
 func TestUnifiedAccountOnlyDepositRecoversBeforeOrder(t *testing.T) {
-	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
 	dataDir := t.TempDir()
-	config := accountdurable.Config{
-		Directory:        filepath.Join(dataDir, "account"),
-		Projection:       account.NewMemoryStore(),
-		SnapshotInterval: time.Hour,
-		MaxBatchSize:     64,
-		MaxBatchDelay:    time.Millisecond,
-	}
+	config := unifiedAccountTestConfig(dataDir)
 	store1, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	exchange1 := newBatchIngestTestExchangeAt(t, dataDir, []int64{7}, store1)
-	accountWALBefore := store1.AccountStats().DurableIndex
 	const depositAmount = account.Amount(1_000_000_000_000)
 	if _, err := exchange1.accounts.Deposit(
 		context.Background(),
@@ -206,9 +183,6 @@ func TestUnifiedAccountOnlyDepositRecoversBeforeOrder(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if got := store1.AccountStats().DurableIndex; got != accountWALBefore {
-		t.Fatalf("account WAL advanced from %d to %d for deposit", accountWALBefore, got)
-	}
 
 	const reservationAmount = account.Amount(2_000_000_000_000)
 	orderRules := exchange1.orderbooks[MarketETH].MarketRules()
@@ -216,13 +190,13 @@ func TestUnifiedAccountOnlyDepositRecoversBeforeOrder(t *testing.T) {
 		context.Background(),
 		[]command.Transaction{{
 			Command: command.Command{
-				Kind:    command.KindPlaceLimit,
-				Market:  string(MarketETH),
-				OrderID: 101,
-				UserID:  7,
-				Size:    engine.QtyLots(reservationAmount),
-				Price:   1,
-				Bid:     true,
+				Kind:         command.KindPlaceLimit,
+				Market:       string(MarketETH),
+				OrderID:      101,
+				UserID:       7,
+				Size:         engine.QtyLots(reservationAmount),
+				Price:        1,
+				Bid:          true,
 				PriceScale:   orderRules.PriceScale,
 				QtyScale:     orderRules.QtyScale,
 				QuoteScale:   orderRules.QuoteScale,
@@ -261,7 +235,7 @@ func TestUnifiedAccountOnlyDepositRecoversBeforeOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	config.Projection = account.NewMemoryStore()
+	config.Projection = newMemoryBalanceProjection()
 	store2, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -289,15 +263,8 @@ func TestUnifiedAccountOnlyDepositRecoversBeforeOrder(t *testing.T) {
 }
 
 func TestUnifiedTradeThenWithdrawalRecoversInCommandOrder(t *testing.T) {
-	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
 	dataDir := t.TempDir()
-	config := accountdurable.Config{
-		Directory:        filepath.Join(dataDir, "account"),
-		Projection:       account.NewMemoryStore(),
-		SnapshotInterval: time.Hour,
-		MaxBatchSize:     64,
-		MaxBatchDelay:    time.Millisecond,
-	}
+	config := unifiedAccountTestConfig(dataDir)
 	store1, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -310,13 +277,13 @@ func TestUnifiedTradeThenWithdrawalRecoversInCommandOrder(t *testing.T) {
 		[]command.Transaction{
 			{
 				Command: command.Command{
-					Kind:    command.KindPlaceLimit,
-					Market:  string(MarketETH),
-					OrderID: 201,
-					UserID:  7,
-					Size:    1_000_000,
-					Price:   100_000_000,
-					Bid:     false,
+					Kind:         command.KindPlaceLimit,
+					Market:       string(MarketETH),
+					OrderID:      201,
+					UserID:       7,
+					Size:         1_000_000,
+					Price:        100_000_000,
+					Bid:          false,
 					PriceScale:   orderRules.PriceScale,
 					QtyScale:     orderRules.QtyScale,
 					QuoteScale:   orderRules.QuoteScale,
@@ -332,13 +299,13 @@ func TestUnifiedTradeThenWithdrawalRecoversInCommandOrder(t *testing.T) {
 			},
 			{
 				Command: command.Command{
-					Kind:    command.KindPlaceLimit,
-					Market:  string(MarketETH),
-					OrderID: 202,
-					UserID:  8,
-					Size:    1_000_000,
-					Price:   100_000_000,
-					Bid:     true,
+					Kind:         command.KindPlaceLimit,
+					Market:       string(MarketETH),
+					OrderID:      202,
+					UserID:       8,
+					Size:         1_000_000,
+					Price:        100_000_000,
+					Bid:          true,
 					PriceScale:   orderRules.PriceScale,
 					QtyScale:     orderRules.QtyScale,
 					QuoteScale:   orderRules.QuoteScale,
@@ -399,7 +366,7 @@ func TestUnifiedTradeThenWithdrawalRecoversInCommandOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	config.Projection = account.NewMemoryStore()
+	config.Projection = newMemoryBalanceProjection()
 	store2, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -433,15 +400,8 @@ func TestUnifiedTradeThenWithdrawalRecoversInCommandOrder(t *testing.T) {
 }
 
 func TestUnifiedCommandWALRecoversAccountAndOrderbookTogether(t *testing.T) {
-	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
 	dataDir := t.TempDir()
-	config := accountdurable.Config{
-		Directory:        filepath.Join(dataDir, "account"),
-		Projection:       account.NewMemoryStore(),
-		SnapshotInterval: time.Hour,
-		MaxBatchSize:     64,
-		MaxBatchDelay:    time.Millisecond,
-	}
+	config := unifiedAccountTestConfig(dataDir)
 	store1, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -499,7 +459,7 @@ func TestUnifiedCommandWALRecoversAccountAndOrderbookTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	config.Projection = account.NewMemoryStore()
+	config.Projection = newMemoryBalanceProjection()
 	store2, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -533,16 +493,9 @@ func TestUnifiedCommandWALRecoversAccountAndOrderbookTogether(t *testing.T) {
 }
 
 func TestUnifiedCommandWALReplaysTailAfterAlignedSnapshot(t *testing.T) {
-	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
 	t.Setenv("EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE", "false")
 	dataDir := t.TempDir()
-	config := accountdurable.Config{
-		Directory:        filepath.Join(dataDir, "account"),
-		Projection:       account.NewMemoryStore(),
-		SnapshotInterval: time.Hour,
-		MaxBatchSize:     64,
-		MaxBatchDelay:    time.Millisecond,
-	}
+	config := unifiedAccountTestConfig(dataDir)
 	store1, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -603,7 +556,7 @@ func TestUnifiedCommandWALReplaysTailAfterAlignedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	config.Projection = account.NewMemoryStore()
+	config.Projection = newMemoryBalanceProjection()
 	store2, err := accountdurable.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -667,103 +620,27 @@ func TestAppendBatchHandlesHotMarketBatchAbove1024Commands(t *testing.T) {
 	}
 }
 
-type releaseCountingStore struct {
-	*account.MemoryStore
-
-	mu           sync.Mutex
-	releaseCalls int
-	released     []string
-}
-
-type ensureCountingStore struct {
-	*account.MemoryStore
-
-	mu    sync.Mutex
-	calls int
-}
-
-type overloadToggleStore struct {
-	*account.MemoryStore
-	overload bool
-}
-
-func (s *overloadToggleStore) ReserveBatch(
-	ctx context.Context,
-	requests []account.ReservationRequest,
-	createdAt int64,
-) []error {
-	results := make([]error, len(requests))
-	if s.overload {
-		for i := range results {
-			results[i] = accountdurable.ErrProjectionOverloaded
-		}
-		return results
-	}
-	for i, request := range requests {
-		results[i] = s.MemoryStore.Reserve(
-			ctx,
-			request.ReservationID,
-			request.UserID,
-			request.Currency,
-			request.Amount,
-			createdAt,
-		)
-	}
-	return results
-}
-
-func (s *ensureCountingStore) EnsureAccounts(
-	ctx context.Context,
-	userID int64,
-	currencies []string,
-	updatedAt int64,
-) ([]account.BalanceSnapshot, error) {
-	s.mu.Lock()
-	s.calls++
-	s.mu.Unlock()
-	return s.MemoryStore.EnsureAccounts(ctx, userID, currencies, updatedAt)
-}
-
 func TestEnsureAssetsCachedSkipsRepeatedAccountBatches(t *testing.T) {
-	store := &ensureCountingStore{MemoryStore: account.NewMemoryStore()}
+	store := account.NewMemoryStore()
 	exchange := newBatchIngestTestExchange(t, []int64{7}, store)
+	exchange.ensuredAssets = make(map[int64]map[string]struct{})
+	manager, _ := exchange.accounts.UnifiedTransactions()
+	before := manager.UnifiedCommandIndex()
 
 	for i := 0; i < 3; i++ {
 		if err := exchange.ensureAssetsCached(context.Background(), 7, "ETH", "USDT"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if store.calls != 1 {
-		t.Fatalf("EnsureAccounts calls=%d want=1", store.calls)
+	if got := manager.UnifiedCommandIndex(); got != before+1 {
+		t.Fatalf("unified account commands=%d want=%d", got, before+1)
 	}
 }
 
-func (s *releaseCountingStore) ReleaseReservations(
-	ctx context.Context,
-	reservationIDs []string,
-	createdAt int64,
-) ([]account.Amount, []error) {
-	s.mu.Lock()
-	s.releaseCalls++
-	s.released = append(s.released, reservationIDs...)
-	s.mu.Unlock()
-	amounts := make([]account.Amount, len(reservationIDs))
-	errs := make([]error, len(reservationIDs))
-	for i, reservationID := range reservationIDs {
-		amounts[i], errs[i] = s.MemoryStore.ReleaseReservation(
-			ctx,
-			reservationID,
-			createdAt,
-		)
-	}
-	return amounts, errs
-}
-
-func TestAppendBatchReleasesCanceledReservationsAsOneOrderedBatch(t *testing.T) {
-	store := &releaseCountingStore{MemoryStore: account.NewMemoryStore()}
+func TestAppendBatchCancelsReleaseReservationsInCommandOrder(t *testing.T) {
+	store := account.NewMemoryStore()
 	exchange := newBatchIngestTestExchange(t, []int64{7}, store)
+	initial := mustHTTPBalance(t, exchange, 7, "USDT")
 
 	placePayloads := make([][]byte, 2)
 	for i := range placePayloads {
@@ -816,83 +693,37 @@ func TestAppendBatchReleasesCanceledReservationsAsOneOrderedBatch(t *testing.T) 
 		}
 	}
 
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if store.releaseCalls != 1 {
-		t.Fatalf("release calls=%d want=1", store.releaseCalls)
-	}
-	if len(store.released) != 2 ||
-		store.released[0] != orderReservationID(1) ||
-		store.released[1] != orderReservationID(2) {
-		t.Fatalf("released reservations=%v", store.released)
-	}
+	final := mustHTTPBalance(t, exchange, 7, "USDT")
+	assertHTTPBalance(t, final.Available, initial.Available)
+	assertHTTPBalance(t, final.Frozen, initial.Frozen)
 	if active := exchange.orderbooks[MarketETH].ActiveOrderCount(); active != 0 {
 		t.Fatalf("active orders=%d want=0", active)
 	}
 }
 
-func TestAppendBatchRejectsMixedBatchAtomicallyOnProjectionOverload(t *testing.T) {
-	store := &overloadToggleStore{MemoryStore: account.NewMemoryStore()}
-	exchange := newBatchIngestTestExchange(t, []int64{7}, store)
+type memoryBalanceProjection struct {
+	*account.MemoryStore
+}
 
-	place := func(orderID engine.OrderID) []byte {
-		payload, err := command.Encode(command.Command{
-			Kind:      command.KindPlaceLimit,
-			Market:    string(MarketETH),
-			OrderID:   orderID,
-			UserID:    7,
-			Size:      1_000_000,
-			Price:     engine.PriceTicks(100_000_000 + int64(orderID)),
-			Bid:       true,
-			Timestamp: int64(orderID),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return payload
-	}
-	results, err := exchange.AppendBatch(context.Background(), [][]byte{place(1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(results) != 1 || results[0].Err != nil {
-		t.Fatalf("initial place results=%+v", results)
-	}
+func newMemoryBalanceProjection() *memoryBalanceProjection {
+	return &memoryBalanceProjection{MemoryStore: account.NewMemoryStore()}
+}
 
-	cancelPayload, err := command.Encode(command.Command{
-		Kind:      command.KindCancel,
-		Market:    string(MarketETH),
-		OrderID:   1,
-		UserID:    7,
-		Timestamp: 2,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.overload = true
-	results, err = exchange.AppendBatch(context.Background(), [][]byte{
-		cancelPayload,
-		place(2),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(results) != 2 {
-		t.Fatalf("mixed batch results=%d want=2", len(results))
-	}
-	for i, result := range results {
-		if !errors.Is(result.Err, accountdurable.ErrProjectionOverloaded) {
-			t.Fatalf("result %d error=%v", i, result.Err)
-		}
-	}
-	if active := exchange.orderbooks[MarketETH].ActiveOrderCount(); active != 1 {
-		t.Fatalf("active orders=%d want existing order retained", active)
-	}
-	if _, ok := exchange.orderbooks[MarketETH].OpenOrder(1); !ok {
-		t.Fatal("existing order was canceled by a rejected mixed batch")
-	}
-	if _, ok := exchange.orderbooks[MarketETH].OpenOrder(2); ok {
-		t.Fatal("new order from a rejected mixed batch was accepted")
+func (p *memoryBalanceProjection) ProjectBalances(
+	context.Context,
+	[]account.BalanceSnapshot,
+) error {
+	return nil
+}
+
+func unifiedAccountTestConfig(dataDir string) accountdurable.Config {
+	return accountdurable.Config{
+		Directory:                 filepath.Join(dataDir, "account"),
+		Projection:                newMemoryBalanceProjection(),
+		SnapshotInterval:          time.Hour,
+		HistoryLimit:              1_024,
+		ProjectionDrainTimeout:    5 * time.Second,
+		BalanceProjectionInterval: 5 * time.Millisecond,
 	}
 }
 
@@ -963,6 +794,9 @@ func newBatchIngestTestExchangeAtWithFunding(
 	exchange, err := NewExchange(exchangePrivateKey, nil, users, accounts, authService)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, userID := range userIDs {
+		exchange.rememberEnsuredAssets(userID, []string{"ETH", "USDT"})
 	}
 	t.Cleanup(func() {
 		if err := exchange.Close(); err != nil {

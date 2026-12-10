@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
@@ -245,60 +244,6 @@ func prepareOrderReservation(
 	plan.currency = currency
 	plan.amount = amount
 	return plan, nil
-}
-
-func (ex *Exchange) reserveOrderFunds(
-	ctx context.Context,
-	market Market,
-	orderType OrderType,
-	price engine.PriceTicks,
-	order engine.OrderSpec,
-	orderbook *engine.Orderbook,
-) (string, error) {
-	plan, err := prepareOrderReservation(market, orderType, price, order, orderbook)
-	if err != nil {
-		return "", err
-	}
-	if err := ex.ensureAssetsCached(
-		ctx,
-		plan.userID,
-		plan.baseCurrency,
-		plan.quoteCurrency,
-	); err != nil {
-		return "", err
-	}
-	if plan.amount == 0 {
-		return "", nil
-	}
-	if err := ex.accounts.Reserve(
-		ctx,
-		plan.reservationID,
-		plan.userID,
-		plan.currency,
-		plan.amount,
-	); err != nil {
-		return "", err
-	}
-	return plan.reservationID, nil
-}
-
-func (ex *Exchange) releaseOrderReservation(ctx context.Context, reservationID string) (account.Amount, error) {
-	if strings.TrimSpace(reservationID) == "" {
-		return 0, nil
-	}
-	return ex.accounts.ReleaseReservation(ctx, reservationID)
-}
-
-func (ex *Exchange) releaseReservationAfterFailure(ctx context.Context, reservationID string) {
-	releaseCtx := ctx
-	if releaseCtx == nil || releaseCtx.Err() != nil {
-		var cancel context.CancelFunc
-		releaseCtx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-	}
-	if _, err := ex.releaseOrderReservation(releaseCtx, reservationID); err != nil {
-		logrus.WithError(err).WithField("reservationID", reservationID).Error("failed to release rejected order reservation")
-	}
 }
 
 func (ex *Exchange) seedDemoAccounts(ctx context.Context) {

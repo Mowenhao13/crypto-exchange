@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,6 +62,12 @@ type MemoryStore struct {
 	settlementOrder      boundedKeyQueue[settlementKey]
 	tradeSettlementOrder boundedKeyQueue[string]
 	operationOrder       boundedKeyQueue[string]
+
+	unifiedTxMu    sync.Mutex
+	unifiedOrderMu sync.Mutex
+	unifiedCond    *sync.Cond
+	unifiedActive  bool
+	unifiedIndex   atomic.Uint64
 }
 
 type MemoryStoreOptions struct {
@@ -77,7 +84,7 @@ func NewMemoryStore(options ...MemoryStoreOptions) *MemoryStore {
 			historyLimit = options[0].HistoryLimit
 		}
 	}
-	return &MemoryStore{
+	store := &MemoryStore{
 		keepLedger:       keepLedger,
 		historyLimit:     historyLimit,
 		accounts:         make(map[accountKey]*Balance),
@@ -87,6 +94,8 @@ func NewMemoryStore(options ...MemoryStoreOptions) *MemoryStore {
 		operations:       make(map[string]accountOperationState),
 		dirtyBalances:    make(map[accountKey]uint64),
 	}
+	store.unifiedCond = sync.NewCond(&store.unifiedOrderMu)
+	return store
 }
 
 func (s *MemoryStore) markBalanceLocked(key accountKey) {

@@ -6,35 +6,37 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 )
 
-const snapshotVersion = 1
+const (
+	snapshotVersion              = 2
+	legacyAccountSnapshotVersion = 1
+)
 
 type snapshotEnvelope struct {
-	Version      int
-	WALIndex     uint64
-	CommandIndex uint64
-	State        account.MemoryState
+	Version       int
+	WALIndex      uint64 // legacy migration watermark; not a runtime WAL
+	CommandIndex  uint64
+	ChangeVersion uint64
+	State         account.MemoryState
 }
 
-func loadSnapshot(path string) (snapshotEnvelope, error) {
+func loadSnapshot(path string) (snapshotEnvelope, bool, error) {
 	snapshot, err := readSnapshot(path)
 	if err == nil {
-		return snapshot, nil
+		return snapshot, true, nil
 	}
 	previous := path + ".prev"
 	snapshot, previousErr := readSnapshot(previous)
 	if previousErr == nil {
-		return snapshot, nil
+		return snapshot, true, nil
 	}
-	if errors.Is(previousErr, os.ErrNotExist) {
-		return snapshotEnvelope{}, os.ErrNotExist
+	if errors.Is(err, os.ErrNotExist) && errors.Is(previousErr, os.ErrNotExist) {
+		return snapshotEnvelope{}, false, nil
 	}
-	return snapshotEnvelope{}, fmt.Errorf(
+	return snapshotEnvelope{}, false, fmt.Errorf(
 		"account durable: read snapshot %s: %w (previous: %v)",
 		path,
 		err,
@@ -53,7 +55,8 @@ func readSnapshot(path string) (snapshotEnvelope, error) {
 	if err := gob.NewDecoder(file).Decode(&snapshot); err != nil {
 		return snapshotEnvelope{}, fmt.Errorf("account durable: decode snapshot: %w", err)
 	}
-	if snapshot.Version != snapshotVersion {
+	if snapshot.Version != snapshotVersion &&
+		snapshot.Version != legacyAccountSnapshotVersion {
 		return snapshotEnvelope{}, fmt.Errorf(
 			"account durable: unsupported snapshot version %d",
 			snapshot.Version,
@@ -92,54 +95,6 @@ func writeSnapshot(path string, snapshot snapshotEnvelope) error {
 	}
 	if err := os.Rename(tempPath, path); err != nil {
 		return fmt.Errorf("account durable: publish snapshot: %w", err)
-	}
-	return syncDirectory(filepath.Dir(path))
-}
-
-func loadProjectionCursor(path string) (uint64, error) {
-	contents, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("account durable: read projection cursor: %w", err)
-	}
-	value := strings.TrimSpace(string(contents))
-	if value == "" {
-		return 0, nil
-	}
-	index, err := strconv.ParseUint(value, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("account durable: parse projection cursor: %w", err)
-	}
-	return index, nil
-}
-
-func writeProjectionCursor(path string, index uint64) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("account durable: create cursor directory: %w", err)
-	}
-	tempPath := path + ".tmp"
-	contents := []byte(strconv.FormatUint(index, 10) + "\n")
-	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("account durable: create projection cursor: %w", err)
-	}
-	writeErr := error(nil)
-	if _, err := file.Write(contents); err != nil {
-		writeErr = err
-	} else if err := file.Sync(); err != nil {
-		writeErr = err
-	}
-	closeErr := file.Close()
-	if writeErr != nil {
-		return fmt.Errorf("account durable: write projection cursor: %w", writeErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("account durable: close projection cursor: %w", closeErr)
-	}
-	if err := os.Rename(tempPath, path); err != nil {
-		return fmt.Errorf("account durable: publish projection cursor: %w", err)
 	}
 	return syncDirectory(filepath.Dir(path))
 }

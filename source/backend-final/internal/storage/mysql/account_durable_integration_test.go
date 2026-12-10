@@ -10,7 +10,6 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
-	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 	mysqlstorage "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql"
 )
 
@@ -41,16 +40,9 @@ func TestDurableAccountStoreProjectsToMySQLAndRecovers(t *testing.T) {
 	config := accountdurable.Config{
 		Directory:                 filepath.Join(t.TempDir(), "account"),
 		Projection:                projection,
-		QueueDepth:                1_024,
-		MaxBatchSize:              64,
-		MaxBatchDelay:             time.Millisecond,
 		SnapshotInterval:          time.Hour,
-		ProjectionCursorInterval:  10 * time.Millisecond,
-		MaxProjectionLag:          1_024,
 		ProjectionDrainTimeout:    10 * time.Second,
-		SnapshotProjectionTimeout: 10 * time.Second,
-		WALAppendTimeout:          5 * time.Second,
-		WALOptions:                wal.Options{MaxSegmentBytes: 64 << 10},
+		BalanceProjectionInterval: 10 * time.Millisecond,
 	}
 	store, err := accountdurable.Open(config)
 	if err != nil {

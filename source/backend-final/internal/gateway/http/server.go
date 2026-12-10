@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
-	"math/big"
 	"net/http"
 	"os"
 	"sort"
@@ -30,8 +30,6 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/labstack/echo/v4"
@@ -403,20 +401,21 @@ func httpErrorHandler(err error, c echo.Context) {
 }
 
 type Exchange struct {
-	Client      *ethclient.Client
-	mu          sync.RWMutex
-	Users       map[int64]*User
-	orderIndex  *orderIndex
-	PrivateKey  *ecdsa.PrivateKey
-	orderbooks  map[Market]*engine.Orderbook
-	orderIDs    *engine.OrderIDSequencer
-	users       *userservice.Service
-	accounts    *account.Service
-	authService *auth.Service
-	funding     *funding.Service
-	runtime     *exchangeRuntime
-	marketData  *marketdata.Aggregator
-	privateData *privatedata.Hub
+	Client       *ethclient.Client
+	mu           sync.RWMutex
+	Users        map[int64]*User
+	orderIndex   *orderIndex
+	PrivateKey   *ecdsa.PrivateKey
+	orderbooks   map[Market]*engine.Orderbook
+	orderIDs     *engine.OrderIDSequencer
+	users        *userservice.Service
+	accounts     *account.Service
+	authService  *auth.Service
+	funding      *funding.Service
+	runtime      *exchangeRuntime
+	marketData   *marketdata.Aggregator
+	privateData  *privatedata.Hub
+	extraClosers []io.Closer
 
 	batchPoolMu  sync.Mutex
 	batchPool    *batchExecutor
@@ -518,7 +517,20 @@ func (ex *Exchange) Close() error {
 	runtime := ex.runtime
 	ex.runtime = nil
 	ex.mu.Unlock()
-	return runtime.close()
+	err := runtime.close()
+	for i := len(ex.extraClosers) - 1; i >= 0; i-- {
+		if closeErr := ex.extraClosers[i].Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}
+	return err
+}
+
+func (ex *Exchange) addCloser(closer io.Closer) {
+	if closer == nil {
+		return
+	}
+	ex.extraClosers = append(ex.extraClosers, closer)
 }
 
 func (ex *Exchange) ensureBatchPool() (*batchExecutor, error) {
@@ -751,31 +763,20 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 		OrderID: id,
 		UserID:  ownerID,
 	}
-	if ex.runtime.unifiedCommandWAL {
-		batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(
-			c.Request().Context(),
-			[]command.Transaction{{Command: cancelCommand}},
-		)
-		if submitErr == nil && len(batchResults) == 1 {
-			err = batchResults[0].Err
-		} else {
-			err = submitErr
-		}
+	batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(
+		c.Request().Context(),
+		[]command.Transaction{{Command: cancelCommand}},
+	)
+	if submitErr == nil && len(batchResults) == 1 {
+		err = batchResults[0].Err
 	} else {
-		_, err = ex.runtime.sequencer.Submit(c.Request().Context(), cancelCommand)
+		err = submitErr
 	}
 	if err != nil {
 		return c.JSON(sequencerHTTPStatus(err), APIError{Error: err.Error()})
 	}
 
 	var released account.Amount
-	if !ex.runtime.unifiedCommandWAL {
-		released, err = ex.releaseOrderReservation(c.Request().Context(), orderReservationID(id))
-		if err != nil {
-			logrus.WithError(err).WithField("orderID", id).Error("order canceled but reservation release failed")
-			return c.JSON(http.StatusInternalServerError, APIError{Error: "order canceled but reservation release failed"})
-		}
-	}
 
 	ex.orderIndex.Remove(id, ownerID)
 
@@ -937,59 +938,43 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		QuoteScale:      rules.QuoteScale,
 		ScaleVersion:    rules.ScaleVersion,
 	}
-	unified := ex.runtime != nil && ex.runtime.unifiedCommandWAL
-	reservationID := ""
 	transaction := command.Transaction{Command: cmd}
-	if unified {
-		plan, planErr := prepareOrderReservation(
-			market,
-			placeOrderData.Type,
-			priceTicks,
-			orderSpec,
-			orderbook,
-		)
-		if planErr != nil {
-			return c.JSON(accountHTTPStatus(planErr), APIError{Error: planErr.Error()})
-		}
-		reservationID = plan.reservationID
-		transaction.Reservation = &command.ReservationEffect{
-			ReservationID: plan.reservationID,
-			UserID:        plan.userID,
-			Currency:      plan.currency,
-			Amount:        int64(plan.amount),
-			CreatedAt:     time.Now().UnixMilli(),
-		}
-	} else {
-		reservationID, err = ex.reserveOrderFunds(
-			c.Request().Context(),
-			market,
-			placeOrderData.Type,
-			priceTicks,
-			orderSpec,
-			orderbook,
-		)
-		if err != nil {
-			return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
-		}
+	plan, planErr := prepareOrderReservation(
+		market,
+		placeOrderData.Type,
+		priceTicks,
+		orderSpec,
+		orderbook,
+	)
+	if planErr != nil {
+		return c.JSON(accountHTTPStatus(planErr), APIError{Error: planErr.Error()})
+	}
+	if err := ex.ensureAssetsCached(
+		c.Request().Context(),
+		plan.userID,
+		plan.baseCurrency,
+		plan.quoteCurrency,
+	); err != nil {
+		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
+	}
+	transaction.Reservation = &command.ReservationEffect{
+		ReservationID: plan.reservationID,
+		UserID:        plan.userID,
+		Currency:      plan.currency,
+		Amount:        int64(plan.amount),
+		CreatedAt:     time.Now().UnixMilli(),
 	}
 	var result sequencer.Result
-	if unified {
-		batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(
-			c.Request().Context(),
-			[]command.Transaction{transaction},
-		)
-		if submitErr == nil && len(batchResults) == 1 {
-			result, err = batchResults[0].Result, batchResults[0].Err
-		} else {
-			err = submitErr
-		}
+	batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(
+		c.Request().Context(),
+		[]command.Transaction{transaction},
+	)
+	if submitErr == nil && len(batchResults) == 1 {
+		result, err = batchResults[0].Result, batchResults[0].Err
 	} else {
-		result, err = ex.runtime.sequencer.Submit(c.Request().Context(), cmd)
+		err = submitErr
 	}
 	if err != nil {
-		if !unified {
-			ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
-		}
 		return c.JSON(sequencerHTTPStatus(err), APIError{Error: err.Error()})
 	}
 	if kind == command.KindPlaceLimit {
@@ -999,12 +984,6 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	}
 	if err := ex.handleMatches(c.Request().Context(), market, result.Trades); err != nil {
 		return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
-	}
-	if kind == command.KindPlaceMarket && !unified {
-		if _, err := ex.releaseOrderReservation(c.Request().Context(), reservationID); err != nil &&
-			!errors.Is(err, account.ErrReservationNotFound) {
-			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
-		}
 	}
 	if len(result.Trades) > 0 {
 		var totalSize engine.QtyLots
@@ -1047,93 +1026,7 @@ func (ex *Exchange) handleMatchBatch(
 		return nil
 	}
 	ex.recordTrades(allTrades)
-	if ex.runtime != nil && ex.runtime.unifiedCommandWAL {
-		ex.finalizeAsyncMatchedOrders(allTrades)
-		return nil
-	}
-	if ex.runtime != nil && ex.runtime.asyncClearing {
-		ex.finalizeAsyncMatchedOrders(allTrades)
-		return nil
-	}
-	settlementCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	settlements := make([]account.TradeSettlement, 0, len(allTrades))
-	settlementTrades := make([]engine.TradeEvent, 0, len(allTrades))
-	references := make([]string, 0, len(allTrades))
-	for market, trades := range tradesByMarket {
-		for _, trade := range trades {
-			assets, err := assetsForMarket(market)
-			if err != nil {
-				return err
-			}
-			baseAmount, err := scaledQuantity(trade.Size, assets.Rules.QtyScale, assets.BaseScale)
-			if err != nil {
-				return err
-			}
-			quoteAmount, err := scaledQuoteQuantity(
-				engine.QtyLots(trade.QuoteUnits),
-				assets.Rules.QuoteScale,
-				assets.QuoteScale,
-			)
-			if err != nil {
-				return err
-			}
-			reference := tradeSettlementReference(market, trade)
-			settlements = append(settlements, account.TradeSettlement{
-				Reference:               reference,
-				BuyerUserID:             trade.BidOrder.UserID,
-				SellerUserID:            trade.AskOrder.UserID,
-				BuyerQuoteReservationID: orderReservationID(trade.BidOrder.ID),
-				SellerBaseReservationID: orderReservationID(trade.AskOrder.ID),
-				BaseCurrency:            assets.Base,
-				QuoteCurrency:           assets.Quote,
-				BaseAmount:              baseAmount,
-				QuoteAmount:             quoteAmount,
-			})
-			settlementTrades = append(settlementTrades, trade)
-			references = append(references, reference)
-		}
-	}
-	if err := ex.accounts.SettleTrades(settlementCtx, settlements); err != nil {
-		return fmt.Errorf("settle trades: %w", err)
-	}
-	for i, trade := range settlementTrades {
-		reference := references[i]
-		if ex.runtime != nil {
-			ex.runtime.settledTrades.mark(reference)
-		}
-
-		if trade.AskOrder.Status == engine.OrderStatusFilled {
-			ex.removeUserOrderReference(trade.AskOrder.ID, trade.AskOrder.UserID)
-		}
-		if trade.BidOrder.Status == engine.OrderStatusFilled {
-			ex.removeUserOrderReference(trade.BidOrder.ID, trade.BidOrder.UserID)
-		}
-
-		// Account settlement is authoritative. Legacy Ganache transfers only run
-		// when both sides are pre-registered demo wallets.
-		fromUser, ok := ex.Users[trade.AskOrder.UserID]
-		if !ok {
-			continue
-		}
-
-		toUser, ok := ex.Users[trade.BidOrder.UserID]
-		if !ok {
-			continue
-		}
-		toAddresss := crypto.PubkeyToAddress(toUser.PrivateKey.PublicKey)
-
-		// this is only used for the fees
-		// exchangePubKey := ex.PrivateKey.Public()
-		// publicKeyECDSA, ok := exchangePubKey.(*ecdsa.PublicKey)
-		// if !ok {
-		// 	return fmt.Errorf("error casting public key to ECDSA")
-		// }
-
-		amount := big.NewInt(int64(trade.Size))
-		transferETH(ex.Client, fromUser.PrivateKey, toAddresss, amount)
-	}
-
+	ex.finalizeAsyncMatchedOrders(allTrades)
 	return nil
 }
 
@@ -1150,35 +1043,4 @@ func (ex *Exchange) finalizeAsyncMatchedOrders(trades []engine.TradeEvent) {
 
 func (ex *Exchange) removeUserOrderReference(orderID engine.OrderID, userID int64) {
 	ex.orderIndex.Remove(orderID, userID)
-}
-
-func transferETH(client *ethclient.Client, fromPrivKey *ecdsa.PrivateKey, to common.Address, amount *big.Int) error {
-	ctx := context.Background()
-	publicKey := fromPrivKey.Public()
-	publicKeyECDSA, ok := publicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return fmt.Errorf("error casting public key to ECDSA")
-	}
-
-	fromAddress := crypto.PubkeyToAddress(*publicKeyECDSA)
-	nonce, err := client.PendingNonceAt(ctx, fromAddress)
-	if err != nil {
-		return err
-	}
-
-	gasLimit := uint64(21000)
-	gasPrice, err := client.SuggestGasPrice(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	tx := types.NewTransaction(nonce, to, amount, gasLimit, gasPrice, nil)
-
-	chainID := big.NewInt(1337)
-	signedTx, err := types.SignTx(tx, types.NewEIP155Signer(chainID), fromPrivKey)
-	if err != nil {
-		return err
-	}
-
-	return client.SendTransaction(ctx, signedTx)
 }

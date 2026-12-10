@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
-	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream"
@@ -182,13 +181,13 @@ func openExchangeRuntime(
 		return nil, nil, err
 	}
 	runtime := &exchangeRuntime{
-		journal:           journal,
-		outboxes:          make(map[string]*outbox.Outbox, routes.Count),
-		snapshots:         make(map[Market]*snapshotstore.Store),
-		marketData:        marketdata.NewAggregator(marketdata.Options{}),
-		settledTrades:     newTradeSettlementCache(65_536),
-		asyncClearing:     envBoolOrDefault("EXCHANGE_ASYNC_ACCOUNT_CLEARING", false),
-		unifiedCommandWAL: envBoolOrDefault("EXCHANGE_UNIFIED_COMMAND_WAL", false),
+		journal:    journal,
+		outboxes:   make(map[string]*outbox.Outbox, routes.Count),
+		snapshots:  make(map[Market]*snapshotstore.Store),
+		marketData: marketdata.NewAggregator(marketdata.Options{}),
+	}
+	if privateData != nil {
+		runtime.tradeProjection = newTradeProjectionTracker(65_536)
 	}
 	cleanup := true
 	defer func() {
@@ -210,103 +209,75 @@ func openExchangeRuntime(
 		}
 		books[market] = book
 	}
-	var unifiedApplier *unifiedAccountApplier
-	if runtime.unifiedCommandWAL {
-		unifiedApplier, err = newUnifiedAccountApplier(accounts, books)
-		if err != nil {
-			return nil, nil, err
-		}
+	var publishBalance func(account.BalanceSnapshot)
+	var waitTradeProjection func(context.Context, engine.Event) error
+	if privateData != nil {
+		publishBalance = privateData.PublishBalance
 	}
-
-	shadowEnabled, shadowPath, err := shadowSnapshotConfig(dataDir)
+	if runtime.tradeProjection != nil {
+		waitTradeProjection = runtime.tradeProjection.Wait
+	}
+	unifiedApplier, err := newUnifiedAccountApplier(
+		accounts,
+		books,
+		publishBalance,
+		waitTradeProjection,
+	)
 	if err != nil {
 		return nil, nil, err
 	}
-	if runtime.unifiedCommandWAL && shadowEnabled {
-		return nil, nil, errors.New(
-			"gateway: EXCHANGE_UNIFIED_COMMAND_WAL is incompatible with shadow snapshots",
-		)
+
+	shadowEnabled, _, err := shadowSnapshotConfig(dataDir)
+	if err != nil {
+		return nil, nil, err
 	}
-	initialIndexes := make(map[string]uint64, len(markets))
-	recoveredFromShadow := false
 	if shadowEnabled {
-		if _, err := os.Stat(shadowPath); err == nil {
-			initialIndexes, err = restoreBundleIntoBooks(
-				ctx,
-				journal,
-				shadowPath,
-				books,
-				orderIDs,
-			)
-			if err != nil {
-				return nil, nil, fmt.Errorf("gateway: restore shadow bundle: %w", err)
-			}
-			recoveredFromShadow = true
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, fmt.Errorf("gateway: inspect shadow bundle: %w", err)
-		}
-	}
-	if !recoveredFromShadow {
-		initialIndexes, err = recoverShardedBooks(
-			ctx,
-			journal,
-			routes,
-			markets,
-			books,
-			orderIDs,
-			unifiedApplier,
+		return nil, nil, errors.New(
+			"gateway: shadow snapshots are retired under unified account WAL",
 		)
-		if err != nil {
-			return nil, nil, err
-		}
 	}
-	if runtime.unifiedCommandWAL {
-		if err := accounts.CaptureSnapshot(ctx); err != nil {
-			return nil, nil, fmt.Errorf(
-				"gateway: checkpoint unified account recovery: %w",
-				err,
-			)
-		}
+	initialIndexes, err := recoverShardedBooks(
+		ctx,
+		journal,
+		routes,
+		markets,
+		books,
+		orderIDs,
+		unifiedApplier,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	manager, ok := accounts.UnifiedTransactions()
+	if !ok {
+		return nil, nil, errors.New(
+			"gateway: unified command WAL requires an account state store",
+		)
+	}
+	if err := manager.SealBootstrap(); err != nil {
+		return nil, nil, fmt.Errorf("gateway: seal account bootstrap: %w", err)
+	}
+	if err := accounts.CaptureSnapshot(ctx); err != nil {
+		return nil, nil, fmt.Errorf(
+			"gateway: checkpoint unified account recovery: %w",
+			err,
+		)
 	}
 
 	options, err := sequencerOptionsFromEnv(initialIndexes)
 	if err != nil {
 		return nil, nil, err
 	}
-	if runtime.unifiedCommandWAL {
-		options.TransactionApplier = unifiedApplier
-	}
+	options.TransactionApplier = unifiedApplier
 	marketSequencer, err := sequencer.New(journal, bookMapByName(books), options)
 	if err != nil {
 		return nil, nil, err
 	}
 	runtime.sequencer = marketSequencer
-	if runtime.unifiedCommandWAL {
-		if err := configureUnifiedAccountMutations(accounts, marketSequencer); err != nil {
-			return nil, nil, err
-		}
-	}
-
-	if shadowEnabled && !recoveredFromShadow {
-		shadow, trigger, err := buildShadowSnapshotter(
-			dataDir,
-			journal,
-			books,
-			orderIDs,
-			marketSequencer,
-		)
-		if err != nil {
-			return nil, nil, err
-		}
-		runtime.shadow = shadow
-		runtime.shadowPath = shadowPath
-		runtime.shadowCh = trigger
-	}
-
-	persistNonTerminal, err := outboxPersistNonTerminalFromEnv()
-	if err != nil {
+	if err := configureUnifiedAccountMutations(accounts, marketSequencer); err != nil {
 		return nil, nil, err
 	}
+
 	for shardID := 0; shardID < routes.Count; shardID++ {
 		if !shardHasMarkets(shardID, markets, routes) {
 			continue
@@ -320,11 +291,9 @@ func openExchangeRuntime(
 			routes,
 			marketSequencer,
 			orderIDs,
-			accounts,
 			tradePublisher,
 			privateData,
 			dataDir,
-			persistNonTerminal,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -336,47 +305,28 @@ func openExchangeRuntime(
 	if err != nil {
 		return nil, nil, err
 	}
-	switch {
-	case runtime.shadow != nil:
-		runtime.wg.Add(2)
-		go func() {
-			defer runtime.wg.Done()
-			runShadowTrigger(ctx, interval, runtime.shadowCh)
-		}()
-		go func() {
-			defer runtime.wg.Done()
-			if err := runtime.shadow.Run(ctx, runtime.shadowPath, runtime.shadowCh); err != nil &&
-				!errors.Is(err, context.Canceled) {
-				logrus.WithError(err).Error("shadow snapshotter stopped")
-			}
-		}()
-	default:
-		runtime.shardedSnapshot = &shardedSnapshotter{
-			journal:   journal,
-			sequencer: marketSequencer,
-			shards:    runtime.shards,
-			dataDir:   dataDir,
-			interval:  interval,
-			orderIDs:  orderIDs,
-			accounts:  accounts,
-		}
-		runtime.wg.Add(1)
-		go func() {
-			defer runtime.wg.Done()
-			runtime.shardedSnapshot.Run(ctx)
-		}()
+	runtime.shardedSnapshot = &shardedSnapshotter{
+		journal:   journal,
+		sequencer: marketSequencer,
+		shards:    runtime.shards,
+		dataDir:   dataDir,
+		interval:  interval,
+		orderIDs:  orderIDs,
+		accounts:  accounts,
 	}
+	runtime.wg.Add(1)
+	go func() {
+		defer runtime.wg.Done()
+		runtime.shardedSnapshot.Run(ctx)
+	}()
 
 	cleanup = false
 	logrus.WithFields(logrus.Fields{
-		"markets":              len(markets),
-		"persistence_shards":   routes.Count,
-		"strategy":             routes.Meta.Strategy,
-		"async_clearing":       runtime.asyncClearing,
-		"persist_non_terminal": persistNonTerminal,
-		"kafka_enabled":        tradePublisher != nil,
-		"shadow_snapshot":      runtime.shadow != nil,
-		"unified_command_wal":  runtime.unifiedCommandWAL,
+		"markets":            len(markets),
+		"persistence_shards": routes.Count,
+		"strategy":           routes.Meta.Strategy,
+		"kafka_enabled":      tradePublisher != nil,
+		"unified_account":    true,
 	}).Info("sharded full persistence enabled")
 	return books, runtime, nil
 }
@@ -390,11 +340,9 @@ func startPersistenceShard(
 	routes shardconfig.Routes,
 	marketSequencer *sequencer.Sequencer,
 	orderIDs *engine.OrderIDSequencer,
-	accounts *account.Service,
 	publisher kafka.EventPublisher,
 	privateData *privatedata.Hub,
 	dataDir string,
-	persistNonTerminal bool,
 ) (*shardRuntime, error) {
 	scope := shardconfig.Scope(id)
 	shard := &shardRuntime{
@@ -450,7 +398,6 @@ func startPersistenceShard(
 	if privateData != nil {
 		privateDataQueue = eventstream.New[engine.Event](shardDownstreamCapacity)
 	}
-	projectionTracker := newTradeProjectionTracker(65_536)
 	router, err := eventrouter.NewShard(
 		scope,
 		shard.ingress,
@@ -485,8 +432,6 @@ func startPersistenceShard(
 			scope,
 			outboxQueue,
 			shardOutbox,
-			persistNonTerminal,
-			runtime.unifiedCommandWAL,
 		)
 	}()
 
@@ -496,32 +441,12 @@ func startPersistenceShard(
 		runtime.wg.Add(1)
 		go func() {
 			defer runtime.wg.Done()
-			runTrackedPrivateDataConsumer(ctx, privateDataQueue, projector, projectionTracker)
-		}()
-	}
-
-	if !runtime.unifiedCommandWAL {
-		clearingOptions := clearing.Options{
-			AlreadySettled:  runtime.settledTrades.contains,
-			OnTradeSettled:  runtime.settledTrades.mark,
-			OrderStatesOnly: !runtime.asyncClearing,
-		}
-		clearingOptions.BatchSize, err = clearingBatchSizeFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		if privateData != nil {
-			clearingOptions.OnBalanceChanged = privateData.PublishBalance
-			clearingOptions.WaitTradeProjection = projectionTracker.Wait
-		}
-		consumer, err := clearing.NewConsumer(accounts, clearingOptions)
-		if err != nil {
-			return nil, err
-		}
-		runtime.wg.Add(1)
-		go func() {
-			defer runtime.wg.Done()
-			runClearingConsumer(ctx, Market(scope), consumer, shardOutbox)
+			runTrackedPrivateDataConsumer(
+				ctx,
+				privateDataQueue,
+				projector,
+				runtime.tradeProjection,
+			)
 		}()
 	}
 
@@ -532,7 +457,7 @@ func startPersistenceShard(
 			publisher,
 			kafka.DispatcherOptions{
 				CursorName:       "kafka-trade-events-" + scope,
-				AckSourceThrough: runtime.unifiedCommandWAL,
+				AckSourceThrough: true,
 			},
 		)
 		if err != nil {
@@ -868,77 +793,6 @@ func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, erro
 	return options, nil
 }
 
-func clearingBatchSizeFromEnv() (int, error) {
-	value := strings.TrimSpace(os.Getenv("EXCHANGE_CLEARING_BATCH_SIZE"))
-	if value == "" {
-		return 1_024, nil
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed <= 0 {
-		return 0, fmt.Errorf("gateway: invalid EXCHANGE_CLEARING_BATCH_SIZE")
-	}
-	return parsed, nil
-}
-
-func buildShadowSnapshotter(
-	dataDir string,
-	journal *command.Journal,
-	books map[Market]*engine.Orderbook,
-	orderIDs *engine.OrderIDSequencer,
-	marketSequencer *sequencer.Sequencer,
-) (*snapshotstore.ShadowSnapshotter, chan struct{}, error) {
-	lastIndex, err := journal.LastIndex()
-	if err != nil {
-		return nil, nil, err
-	}
-	shadowBooks := make(map[string]*engine.Orderbook, len(books))
-	for market, book := range books {
-		shadowBook := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
-			KeepTrades:   false,
-			SingleWriter: true,
-		})
-		if err := shadowBook.SetMarketRules(book.MarketRules()); err != nil {
-			return nil, nil, err
-		}
-		if err := shadowBook.RestoreValidated(book.Snapshot()); err != nil {
-			return nil, nil, err
-		}
-		shadowBooks[string(market)] = shadowBook
-	}
-	startIndex := lastIndex + 1
-	if startIndex == 0 {
-		startIndex = 1
-	}
-	shadow, err := snapshotstore.NewShadowSnapshotter(snapshotstore.ShadowOptions{
-		WALDir:            filepath.Join(dataDir, "wal", "commands"),
-		Books:             shadowBooks,
-		StartIndex:        startIndex,
-		InitialMaxOrderID: orderIDs.HighWatermark(),
-		DurableIndex:      journal.DurableIndex,
-		BaseIndex:         journal.BaseIndex,
-		StreamOptions: snapshotstore.StreamOptions{
-			BufferSize: 256 << 10,
-			ChunkSize:  256 << 10,
-			Validated:  true,
-		},
-		OnApplyError: func(index uint64, cmd command.Command, applyErr error) error {
-			logrus.WithError(applyErr).WithFields(logrus.Fields{
-				"market":   cmd.Market,
-				"walIndex": index,
-				"orderID":  cmd.OrderID,
-			}).Warn("shadow deterministic command rejection")
-			return nil
-		},
-		OnPublished: func(index uint64, _ string) error {
-			return journal.TruncateBefore(index + 1)
-		},
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return shadow, make(chan struct{}, 1), nil
-}
-
 func (s *shardedSnapshotter) Run(ctx context.Context) {
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
@@ -1051,19 +905,4 @@ func shardSnapshotPath(dataDir string, shardID int) string {
 		shardconfig.Scope(shardID),
 		"exchange.bundle",
 	)
-}
-
-func outboxPersistNonTerminalFromEnv() (bool, error) {
-	value := strings.TrimSpace(os.Getenv("EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS"))
-	if value == "" {
-		return false, nil
-	}
-	enabled, err := strconv.ParseBool(value)
-	if err != nil {
-		return false, fmt.Errorf(
-			"gateway: invalid EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS: %w",
-			err,
-		)
-	}
-	return enabled, nil
 }

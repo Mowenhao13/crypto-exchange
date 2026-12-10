@@ -56,35 +56,29 @@ func main() {
 			logrus.WithError(err).Error("account batch store shutdown failed")
 		}
 	}()
-	var accountBackend account.Store = accountStore
-	if accountdurable.EnabledFromEnv() {
-		config, err := accountdurable.ConfigFromEnv(
-			accountStore,
-			filepath.Join(exchangeDataDir(), "account"),
-		)
-		if err != nil {
-			log.Fatalf("load durable account config: %v", err)
-		}
-		durableStore, err := accountdurable.Open(config)
-		if err != nil {
-			log.Fatalf("open durable account store: %v", err)
-		}
-		accountBackend = durableStore
-		defer func() {
-			if err := durableStore.Close(); err != nil {
-				logrus.WithError(err).Error("durable account store shutdown failed")
-			}
-		}()
-		logrus.WithFields(logrus.Fields{
-			"directory":                  config.Directory,
-			"queue_depth":                config.QueueDepth,
-			"max_batch_size":             config.MaxBatchSize,
-			"snapshot_interval":          config.SnapshotInterval.String(),
-			"history_limit":              config.HistoryLimit,
-			"max_projection_lag":         config.MaxProjectionLag,
-			"projection_cursor_interval": config.ProjectionCursorInterval.String(),
-		}).Info("durable in-memory account state enabled")
+	config, err := accountdurable.ConfigFromEnv(
+		accountStore,
+		filepath.Join(exchangeDataDir(), "account"),
+	)
+	if err != nil {
+		log.Fatalf("load durable account config: %v", err)
 	}
+	durableStore, err := accountdurable.Open(config)
+	if err != nil {
+		log.Fatalf("open durable account store: %v", err)
+	}
+	accountBackend := account.Store(durableStore)
+	defer func() {
+		if err := durableStore.Close(); err != nil {
+			logrus.WithError(err).Error("durable account store shutdown failed")
+		}
+	}()
+	logrus.WithFields(logrus.Fields{
+		"directory":                   config.Directory,
+		"snapshot_interval":           config.SnapshotInterval.String(),
+		"history_limit":               config.HistoryLimit,
+		"balance_projection_interval": config.BalanceProjectionInterval.String(),
+	}).Info("snapshot-backed unified account state enabled")
 	accounts := account.NewService(accountBackend)
 	logrus.WithFields(logrus.Fields{
 		"queue_depth":         accountBatchOptions.QueueDepth,

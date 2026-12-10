@@ -430,28 +430,28 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 	}
 	accountDurableIndex, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.account.durable.index",
-		metric.WithDescription("Latest fdatasync-durable account operation index."),
+		metric.WithDescription("Deprecated alias of the unified account command index."),
 	)
 	if err != nil {
 		return err
 	}
 	accountProjectionIndex, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.account.projection.index",
-		metric.WithDescription("Latest account operation applied to MySQL projection."),
+		metric.WithDescription("Latest unified command index applied to compact balance projection."),
 	)
 	if err != nil {
 		return err
 	}
 	accountProjectionLag, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.account.projection.lag",
-		metric.WithDescription("Account WAL records not yet applied to MySQL projection."),
+		metric.WithDescription("Unified command indexes not yet reflected in compact balance projection."),
 	)
 	if err != nil {
 		return err
 	}
 	accountSnapshotIndex, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.account.snapshot.index",
-		metric.WithDescription("Latest durable account snapshot index."),
+		metric.WithDescription("Latest unified command index captured by an account snapshot."),
 	)
 	if err != nil {
 		return err

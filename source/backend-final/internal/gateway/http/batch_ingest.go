@@ -2,25 +2,20 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
-	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
-	"github.com/sirupsen/logrus"
 )
 
 type preparedBatchCommand struct {
 	command      command.Command
 	plan         orderReservationPlan
 	hasPlan      bool
-	reserved     bool
 	preflightErr error
 }
 
@@ -107,13 +102,8 @@ func (ex *Exchange) AppendBatch(
 	})
 
 	ex.ensureBatchAccounts(ctx, prepared)
-	unified := ex.runtime != nil && ex.runtime.unifiedCommandWAL
-	if !unified {
-		ex.reserveBatchFunds(ctx, prepared)
-	}
 
 	results := make([]ingest.AppendResult, len(prepared))
-	commands := make([]command.Command, 0, len(prepared))
 	transactions := make([]command.Transaction, 0, len(prepared))
 	submitIndexes := make([]int, 0, len(prepared))
 	createdAt := time.Now().UnixMilli()
@@ -123,9 +113,8 @@ func (ex *Exchange) AppendBatch(
 			results[i].Err = entry.preflightErr
 			continue
 		}
-		commands = append(commands, entry.command)
 		transaction := command.Transaction{Command: entry.command}
-		if unified && entry.hasPlan && entry.plan.amount > 0 {
+		if entry.hasPlan && entry.plan.amount > 0 {
 			transaction.Reservation = &command.ReservationEffect{
 				ReservationID: entry.plan.reservationID,
 				UserID:        entry.plan.userID,
@@ -137,69 +126,32 @@ func (ex *Exchange) AppendBatch(
 		transactions = append(transactions, transaction)
 		submitIndexes = append(submitIndexes, i)
 	}
-	if len(commands) == 0 {
+	if len(transactions) == 0 {
 		return results, nil
 	}
 
-	var batchResults []sequencer.BatchResult
-	var submitErr error
-	if unified {
-		batchResults, submitErr = ex.runtime.sequencer.SubmitTransactions(ctx, transactions)
-	} else {
-		batchResults, submitErr = ex.runtime.sequencer.SubmitBatch(ctx, commands)
-	}
+	batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(ctx, transactions)
 	if submitErr != nil {
 		for _, index := range submitIndexes {
 			results[index].Err = submitErr
-			ex.releasePreparedReservation(context.Background(), &prepared[index])
 		}
 		return results, nil
 	}
 	successful := make([]int, 0, len(submitIndexes))
 	sequencerResults := make(map[int]sequencer.Result, len(submitIndexes))
-	releaseIndexes := make([]int, 0, len(submitIndexes))
-	releaseIDs := make([]string, 0, len(submitIndexes))
 	for i, index := range submitIndexes {
 		if i >= len(batchResults) {
 			results[index].Err = fmt.Errorf("gateway: missing batch sequencer result")
-			ex.releasePreparedReservation(context.Background(), &prepared[index])
 			continue
 		}
 		result := batchResults[i]
 		results[index].Index = result.Result.Index
 		if result.Err != nil {
 			results[index].Err = result.Err
-			ex.releasePreparedReservation(context.Background(), &prepared[index])
 			continue
 		}
 		successful = append(successful, index)
 		sequencerResults[index] = result.Result
-		if ex.runtime != nil && (ex.runtime.asyncClearing || ex.runtime.unifiedCommandWAL) {
-			continue
-		}
-		switch prepared[index].command.Kind {
-		case command.KindCancel:
-			releaseIndexes = append(releaseIndexes, index)
-			releaseIDs = append(
-				releaseIDs,
-				orderReservationID(prepared[index].command.OrderID),
-			)
-		case command.KindPlaceMarket:
-			releaseIndexes = append(releaseIndexes, index)
-			releaseIDs = append(releaseIDs, prepared[index].plan.reservationID)
-		}
-	}
-
-	releaseErrors := make(map[int]error, len(releaseIndexes))
-	if len(releaseIDs) > 0 {
-		_, errs := ex.accounts.ReleaseReservations(ctx, releaseIDs)
-		for i, index := range releaseIndexes {
-			if i < len(errs) {
-				releaseErrors[index] = errs[i]
-			} else {
-				releaseErrors[index] = fmt.Errorf("gateway: missing batch release result")
-			}
-		}
 	}
 
 	tradesByMarket := make(map[Market][]engine.TradeEvent)
@@ -207,22 +159,10 @@ func (ex *Exchange) AppendBatch(
 	for _, index := range successful {
 		entry := &prepared[index]
 		result := sequencerResults[index]
-		releaseErr := releaseErrors[index]
-		if isBenignReservationReleaseError(releaseErr) {
-			releaseErr = nil
-		}
 		switch entry.command.Kind {
 		case command.KindCancel:
 			ex.removeUserOrderReference(entry.command.OrderID, entry.command.UserID)
-			results[index].Err = releaseErr
 		case command.KindPlaceMarket:
-			if releaseErr == nil {
-				entry.reserved = false
-			}
-			if releaseErr != nil {
-				results[index].Err = releaseErr
-				continue
-			}
 			if len(result.Trades) > 0 {
 				market := Market(entry.command.Market)
 				tradesByMarket[market] = append(tradesByMarket[market], result.Trades...)
@@ -251,11 +191,6 @@ func (ex *Exchange) AppendBatch(
 		}
 	}
 	return results, nil
-}
-
-func isBenignReservationReleaseError(err error) bool {
-	return errors.Is(err, account.ErrReservationNotFound) ||
-		errors.Is(err, account.ErrOperationNotFound)
 }
 
 func (ex *Exchange) resolveBatchOrderOwners(prepared []preparedBatchCommand) {
@@ -375,74 +310,6 @@ func (ex *Exchange) rememberEnsuredAssetsLocked(userID int64, currencies []strin
 	}
 	for _, currency := range currencies {
 		ensured[currency] = struct{}{}
-	}
-}
-
-func (ex *Exchange) reserveBatchFunds(
-	ctx context.Context,
-	prepared []preparedBatchCommand,
-) {
-	reservations := make([]account.ReservationRequest, 0, len(prepared))
-	indexes := make([]int, 0, len(prepared))
-	for i := range prepared {
-		entry := &prepared[i]
-		if entry.preflightErr != nil || !entry.hasPlan || entry.plan.amount == 0 {
-			continue
-		}
-		reservations = append(reservations, account.ReservationRequest{
-			ReservationID: entry.plan.reservationID,
-			UserID:        entry.plan.userID,
-			Currency:      entry.plan.currency,
-			Amount:        entry.plan.amount,
-		})
-		indexes = append(indexes, i)
-	}
-	if len(reservations) == 0 {
-		return
-	}
-	reservationResults := ex.accounts.ReserveBatch(ctx, reservations)
-	var overloadErr error
-	for i, index := range indexes {
-		if i < len(reservationResults) && reservationResults[i] != nil {
-			prepared[index].preflightErr = reservationResults[i]
-			if errors.Is(reservationResults[i], accountdurable.ErrProjectionOverloaded) {
-				overloadErr = accountdurable.ErrProjectionOverloaded
-			}
-			continue
-		}
-		prepared[index].reserved = true
-	}
-	if overloadErr == nil {
-		return
-	}
-	releaseIDs := make([]string, 0, len(prepared))
-	for i := range prepared {
-		if prepared[i].reserved {
-			releaseIDs = append(releaseIDs, prepared[i].plan.reservationID)
-		}
-	}
-	if len(releaseIDs) > 0 {
-		_, _ = ex.accounts.ReleaseReservations(context.Background(), releaseIDs)
-	}
-	for i := range prepared {
-		prepared[i].reserved = false
-		prepared[i].preflightErr = overloadErr
-	}
-}
-
-func (ex *Exchange) releasePreparedReservation(
-	ctx context.Context,
-	prepared *preparedBatchCommand,
-) {
-	if prepared == nil || !prepared.reserved {
-		return
-	}
-	prepared.reserved = false
-	_, err := ex.accounts.ReleaseReservation(ctx, prepared.plan.reservationID)
-	if err != nil && !isBenignReservationReleaseError(err) {
-		logrus.WithError(err).
-			WithField("reservationID", prepared.plan.reservationID).
-			Error("failed to release rejected batch reservation")
 	}
 }
 

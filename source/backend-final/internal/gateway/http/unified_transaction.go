@@ -15,13 +15,17 @@ import (
 )
 
 type unifiedAccountApplier struct {
-	accounts *account.Service
-	books    map[Market]*engine.Orderbook
+	accounts            *account.Service
+	books               map[Market]*engine.Orderbook
+	publishBalance      func(account.BalanceSnapshot)
+	waitTradeProjection func(context.Context, engine.Event) error
 }
 
 func newUnifiedAccountApplier(
 	accounts *account.Service,
 	books map[Market]*engine.Orderbook,
+	publishBalance func(account.BalanceSnapshot),
+	waitTradeProjection func(context.Context, engine.Event) error,
 ) (*unifiedAccountApplier, error) {
 	if accounts == nil {
 		return nil, errors.New("gateway: unified command WAL requires accounts")
@@ -29,7 +33,12 @@ func newUnifiedAccountApplier(
 	if _, ok := accounts.UnifiedTransactions(); !ok {
 		return nil, errors.New("gateway: account store does not support unified transactions")
 	}
-	return &unifiedAccountApplier{accounts: accounts, books: books}, nil
+	return &unifiedAccountApplier{
+		accounts:            accounts,
+		books:               books,
+		publishBalance:      publishBalance,
+		waitTradeProjection: waitTradeProjection,
+	}, nil
 }
 
 func (a *unifiedAccountApplier) Prepare(
@@ -104,15 +113,23 @@ func (a *unifiedAccountApplier) Finalize(
 ) error {
 	manager, _ := a.accounts.UnifiedTransactions()
 	if command.IsAccountOnlyTransaction(tx) {
+		mutations, err := decodeUnifiedAccountEffects(tx.AccountEffects)
+		if err != nil {
+			manager.AbortUnifiedTransaction()
+			return err
+		}
 		if err := manager.FinishUnifiedTransaction(commandIndex); err != nil {
 			return fmt.Errorf("gateway: finish unified account transaction: %w", err)
 		}
+		a.publishBalances(ctx, tx, mutations, nil, nil)
 		return nil
 	}
 	cmd := tx.Command
 	mutations := make([]account.Mutation, 0, 2)
+	var settlements []account.TradeSettlement
 	if len(trades) > 0 {
-		settlements, err := clearing.BuildTradeSettlements(
+		var err error
+		settlements, err = clearing.BuildTradeSettlements(
 			cmd.Market,
 			cmd.QtyScale,
 			cmd.QuoteScale,
@@ -150,7 +167,74 @@ func (a *unifiedAccountApplier) Finalize(
 	if err := manager.FinishUnifiedTransaction(commandIndex); err != nil {
 		return fmt.Errorf("gateway: finish unified account transaction: %w", err)
 	}
+	a.publishBalances(ctx, tx, mutations, settlements, trades)
 	return nil
+}
+
+type balanceKey struct {
+	userID   int64
+	currency string
+}
+
+func (a *unifiedAccountApplier) publishBalances(
+	ctx context.Context,
+	tx command.Transaction,
+	mutations []account.Mutation,
+	settlements []account.TradeSettlement,
+	trades []engine.TradeEvent,
+) {
+	if a.publishBalance == nil {
+		return
+	}
+	if a.waitTradeProjection != nil {
+		for _, trade := range trades {
+			_ = a.waitTradeProjection(ctx, engine.Event{
+				Kind:  engine.EventKindTrade,
+				Trade: trade,
+			})
+		}
+	}
+	keys := make(map[balanceKey]struct{})
+	if tx.Reservation != nil {
+		keys[balanceKey{
+			userID:   tx.Reservation.UserID,
+			currency: tx.Reservation.Currency,
+		}] = struct{}{}
+	}
+	for _, mutation := range mutations {
+		switch mutation.Kind {
+		case account.MutationEnsureAccount, account.MutationCreditDeposit, account.MutationReserve:
+			keys[balanceKey{userID: mutation.UserID, currency: mutation.Currency}] = struct{}{}
+		case account.MutationEnsureAccounts:
+			for _, currency := range mutation.Currencies {
+				keys[balanceKey{userID: mutation.UserID, currency: currency}] = struct{}{}
+			}
+		}
+	}
+	for _, settlement := range settlements {
+		keys[balanceKey{
+			userID:   settlement.BuyerUserID,
+			currency: settlement.QuoteCurrency,
+		}] = struct{}{}
+		keys[balanceKey{
+			userID:   settlement.BuyerUserID,
+			currency: settlement.BaseCurrency,
+		}] = struct{}{}
+		keys[balanceKey{
+			userID:   settlement.SellerUserID,
+			currency: settlement.BaseCurrency,
+		}] = struct{}{}
+		keys[balanceKey{
+			userID:   settlement.SellerUserID,
+			currency: settlement.QuoteCurrency,
+		}] = struct{}{}
+	}
+	for key := range keys {
+		balance, err := a.accounts.Balance(ctx, key.userID, key.currency)
+		if err == nil {
+			a.publishBalance(balance)
+		}
+	}
 }
 
 func decodeUnifiedAccountEffects(payload []byte) ([]account.Mutation, error) {

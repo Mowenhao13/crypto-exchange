@@ -247,8 +247,7 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	}
 }
 
-func TestAsyncClearingEventuallySettlesMatchedOrders(t *testing.T) {
-	t.Setenv("EXCHANGE_ASYNC_ACCOUNT_CLEARING", "true")
+func TestUnifiedSettlementMatchesAndUpdatesBalances(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
 	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))

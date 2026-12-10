@@ -97,6 +97,7 @@ type BatchMutationApplier interface {
 // directly to deterministic in-memory state. Begin/Finish bracket one command
 // so snapshots cannot capture a partially applied transition.
 type UnifiedTransactionManager interface {
+	SealBootstrap() error
 	BeginUnifiedTransaction(commandIndex uint64) error
 	ApplyUnifiedMutations(ctx context.Context, mutations []Mutation) []error
 	FinishUnifiedTransaction(commandIndex uint64) error

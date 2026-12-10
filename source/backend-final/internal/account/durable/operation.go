@@ -67,31 +67,6 @@ func (op operation) applyMemory(
 	return op.apply(ctx, store)
 }
 
-func (op operation) applyProjection(ctx context.Context, store account.Store) error {
-	value, err := op.apply(ctx, store)
-	if err != nil {
-		if account.IsDomainError(err) {
-			return nil
-		}
-		return err
-	}
-	switch result := value.(type) {
-	case batchErrors:
-		for _, requestErr := range result {
-			if requestErr != nil && !account.IsDomainError(requestErr) {
-				return requestErr
-			}
-		}
-	case releaseBatchResult:
-		for _, requestErr := range result.Errors {
-			if requestErr != nil && !account.IsDomainError(requestErr) {
-				return requestErr
-			}
-		}
-	}
-	return nil
-}
-
 func (op operation) apply(ctx context.Context, store account.Store) (any, error) {
 	switch op.Kind {
 	case operationEnsureAccount:

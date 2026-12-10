@@ -117,36 +117,37 @@ func TestPrivateWebSocketStreamsOrdersTradesAndBalances(t *testing.T) {
 		t.Fatalf("place bid status: got %d body %s", response.Code, response.Body.String())
 	}
 
-	sellerTrade := readPrivateMessageUntil(t, sellerConnection, func(message privatedata.Message) bool {
-		return message.Type == privatedata.MessageTypeTrade
-	})
-	buyerTrade := readPrivateMessageUntil(t, buyerConnection, func(message privatedata.Message) bool {
-		return message.Type == privatedata.MessageTypeTrade
-	})
-	if sellerTrade.Trade.Side != "sell" || sellerTrade.Trade.LiquidityRole != "maker" {
-		t.Fatalf("unexpected seller trade: %+v", sellerTrade.Trade)
+	sellerTrade, sellerBalance := readTradeAndBalance(
+		t,
+		sellerConnection,
+		"sell",
+		"maker",
+		assetUSDT,
+	)
+	buyerTrade, buyerBalance := readTradeAndBalance(
+		t,
+		buyerConnection,
+		"buy",
+		"taker",
+		assetETH,
+	)
+	if sellerTrade.Side != "sell" || sellerTrade.LiquidityRole != "maker" {
+		t.Fatalf("unexpected seller trade: %+v", sellerTrade)
 	}
-	if buyerTrade.Trade.Side != "buy" || buyerTrade.Trade.LiquidityRole != "taker" {
-		t.Fatalf("unexpected buyer trade: %+v", buyerTrade.Trade)
+	if buyerTrade.Side != "buy" || buyerTrade.LiquidityRole != "taker" {
+		t.Fatalf("unexpected buyer trade: %+v", buyerTrade)
 	}
-	if sellerTrade.Trade.TradeID == "" || sellerTrade.Trade.TradeID != buyerTrade.Trade.TradeID {
+	if sellerTrade.TradeID == "" || sellerTrade.TradeID != buyerTrade.TradeID {
 		t.Fatalf(
 			"trade IDs differ: seller=%q buyer=%q",
-			sellerTrade.Trade.TradeID,
-			buyerTrade.Trade.TradeID,
+			sellerTrade.TradeID,
+			buyerTrade.TradeID,
 		)
 	}
 
-	readPrivateMessageUntil(t, sellerConnection, func(message privatedata.Message) bool {
-		return message.Type == privatedata.MessageTypeBalance &&
-			message.Balance != nil &&
-			message.Balance.Currency == assetUSDT
-	})
-	readPrivateMessageUntil(t, buyerConnection, func(message privatedata.Message) bool {
-		return message.Type == privatedata.MessageTypeBalance &&
-			message.Balance != nil &&
-			message.Balance.Currency == assetETH
-	})
+	if sellerBalance.Currency != assetUSDT || buyerBalance.Currency != assetETH {
+		t.Fatalf("unexpected balance updates: seller=%+v buyer=%+v", sellerBalance, buyerBalance)
+	}
 }
 
 func TestPrivateWebSocketStreamsWithdrawalStatusAndBalance(t *testing.T) {
@@ -277,6 +278,41 @@ func readPrivateMessageUntil(
 			return message
 		}
 	}
+}
+
+func readTradeAndBalance(
+	t *testing.T,
+	connection *websocket.Conn,
+	side string,
+	liquidityRole string,
+	balanceCurrency string,
+) (privatedata.TradeUpdate, privatedata.BalanceUpdate) {
+	t.Helper()
+	_ = connection.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var (
+		trade   *privatedata.TradeUpdate
+		balance *privatedata.BalanceUpdate
+	)
+	for trade == nil || balance == nil {
+		var message privatedata.Message
+		if err := connection.ReadJSON(&message); err != nil {
+			t.Fatalf("read private message: %v", err)
+		}
+		switch {
+		case message.Type == privatedata.MessageTypeTrade &&
+			message.Trade != nil &&
+			message.Trade.Side == side &&
+			message.Trade.LiquidityRole == liquidityRole:
+			update := *message.Trade
+			trade = &update
+		case message.Type == privatedata.MessageTypeBalance &&
+			message.Balance != nil &&
+			message.Balance.Currency == balanceCurrency:
+			update := *message.Balance
+			balance = &update
+		}
+	}
+	return *trade, *balance
 }
 
 func postJSONWithToken(

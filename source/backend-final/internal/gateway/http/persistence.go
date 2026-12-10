@@ -13,9 +13,7 @@ import (
 	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
-	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
-	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketmodel"
@@ -31,448 +29,24 @@ import (
 )
 
 const (
-	eventQueueCapacity           = 4_096
-	downstreamEventQueueCapacity = 4_096
-	defaultOrderPoolCapacity     = 65_536
-	defaultSnapshotPeriod        = time.Hour
+	defaultOrderPoolCapacity = 65_536
+	defaultSnapshotPeriod    = time.Hour
 )
 
 type exchangeRuntime struct {
-	journal           *command.Journal
-	sequencer         *sequencer.Sequencer
-	ingest            *ingest.Server
-	outboxes          map[string]*outbox.Outbox
-	snapshots         map[Market]*snapshotstore.Store
-	dispatchers       []*kafka.Dispatcher
-	shards            []*shardRuntime
-	shardedSnapshot   *shardedSnapshotter
-	marketData        *marketdata.Aggregator
-	shadow            *snapshotstore.ShadowSnapshotter
-	shadowPath        string
-	shadowCh          chan struct{}
-	shadowExternal    bool
-	settledTrades     *tradeSettlementCache
-	asyncClearing     bool
-	unifiedCommandWAL bool
+	journal         *command.Journal
+	sequencer       *sequencer.Sequencer
+	ingest          *ingest.Server
+	outboxes        map[string]*outbox.Outbox
+	snapshots       map[Market]*snapshotstore.Store
+	dispatchers     []*kafka.Dispatcher
+	shards          []*shardRuntime
+	shardedSnapshot *shardedSnapshotter
+	marketData      *marketdata.Aggregator
+	tradeProjection *tradeProjectionTracker
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
-}
-
-type tradeSettlementCache struct {
-	mu    sync.RWMutex
-	refs  map[string]struct{}
-	order []string
-	next  int
-}
-
-func newTradeSettlementCache(capacity int) *tradeSettlementCache {
-	if capacity <= 0 {
-		capacity = 65_536
-	}
-	return &tradeSettlementCache{
-		refs:  make(map[string]struct{}, capacity),
-		order: make([]string, 0, capacity),
-	}
-}
-
-func (c *tradeSettlementCache) mark(reference string) {
-	if c == nil || reference == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, exists := c.refs[reference]; exists {
-		return
-	}
-	if len(c.order) < cap(c.order) {
-		c.order = append(c.order, reference)
-		c.refs[reference] = struct{}{}
-		return
-	}
-	old := c.order[c.next]
-	delete(c.refs, old)
-	c.order[c.next] = reference
-	c.next = (c.next + 1) % len(c.order)
-	c.refs[reference] = struct{}{}
-}
-
-func (c *tradeSettlementCache) contains(reference string) bool {
-	if c == nil || reference == "" {
-		return false
-	}
-	c.mu.RLock()
-	_, ok := c.refs[reference]
-	c.mu.RUnlock()
-	return ok
-}
-
-type snapshotTruncator struct {
-	mu      sync.Mutex
-	journal *command.Journal
-	stores  map[Market]*snapshotstore.Store
-}
-
-func openLegacyExchangeRuntime(
-	orderIDs *engine.OrderIDSequencer,
-	accounts *account.Service,
-	tradePublisher kafka.EventPublisher,
-	privateData *privatedata.Hub,
-) (map[Market]*engine.Orderbook, *exchangeRuntime, error) {
-	dataDir := exchangeDataDir()
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, nil, fmt.Errorf("gateway: create data directory: %w", err)
-	}
-
-	walOptions, err := exchangeWALOptions()
-	if err != nil {
-		return nil, nil, err
-	}
-	orderPoolCapacity, err := exchangeOrderPoolCapacity()
-	if err != nil {
-		return nil, nil, err
-	}
-	journal, err := command.Open(filepath.Join(dataDir, "wal", "commands"), walOptions)
-	if err != nil {
-		return nil, nil, err
-	}
-	runtime := &exchangeRuntime{
-		journal:           journal,
-		outboxes:          make(map[string]*outbox.Outbox),
-		snapshots:         make(map[Market]*snapshotstore.Store),
-		marketData:        marketdata.NewAggregator(marketdata.Options{}),
-		settledTrades:     newTradeSettlementCache(65_536),
-		asyncClearing:     envBoolOrDefault("EXCHANGE_ASYNC_ACCOUNT_CLEARING", false),
-		unifiedCommandWAL: envBoolOrDefault("EXCHANGE_UNIFIED_COMMAND_WAL", false),
-	}
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = runtime.close()
-		}
-	}()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	runtime.cancel = cancel
-	books := make(map[Market]*engine.Orderbook)
-	stores := make(map[Market]*snapshotstore.Store)
-	initialIndexes := make(map[string]uint64)
-	truncator := &snapshotTruncator{journal: journal, stores: stores}
-	var privateProjector *privatedata.Projector
-	if privateData != nil {
-		privateProjector = privatedata.NewProjector(privateData)
-	}
-	markets, err := exchangeMarkets()
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, market := range markets {
-		book := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
-			KeepTrades:        envBoolOrDefault("EXCHANGE_KEEP_TRADES", true),
-			OrderPoolCapacity: orderPoolCapacity,
-		})
-		if err := book.SetMarketRules(defaultMarketRules()); err != nil {
-			return nil, nil, err
-		}
-		store, err := snapshotstore.NewStore(filepath.Join(dataDir, "snapshots", marketDir(market)))
-		if err != nil {
-			return nil, nil, err
-		}
-		runtime.snapshots[market] = store
-		books[market] = book
-		stores[market] = store
-	}
-
-	shadowEnabled, shadowPath, err := shadowSnapshotConfig(dataDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	recoveredFromBundle := false
-	shadowExternal := shadowSnapshotExternalEnabled()
-	if shadowEnabled && shadowExternal {
-		runtime.shadowExternal = true
-	}
-	if shadowEnabled {
-		runtime.shadowPath = shadowPath
-		if _, err := os.Stat(shadowPath); err == nil {
-			restoredIndexes, err := restoreBundleIntoBooks(ctx, journal, shadowPath, books, orderIDs)
-			if err != nil {
-				return nil, nil, fmt.Errorf("gateway: restore shadow bundle: %w", err)
-			}
-			initialIndexes = restoredIndexes
-			recoveredFromBundle = true
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, fmt.Errorf("gateway: inspect shadow bundle: %w", err)
-		}
-	}
-	if !recoveredFromBundle {
-		for _, market := range markets {
-			lastApplied, err := recoverMarket(
-				journal,
-				stores[market],
-				string(market),
-				books[market],
-				orderIDs,
-			)
-			if err != nil {
-				return nil, nil, err
-			}
-			initialIndexes[string(market)] = lastApplied
-		}
-	}
-	if shadowEnabled && !shadowExternal {
-		lastIndex, err := journal.LastIndex()
-		if err != nil {
-			return nil, nil, err
-		}
-		shadowBooks := make(map[string]*engine.Orderbook, len(markets))
-		for _, market := range markets {
-			shadowBook := engine.NewOrderbookWithOptions(engine.OrderbookOptions{
-				KeepTrades:   false,
-				SingleWriter: true,
-			})
-			if err := shadowBook.SetMarketRules(books[market].MarketRules()); err != nil {
-				return nil, nil, fmt.Errorf("gateway: configure shadow %s: %w", market, err)
-			}
-			if err := shadowBook.RestoreValidated(books[market].Snapshot()); err != nil {
-				return nil, nil, fmt.Errorf("gateway: seed shadow %s: %w", market, err)
-			}
-			shadowBooks[string(market)] = shadowBook
-		}
-		startIndex := lastIndex + 1
-		if startIndex == 0 {
-			startIndex = 1
-		}
-		shadow, err := snapshotstore.NewShadowSnapshotter(snapshotstore.ShadowOptions{
-			WALDir:            filepath.Join(dataDir, "wal", "commands"),
-			Books:             shadowBooks,
-			StartIndex:        startIndex,
-			InitialMaxOrderID: orderIDs.HighWatermark(),
-			DurableIndex:      journal.DurableIndex,
-			BaseIndex:         journal.BaseIndex,
-			StreamOptions: snapshotstore.StreamOptions{
-				BufferSize: 256 << 10,
-				ChunkSize:  256 << 10,
-				Validated:  true,
-			},
-			OnApplyError: func(index uint64, cmd command.Command, applyErr error) error {
-				logrus.WithError(applyErr).WithFields(logrus.Fields{
-					"market":   cmd.Market,
-					"walIndex": index,
-					"orderID":  cmd.OrderID,
-				}).Warn("shadow deterministic command rejection")
-				return nil
-			},
-			OnPublished: func(index uint64, _ string) error {
-				if err := journal.TruncateBefore(index + 1); err != nil {
-					return fmt.Errorf("gateway: truncate WAL after shadow snapshot %d: %w", index, err)
-				}
-				return nil
-			},
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		runtime.shadow = shadow
-		runtime.shadowCh = make(chan struct{}, 1)
-	}
-
-	for _, market := range markets {
-		book := books[market]
-		queue := engine.NewEventQueue(eventQueueCapacity)
-		if err := book.SetEventQueue(string(market), queue); err != nil {
-			return nil, nil, err
-		}
-		if err := runtime.marketData.Seed(string(market), book); err != nil {
-			return nil, nil, err
-		}
-		marketOutbox, err := outbox.Open(filepath.Join(dataDir, "outbox", marketDir(market)), outbox.Options{})
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := observeOutboxTradeIDs(orderIDs, marketOutbox); err != nil {
-			return nil, nil, fmt.Errorf("gateway: observe %s outbox trade IDs: %w", market, err)
-		}
-		runtime.outboxes[string(market)] = marketOutbox
-		marketDataQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
-		outboxQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
-		var privateDataQueue *eventstream.Queue[engine.Event]
-		if privateData != nil {
-			privateDataQueue = eventstream.New[engine.Event](downstreamEventQueueCapacity)
-		}
-		marketName := string(market)
-		router, err := eventrouter.New(
-			marketName,
-			queue,
-			marketDataQueue,
-			outboxQueue,
-			privateDataQueue,
-			orderIDs,
-			eventrouter.Options{
-				OnError: func(err error) {
-					logrus.WithError(err).WithField("market", marketName).Error("event router failed")
-				},
-			},
-		)
-		if err != nil {
-			return nil, nil, err
-		}
-		if tradePublisher != nil {
-			dispatcher, err := kafka.NewDispatcher(
-				string(market),
-				marketOutbox,
-				tradePublisher,
-				kafka.DispatcherOptions{
-					CursorName: "kafka-trade-events-" + strings.ToLower(string(market)),
-				},
-			)
-			if err != nil {
-				return nil, nil, err
-			}
-			runtime.dispatchers = append(runtime.dispatchers, dispatcher)
-			runtime.wg.Add(1)
-			go func(market Market, dispatcher *kafka.Dispatcher) {
-				defer runtime.wg.Done()
-				runTradeDispatcher(ctx, market, dispatcher)
-			}(market, dispatcher)
-		}
-		runtime.wg.Add(3)
-		go func(
-			router *eventrouter.Router,
-		) {
-			defer runtime.wg.Done()
-			router.Run(ctx)
-		}(router)
-		go func(
-			market Market,
-			marketDataQueue *eventstream.Queue[engine.Event],
-			aggregator *marketdata.Aggregator,
-		) {
-			defer runtime.wg.Done()
-			runMarketDataConsumer(ctx, market, marketDataQueue, aggregator)
-		}(market, marketDataQueue, runtime.marketData)
-		go func(
-			market Market,
-			outboxQueue *eventstream.Queue[engine.Event],
-			marketOutbox *outbox.Outbox,
-		) {
-			defer runtime.wg.Done()
-			runOutboxConsumer(ctx, string(market), outboxQueue, marketOutbox, true, runtime.unifiedCommandWAL)
-		}(market, outboxQueue, marketOutbox)
-		if privateDataQueue != nil {
-			runtime.wg.Add(1)
-			go func(
-				privateDataQueue *eventstream.Queue[engine.Event],
-				projector *privatedata.Projector,
-			) {
-				defer runtime.wg.Done()
-				runPrivateDataConsumer(ctx, privateDataQueue, projector)
-			}(privateDataQueue, privateProjector)
-		}
-		clearingOptions := clearing.Options{
-			AlreadySettled: runtime.settledTrades.contains,
-			OnTradeSettled: runtime.settledTrades.mark,
-		}
-		if privateData != nil && privateProjector != nil {
-			clearingOptions.OnBalanceChanged = privateData.PublishBalance
-		}
-		consumer, err := clearing.NewConsumer(accounts, clearingOptions)
-		if err != nil {
-			return nil, nil, err
-		}
-		runtime.wg.Add(1)
-		go func(market Market, consumer *clearing.Consumer, marketOutbox *outbox.Outbox) {
-			defer runtime.wg.Done()
-			runClearingConsumer(ctx, market, consumer, marketOutbox)
-		}(market, consumer, marketOutbox)
-	}
-
-	sequencerOptions := sequencer.Options{InitialIndexes: initialIndexes}
-	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH")); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed <= 0 {
-			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH")
-		}
-		sequencerOptions.RequestQueueDepth = parsed
-	}
-	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_MAX_IN_FLIGHT")); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed <= 0 {
-			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_MAX_IN_FLIGHT")
-		}
-		sequencerOptions.MaxInFlight = parsed
-	}
-	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH")); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed <= 0 {
-			return nil, nil, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH")
-		}
-		sequencerOptions.ApplyQueueDepth = parsed
-	}
-	sequencerOptions.SkipIdleMarketAdvance = envBoolOrDefault(
-		"EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE",
-		false,
-	)
-	marketSequencer, err := sequencer.New(
-		journal,
-		bookMapByName(books),
-		sequencerOptions,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	runtime.sequencer = marketSequencer
-
-	interval, err := snapshotInterval()
-	if err != nil {
-		return nil, nil, err
-	}
-	if runtime.shadow != nil {
-		runtime.wg.Add(2)
-		go func() {
-			defer runtime.wg.Done()
-			runShadowTrigger(ctx, interval, runtime.shadowCh)
-		}()
-		go func() {
-			defer runtime.wg.Done()
-			if err := runtime.shadow.Run(ctx, runtime.shadowPath, runtime.shadowCh); err != nil &&
-				!errors.Is(err, context.Canceled) {
-				logrus.WithError(err).Error("shadow snapshotter stopped")
-			}
-		}()
-	} else if runtime.shadowExternal {
-		runtime.wg.Add(1)
-		go func() {
-			defer runtime.wg.Done()
-			runShadowManifestTruncator(ctx, journal, runtime.shadowPath)
-		}()
-	} else {
-		for market, book := range books {
-			worker, ok := marketSequencer.Market(string(market))
-			if !ok {
-				return nil, nil, fmt.Errorf("gateway: market %s missing from sequencer", market)
-			}
-			manager := &snapshotstore.Manager{
-				Market:   string(market),
-				Book:     book,
-				Sequence: worker,
-				Store:    stores[market],
-				Interval: interval,
-				Gate:     worker.Gate(),
-				AfterCapture: func(snapshot snapshotstore.Snapshot) error {
-					return truncator.afterCapture(snapshot)
-				},
-			}
-			runtime.wg.Add(1)
-			go func(manager *snapshotstore.Manager) {
-				defer runtime.wg.Done()
-				runSnapshotManager(ctx, manager)
-			}(manager)
-		}
-	}
-
-	cleanup = false
-	return books, runtime, nil
 }
 
 func runTradeDispatcher(ctx context.Context, market Market, dispatcher *kafka.Dispatcher) {
@@ -511,152 +85,6 @@ func (r *exchangeRuntime) startIngest(dataDir string, appender ingest.Appender) 
 		}
 	}()
 	return nil
-}
-
-func runClearingConsumer(
-	ctx context.Context,
-	market Market,
-	consumer *clearing.Consumer,
-	marketOutbox *outbox.Outbox,
-) {
-	for {
-		err := consumer.Run(ctx, marketOutbox)
-		if errors.Is(err, context.Canceled) {
-			return
-		}
-		if err != nil {
-			logrus.WithError(err).WithField("market", market).Error("clearing consumer failed")
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-	}
-}
-
-func (t *snapshotTruncator) afterCapture(_ snapshotstore.Snapshot) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	minimum := ^uint64(0)
-	for _, store := range t.stores {
-		header, err := store.LoadHeader()
-		if errors.Is(err, snapshotstore.ErrNoSnapshot) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if header.WALIndex < minimum {
-			minimum = header.WALIndex
-		}
-	}
-	if minimum == 0 || minimum == ^uint64(0) {
-		return nil
-	}
-	return t.journal.TruncateBefore(minimum + 1)
-}
-
-func recoverMarket(
-	journal *command.Journal,
-	store *snapshotstore.Store,
-	market string,
-	book *engine.Orderbook,
-	orderIDs *engine.OrderIDSequencer,
-) (uint64, error) {
-	baseIndex, err := journal.BaseIndex()
-	if err != nil {
-		return 0, err
-	}
-	var lastApplied uint64
-	header, err := store.LoadHeader()
-	switch {
-	case err == nil:
-		if header.Market != market {
-			return 0, fmt.Errorf("gateway: snapshot market %q, want %q", header.Market, market)
-		}
-		if _, _, err := store.RestoreStream(
-			context.Background(),
-			market,
-			book,
-			snapshotstore.StreamOptions{
-				Validated: true,
-				OnOrder: func(order engine.OrderSnapshot) error {
-					return orderIDs.Observe(order.ID)
-				},
-			},
-		); err != nil {
-			return 0, fmt.Errorf("gateway: restore %s snapshot: %w", market, err)
-		}
-		lastApplied = header.WALIndex
-	case errors.Is(err, snapshotstore.ErrNoSnapshot):
-		if baseIndex > 1 {
-			return 0, fmt.Errorf(
-				"gateway: %s has no snapshot but WAL base is %d",
-				market,
-				baseIndex,
-			)
-		}
-	default:
-		return 0, err
-	}
-
-	if err := journal.ReplayFrom(1, func(_ uint64, cmd command.Command) error {
-		return orderIDs.Observe(cmd.OrderID)
-	}); err != nil {
-		return 0, fmt.Errorf("gateway: observe recovered order IDs: %w", err)
-	}
-	return replayMarketAfter(journal, market, book, lastApplied)
-}
-
-func replayMarketAfter(
-	journal *command.Journal,
-	market string,
-	book *engine.Orderbook,
-	lastApplied uint64,
-) (uint64, error) {
-	baseIndex, err := journal.BaseIndex()
-	if err != nil {
-		return 0, err
-	}
-	if lastApplied == ^uint64(0) {
-		return 0, fmt.Errorf("gateway: WAL index exhausted")
-	}
-	if lastApplied+1 < baseIndex {
-		return 0, fmt.Errorf(
-			"gateway: %s snapshot index %d predates WAL base %d",
-			market,
-			lastApplied,
-			baseIndex,
-		)
-	}
-	if err := journal.ReplayMarketFrom(
-		lastApplied+1,
-		market,
-		book,
-		func(index uint64, cmd command.Command, applyErr error) error {
-			lastApplied = index
-			if applyErr != nil {
-				logrus.WithError(applyErr).WithFields(logrus.Fields{
-					"market":   market,
-					"walIndex": index,
-					"orderID":  cmd.OrderID,
-				}).Warn("deterministic command rejection during recovery")
-			}
-			return nil
-		},
-	); err != nil {
-		return 0, fmt.Errorf("gateway: replay %s commands: %w", market, err)
-	}
-	logicalLast, err := journal.LastIndex()
-	if err != nil {
-		return 0, err
-	}
-	if logicalLast > lastApplied {
-		lastApplied = logicalLast
-	}
-	return lastApplied, nil
 }
 
 func runMarketDataConsumer(
@@ -716,8 +144,6 @@ func runOutboxConsumer(
 	scope string,
 	queue *eventstream.Queue[engine.Event],
 	marketOutbox *outbox.Outbox,
-	persistNonTerminal bool,
-	tradeOnly bool,
 ) {
 	batchSize := 256
 	if value := strings.TrimSpace(os.Getenv("EXCHANGE_OUTBOX_WRITE_BATCH_SIZE")); value != "" {
@@ -735,7 +161,7 @@ func runOutboxConsumer(
 			return
 		}
 		batch = batch[:0]
-		if persistOutboxEvent(event, persistNonTerminal, tradeOnly) {
+		if event.Kind == engine.EventKindTrade {
 			batch = append(batch, event)
 		}
 		for len(batch) < batchSize {
@@ -743,7 +169,7 @@ func runOutboxConsumer(
 			if !ok {
 				break
 			}
-			if persistOutboxEvent(next, persistNonTerminal, tradeOnly) {
+			if next.Kind == engine.EventKindTrade {
 				batch = append(batch, next)
 			}
 		}
@@ -763,27 +189,6 @@ func runOutboxConsumer(
 			}
 		}
 		clear(batch)
-	}
-}
-
-func persistOutboxEvent(event engine.Event, persistNonTerminal bool, tradeOnly bool) bool {
-	if tradeOnly {
-		return event.Kind == engine.EventKindTrade
-	}
-	if event.Kind != engine.EventKindOrderState {
-		return true
-	}
-	if persistNonTerminal {
-		return true
-	}
-	switch event.Order.Order.Status {
-	case engine.OrderStatusFilled,
-		engine.OrderStatusCanceled,
-		engine.OrderStatusExpired,
-		engine.OrderStatusRejected:
-		return true
-	default:
-		return false
 	}
 }
 
@@ -807,151 +212,6 @@ func observeOutboxTradeIDs(orderIDs *engine.OrderIDSequencer, source *outbox.Out
 		}
 		after = records[len(records)-1].Index
 	}
-}
-
-func runSnapshotManager(ctx context.Context, manager *snapshotstore.Manager) {
-	for {
-		err := manager.Run(ctx)
-		if errors.Is(err, context.Canceled) {
-			return
-		}
-		logrus.WithError(err).WithField("market", manager.Market).Error("snapshot capture failed")
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-	}
-}
-
-func runShadowTrigger(ctx context.Context, interval time.Duration, trigger chan<- struct{}) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			select {
-			case trigger <- struct{}{}:
-			default:
-			}
-		}
-	}
-}
-
-func runShadowManifestTruncator(
-	ctx context.Context,
-	journal *command.Journal,
-	bundlePath string,
-) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	var last uint64
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			manifest, err := snapshotstore.ReadManifest(snapshotstore.ManifestPath(bundlePath))
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				logrus.WithError(err).Error("read external shadow manifest")
-				continue
-			}
-			if manifest.WALIndex == 0 || manifest.WALIndex <= last {
-				continue
-			}
-			if manifest.WALIndex == ^uint64(0) {
-				logrus.Error("external shadow WAL index exhausted")
-				continue
-			}
-			if err := journal.TruncateBefore(manifest.WALIndex + 1); err != nil {
-				logrus.WithError(err).WithField("walIndex", manifest.WALIndex).
-					Error("truncate WAL after external shadow snapshot")
-				continue
-			}
-			last = manifest.WALIndex
-		}
-	}
-}
-
-func restoreBundleIntoBooks(
-	ctx context.Context,
-	journal *command.Journal,
-	path string,
-	books map[Market]*engine.Orderbook,
-	orderIDs *engine.OrderIDSequencer,
-) (map[string]uint64, error) {
-	manifest, err := snapshotstore.ReadManifest(snapshotstore.ManifestPath(path))
-	if err != nil {
-		return nil, err
-	}
-	if int(manifest.Entries) != len(books) {
-		return nil, fmt.Errorf(
-			"gateway: shadow bundle entries=%d markets=%d",
-			manifest.Entries,
-			len(books),
-		)
-	}
-	if manifest.MaxOrderID != 0 {
-		if err := orderIDs.Observe(engine.OrderID(manifest.MaxOrderID)); err != nil {
-			return nil, fmt.Errorf("gateway: observe shadow order ID watermark: %w", err)
-		}
-	}
-
-	seen := make(map[Market]struct{}, len(books))
-	headers, _, err := snapshotstore.ReadBundleStream(
-		ctx,
-		path,
-		len(books),
-		func(header snapshotstore.Header) (*engine.Orderbook, error) {
-			market := Market(header.Market)
-			book := books[market]
-			if book == nil {
-				return nil, fmt.Errorf("gateway: shadow bundle market %q has no orderbook", header.Market)
-			}
-			if _, exists := seen[market]; exists {
-				return nil, fmt.Errorf("gateway: duplicate shadow bundle market %q", header.Market)
-			}
-			seen[market] = struct{}{}
-			return book, nil
-		},
-		snapshotstore.StreamOptions{
-			Validated: true,
-			OnOrder: func(order engine.OrderSnapshot) error {
-				return orderIDs.Observe(order.ID)
-			},
-		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	if len(seen) != len(books) {
-		return nil, fmt.Errorf("gateway: restored shadow markets=%d expected=%d", len(seen), len(books))
-	}
-	for _, header := range headers {
-		if header.WALIndex != manifest.WALIndex {
-			return nil, fmt.Errorf(
-				"gateway: shadow market %s WAL index=%d want=%d",
-				header.Market,
-				header.WALIndex,
-				manifest.WALIndex,
-			)
-		}
-	}
-
-	indexes := make(map[string]uint64, len(books))
-	for market, book := range books {
-		lastApplied, err := replayMarketAfter(journal, string(market), book, manifest.WALIndex)
-		if err != nil {
-			return nil, err
-		}
-		indexes[string(market)] = lastApplied
-	}
-	return indexes, nil
 }
 
 func (r *exchangeRuntime) close() error {
@@ -1060,15 +320,6 @@ func shadowSnapshotConfig(dataDir string) (bool, string, error) {
 	return enabled, path, nil
 }
 
-func shadowSnapshotExternalEnabled() bool {
-	value := strings.TrimSpace(os.Getenv("EXCHANGE_SHADOW_SNAPSHOT_EXTERNAL"))
-	if value == "" {
-		return false
-	}
-	enabled, err := strconv.ParseBool(value)
-	return err == nil && enabled
-}
-
 func exchangeWALOptions() (wal.Options, error) {
 	value := os.Getenv("EXCHANGE_WAL_SEGMENT_BYTES")
 	if value == "" {
@@ -1145,10 +396,6 @@ func exchangeMarkets() ([]Market, error) {
 	return markets, nil
 }
 
-func marketDir(market Market) string {
-	return strings.ReplaceAll(strings.ToLower(string(market)), "/", "_")
-}
-
 func sequencerHTTPStatus(err error) int {
 	switch {
 	case errors.Is(err, sequencer.ErrOverloaded):
@@ -1159,6 +406,8 @@ func sequencerHTTPStatus(err error) int {
 		return http.StatusServiceUnavailable
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout
+	case account.IsDomainError(err):
+		return accountHTTPStatus(err)
 	default:
 		return http.StatusBadRequest
 	}
@@ -1188,8 +437,7 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if cmd.Kind == command.KindPlaceMarket {
 		orderType = MarketOrder
 	}
-	reservationID, err := ex.reserveOrderFunds(
-		ctx,
+	plan, err := prepareOrderReservation(
 		Market(cmd.Market),
 		orderType,
 		cmd.Price,
@@ -1199,10 +447,37 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	if err != nil {
 		return 0, err
 	}
-	result, err := ex.runtime.sequencer.Submit(ctx, cmd)
+	if err := ex.ensureAssetsCached(
+		ctx,
+		plan.userID,
+		plan.baseCurrency,
+		plan.quoteCurrency,
+	); err != nil {
+		return 0, err
+	}
+	transaction := command.Transaction{Command: cmd}
+	if plan.amount > 0 {
+		transaction.Reservation = &command.ReservationEffect{
+			ReservationID: plan.reservationID,
+			UserID:        plan.userID,
+			Currency:      plan.currency,
+			Amount:        int64(plan.amount),
+			CreatedAt:     time.Now().UnixMilli(),
+		}
+	}
+	results, err := ex.runtime.sequencer.SubmitTransactions(
+		ctx,
+		[]command.Transaction{transaction},
+	)
 	if err != nil {
-		ex.releaseReservationAfterFailure(ctx, reservationID)
-		return result.Index, err
+		return 0, err
+	}
+	if len(results) != 1 {
+		return 0, fmt.Errorf("gateway: missing sequencer result")
+	}
+	result := results[0].Result
+	if results[0].Err != nil {
+		return result.Index, results[0].Err
 	}
 	if cmd.Kind == command.KindPlaceLimit {
 		if _, open := book.OpenOrder(cmd.OrderID); open {
@@ -1211,12 +486,6 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	}
 	if err := ex.handleMatches(ctx, Market(cmd.Market), result.Trades); err != nil {
 		return result.Index, err
-	}
-	if cmd.Kind == command.KindPlaceMarket {
-		if _, err := ex.releaseOrderReservation(ctx, reservationID); err != nil &&
-			!errors.Is(err, account.ErrReservationNotFound) {
-			return result.Index, err
-		}
 	}
 	return result.Index, nil
 }
@@ -1231,14 +500,19 @@ func (ex *Exchange) appendCancel(ctx context.Context, cmd command.Command) (uint
 	}
 	cmd.Market = string(market)
 	cmd.UserID = ownerID
-	result, err := ex.runtime.sequencer.Submit(ctx, cmd)
+	results, err := ex.runtime.sequencer.SubmitTransactions(
+		ctx,
+		[]command.Transaction{{Command: cmd}},
+	)
 	if err != nil {
-		return result.Index, err
+		return 0, err
 	}
-	if _, err := ex.releaseOrderReservation(ctx, orderReservationID(cmd.OrderID)); err != nil &&
-		!errors.Is(err, account.ErrReservationNotFound) {
-		return result.Index, err
+	if len(results) != 1 {
+		return 0, fmt.Errorf("gateway: missing sequencer result")
+	}
+	if results[0].Err != nil {
+		return results[0].Result.Index, results[0].Err
 	}
 	ex.orderIndex.Remove(cmd.OrderID, ownerID)
-	return result.Index, nil
+	return results[0].Result.Index, nil
 }
