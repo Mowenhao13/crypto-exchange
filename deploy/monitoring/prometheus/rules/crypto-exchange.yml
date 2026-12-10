@@ -97,8 +97,8 @@ groups:
         labels:
           severity: warning
         annotations:
-        summary: Unified account balance projection is falling behind
-        description: MySQL compact balance projection is more than 4096 unified command indexes behind.
+          summary: Unified account balance projection is falling behind
+          description: MySQL compact balance projection is more than 4096 unified command indexes behind.
 
       - alert: CryptoExchangeAccountProjectionErrors
         expr: increase(crypto_exchange_account_projection_errors_total[5m]) > 0
@@ -106,5 +106,5 @@ groups:
         labels:
           severity: critical
         annotations:
-        summary: Unified account balance projection is failing
+          summary: Unified account balance projection is failing
           description: Inspect MySQL availability and the account projection logs.
