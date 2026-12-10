@@ -8,7 +8,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 )
 
-const operationVersion = 1
+const operationVersion = account.MutationVersion
 
 const (
 	operationEnsureAccount       = account.MutationEnsureAccount

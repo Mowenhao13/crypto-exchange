@@ -152,6 +152,16 @@ func (j *Journal) Replay(fn func(index uint64, cmd Command) error) error {
 
 func (j *Journal) ReplayFrom(start uint64, fn func(index uint64, cmd Command) error) error {
 	return j.log.IterateFrom(start, func(record wal.Record) error {
+		if IsTransaction(record.Data) {
+			tx, err := DecodeTransaction(record.Data)
+			if err != nil {
+				return fmt.Errorf("command: decode WAL index %d: %w", record.Index, err)
+			}
+			if IsAccountOnlyTransaction(tx) {
+				return nil
+			}
+			return fn(record.Index, tx.Command)
+		}
 		cmd, err := Decode(record.Data)
 		if err != nil {
 			return fmt.Errorf("command: decode WAL index %d: %w", record.Index, err)
@@ -164,6 +174,16 @@ func (j *Journal) ReplayFrom(start uint64, fn func(index uint64, cmd Command) er
 // records that were validated before durable sequencing.
 func (j *Journal) ReplayTrustedFrom(start uint64, fn func(index uint64, cmd Command) error) error {
 	return j.log.IterateFrom(start, func(record wal.Record) error {
+		if IsTransaction(record.Data) {
+			tx, err := DecodeTransactionTrusted(record.Data)
+			if err != nil {
+				return fmt.Errorf("command: decode WAL index %d: %w", record.Index, err)
+			}
+			if IsAccountOnlyTransaction(tx) {
+				return nil
+			}
+			return fn(record.Index, tx.Command)
+		}
 		cmd, err := DecodeTrusted(record.Data)
 		if err != nil {
 			return fmt.Errorf("command: decode WAL index %d: %w", record.Index, err)
@@ -576,6 +596,9 @@ func Decode(payload []byte) (Command, error) {
 		if err != nil {
 			return Command{}, err
 		}
+		if IsAccountOnlyTransaction(tx) {
+			return Command{}, ErrInvalidCommand
+		}
 		return tx.Command, nil
 	}
 	return decode(payload, false, true)
@@ -588,6 +611,9 @@ func DecodeTrusted(payload []byte) (Command, error) {
 		tx, err := DecodeTransactionTrusted(payload)
 		if err != nil {
 			return Command{}, err
+		}
+		if IsAccountOnlyTransaction(tx) {
+			return Command{}, ErrInvalidCommand
 		}
 		return tx.Command, nil
 	}

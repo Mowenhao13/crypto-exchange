@@ -2,6 +2,8 @@ package account
 
 import "context"
 
+const MutationVersion = 1
+
 type MutationKind uint8
 
 const (
@@ -54,6 +56,8 @@ type UnifiedTransactionManager interface {
 	AbortUnifiedTransaction()
 	UnifiedCommandIndex() uint64
 }
+
+type UnifiedMutationSubmitter func(context.Context, []Mutation) error
 
 // BalanceProjector persists compact net balance snapshots without replaying
 // every transient reservation and ledger mutation through the relational store.

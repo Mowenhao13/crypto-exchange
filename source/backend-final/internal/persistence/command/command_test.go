@@ -122,6 +122,45 @@ func TestTransactionCodecRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAccountOnlyTransactionCodecRoundTrip(t *testing.T) {
+	effects := []byte(`[{"version":1,"kind":3,"reference":"deposit-1","user_id":7,"currency":"USDT","amount":100,"created_at":123}]`)
+	tx := Transaction{AccountEffects: effects}
+
+	payload, err := EncodeTransaction(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsTransaction(payload) || !IsAccountOnlyTransaction(tx) {
+		t.Fatal("account-only transaction envelope was not detected")
+	}
+	decoded, err := DecodeTransaction(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded, tx) {
+		t.Fatalf("decoded %+v, want %+v", decoded, tx)
+	}
+	if _, err := Decode(payload); !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("Decode(account-only) error=%v, want %v", err, ErrInvalidCommand)
+	}
+}
+
+func TestTransactionCodecRejectsMixedAccountAndMatchingEffects(t *testing.T) {
+	_, err := EncodeTransaction(Transaction{
+		Command: Command{
+			Kind:      KindCancel,
+			Market:    "BTC-USDT",
+			OrderID:   1,
+			UserID:    7,
+			Timestamp: 123,
+		},
+		AccountEffects: []byte(`[{"version":1,"kind":3}]`),
+	})
+	if !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("EncodeTransaction error=%v, want %v", err, ErrInvalidCommand)
+	}
+}
+
 func TestAppendEncodeReusesBufferWithoutChangingPayload(t *testing.T) {
 	first := Command{
 		Kind:      KindPlaceLimit,

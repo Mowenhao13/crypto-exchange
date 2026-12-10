@@ -635,6 +635,97 @@ func TestReserveBatchPreservesOrderAndReportsPerRequestErrors(t *testing.T) {
 	assertBalance(t, balance.Frozen, 30)
 }
 
+func TestServiceRoutesUnifiedAccountMutations(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	service := NewService(store)
+	var calls []Mutation
+	service.SetUnifiedMutationSubmitter(func(ctx context.Context, mutations []Mutation) error {
+		for _, mutation := range mutations {
+			calls = append(calls, mutation)
+			var err error
+			switch mutation.Kind {
+			case MutationEnsureAccount:
+				_, err = store.EnsureAccount(
+					ctx,
+					mutation.UserID,
+					mutation.Currency,
+					mutation.UpdatedAt,
+				)
+			case MutationCreditDeposit:
+				_, err = store.CreditDeposit(
+					ctx,
+					mutation.Reference,
+					mutation.UserID,
+					mutation.Currency,
+					mutation.Amount,
+					mutation.CreatedAt,
+				)
+			case MutationReserve:
+				err = store.Reserve(
+					ctx,
+					mutation.ReservationID,
+					mutation.UserID,
+					mutation.Currency,
+					mutation.Amount,
+					mutation.CreatedAt,
+				)
+			case MutationSettleWithdrawal:
+				err = store.SettleWithdrawal(
+					ctx,
+					mutation.Reference,
+					mutation.ReservationID,
+					mutation.CreatedAt,
+				)
+			case MutationReleaseWithdrawal:
+				err = store.ReleaseWithdrawal(
+					ctx,
+					mutation.Reference,
+					mutation.ReservationID,
+					mutation.CreatedAt,
+				)
+			default:
+				t.Fatalf("unexpected unified mutation kind %d", mutation.Kind)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	if _, err := service.EnsureAccount(ctx, 7, "USDT"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Deposit(ctx, 7, "USDT", 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve(ctx, "withdraw-settle", 7, "USDT", 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SettleWithdrawal(ctx, "withdraw-settled", "withdraw-settle"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve(ctx, "withdraw-release", 7, "USDT", 40); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ReleaseWithdrawal(ctx, "withdraw-released", "withdraw-release"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(calls) != 6 {
+		t.Fatalf("unified callback calls=%d want=6", len(calls))
+	}
+	for i, mutation := range calls {
+		if mutation.Version != MutationVersion {
+			t.Fatalf("mutation %d version=%d want=%d", i, mutation.Version, MutationVersion)
+		}
+	}
+	balance := mustBalance(t, service, 7, "USDT")
+	assertBalance(t, balance.Available, 70)
+	assertBalance(t, balance.Frozen, 0)
+}
+
 func mustEnsureAccount(t *testing.T, service *Service, userID int64, currency string) {
 	t.Helper()
 	if _, err := service.EnsureAccount(context.Background(), userID, currency); err != nil {

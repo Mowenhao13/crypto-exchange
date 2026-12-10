@@ -14,6 +14,7 @@ type Service struct {
 	store               Store
 	now                 func() time.Time
 	nextManualReference uint64
+	unifiedSubmitter    UnifiedMutationSubmitter
 }
 
 func NewService(stores ...Store) *Service {
@@ -32,6 +33,21 @@ func (s *Service) UnifiedTransactions() (UnifiedTransactionManager, bool) {
 	return manager, ok
 }
 
+func (s *Service) SetUnifiedMutationSubmitter(submitter UnifiedMutationSubmitter) {
+	s.unifiedSubmitter = submitter
+}
+
+func (s *Service) submitUnified(ctx context.Context, mutations []Mutation) (bool, error) {
+	if s.unifiedSubmitter == nil {
+		return false, nil
+	}
+	normalized := append([]Mutation(nil), mutations...)
+	for i := range normalized {
+		normalized[i].Version = MutationVersion
+	}
+	return true, s.unifiedSubmitter(ctx, normalized)
+}
+
 func (s *Service) CaptureSnapshot(ctx context.Context) error {
 	capturer, ok := s.store.(SnapshotCapturer)
 	if !ok {
@@ -45,7 +61,19 @@ func (s *Service) EnsureAccount(ctx context.Context, userID int64, currency stri
 	if err != nil {
 		return BalanceSnapshot{}, err
 	}
-	return s.store.EnsureAccount(ctx, userID, currency, s.now().UnixMilli())
+	updatedAt := s.now().UnixMilli()
+	if submitted, err := s.submitUnified(ctx, []Mutation{{
+		Kind:      MutationEnsureAccount,
+		UserID:    userID,
+		Currency:  currency,
+		UpdatedAt: updatedAt,
+	}}); submitted {
+		if err != nil {
+			return BalanceSnapshot{}, err
+		}
+		return s.store.Balance(ctx, userID, currency)
+	}
+	return s.store.EnsureAccount(ctx, userID, currency, updatedAt)
 }
 
 func (s *Service) EnsureAccounts(
@@ -68,6 +96,25 @@ func (s *Service) EnsureAccounts(
 		normalized = append(normalized, value)
 	}
 	updatedAt := s.now().UnixMilli()
+	if submitted, err := s.submitUnified(ctx, []Mutation{{
+		Kind:       MutationEnsureAccounts,
+		UserID:     userID,
+		Currencies: normalized,
+		UpdatedAt:  updatedAt,
+	}}); submitted {
+		if err != nil {
+			return nil, err
+		}
+		balances := make([]BalanceSnapshot, 0, len(normalized))
+		for _, currency := range normalized {
+			balance, err := s.store.Balance(ctx, userID, currency)
+			if err != nil {
+				return nil, err
+			}
+			balances = append(balances, balance)
+		}
+		return balances, nil
+	}
 	if ensurer, ok := s.store.(MultiAccountEnsurer); ok {
 		return ensurer.EnsureAccounts(ctx, userID, normalized, updatedAt)
 	}
@@ -96,7 +143,7 @@ func (s *Service) Deposit(ctx context.Context, userID int64, currency string, am
 		createdAt,
 		atomic.AddUint64(&s.nextManualReference, 1),
 	)
-	return s.store.CreditDeposit(ctx, reference, userID, currency, amount, createdAt)
+	return s.CreditDeposit(ctx, reference, userID, currency, amount)
 }
 
 func (s *Service) CreditDeposit(
@@ -117,7 +164,21 @@ func (s *Service) CreditDeposit(
 	if amount <= 0 {
 		return BalanceSnapshot{}, ErrInvalidAmount
 	}
-	return s.store.CreditDeposit(ctx, reference, userID, currency, amount, s.now().UnixMilli())
+	createdAt := s.now().UnixMilli()
+	if submitted, err := s.submitUnified(ctx, []Mutation{{
+		Kind:      MutationCreditDeposit,
+		Reference: reference,
+		UserID:    userID,
+		Currency:  currency,
+		Amount:    amount,
+		CreatedAt: createdAt,
+	}}); submitted {
+		if err != nil {
+			return BalanceSnapshot{}, err
+		}
+		return s.store.Balance(ctx, userID, currency)
+	}
+	return s.store.CreditDeposit(ctx, reference, userID, currency, amount, createdAt)
 }
 
 func (s *Service) Balance(ctx context.Context, userID int64, currency string) (BalanceSnapshot, error) {
@@ -147,7 +208,18 @@ func (s *Service) Reserve(ctx context.Context, reservationID string, userID int6
 	if amount <= 0 {
 		return ErrInvalidAmount
 	}
-	return s.store.Reserve(ctx, reservationID, userID, currency, amount, s.now().UnixMilli())
+	createdAt := s.now().UnixMilli()
+	if submitted, err := s.submitUnified(ctx, []Mutation{{
+		Kind:          MutationReserve,
+		ReservationID: reservationID,
+		UserID:        userID,
+		Currency:      currency,
+		Amount:        amount,
+		CreatedAt:     createdAt,
+	}}); submitted {
+		return err
+	}
+	return s.store.Reserve(ctx, reservationID, userID, currency, amount, createdAt)
 }
 
 // ReserveBatch validates reservations in slice order and preserves one result
@@ -276,7 +348,16 @@ func (s *Service) SettleWithdrawal(ctx context.Context, reference, reservationID
 	if reservationID == "" {
 		return ErrInvalidReservation
 	}
-	return s.store.SettleWithdrawal(ctx, reference, reservationID, s.now().UnixMilli())
+	createdAt := s.now().UnixMilli()
+	if submitted, err := s.submitUnified(ctx, []Mutation{{
+		Kind:          MutationSettleWithdrawal,
+		Reference:     reference,
+		ReservationID: reservationID,
+		CreatedAt:     createdAt,
+	}}); submitted {
+		return err
+	}
+	return s.store.SettleWithdrawal(ctx, reference, reservationID, createdAt)
 }
 
 func (s *Service) ReleaseWithdrawal(ctx context.Context, reference, reservationID string) error {
@@ -288,7 +369,16 @@ func (s *Service) ReleaseWithdrawal(ctx context.Context, reference, reservationI
 	if reservationID == "" {
 		return ErrInvalidReservation
 	}
-	return s.store.ReleaseWithdrawal(ctx, reference, reservationID, s.now().UnixMilli())
+	createdAt := s.now().UnixMilli()
+	if submitted, err := s.submitUnified(ctx, []Mutation{{
+		Kind:          MutationReleaseWithdrawal,
+		Reference:     reference,
+		ReservationID: reservationID,
+		CreatedAt:     createdAt,
+	}}); submitted {
+		return err
+	}
+	return s.store.ReleaseWithdrawal(ctx, reference, reservationID, createdAt)
 }
 
 func (s *Service) SettleReservation(ctx context.Context, reference, reservationID string, toUserID int64, amount Amount) error {
