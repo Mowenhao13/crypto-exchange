@@ -7,6 +7,29 @@
 
 ---
 
+## 实施进度（2026-12-11）
+
+阶段 1 已完成并分步提交：
+
+- `9636921`：Command WAL 增加版本化 account-only transaction 与 codec 约束；
+- `72a0325`：Sequencer/Gateway 将账户原语接入统一 WAL，支持同序崩溃恢复；
+- `7ae7351`：Exchange/Replay systemd unit 配置 `MemorySwapMax=0`，低速率
+  `CommitDelay` 收紧到 `1ms`；
+- `5297ffa`：资金重试协程等待 Unified Account submitter 安装后再启动。
+
+新增回归覆盖：
+
+- `CreditDeposit -> PlaceOrder` 重启后余额、冻结额与订单一致；
+- `Trade -> ReserveWithdrawal -> SettleWithdrawal` 重启后按 Command WAL 顺序一致；
+- 统一模式下账户原语不推进独立 Account WAL index；
+- account-only infrastructure error 终止 Sequencer，domain error 只拒绝单笔事务。
+
+阶段 2（删除物理 Account WAL 与 legacy 开关）仍需在完整
+`go test -race ./...`、Porcupine 崩溃历史检查和统一 checkpoint 的 8 小时 soak
+通过后执行。
+
+---
+
 ## 一、核心结论速览
 
 ### 1. Command WAL 与 Account WAL 是否需要物理合并？
