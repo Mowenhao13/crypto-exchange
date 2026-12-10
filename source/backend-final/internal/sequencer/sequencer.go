@@ -126,6 +126,32 @@ type TransactionApplier interface {
 	Finalize(context.Context, uint64, command.Transaction, []engine.TradeEvent, error) error
 }
 
+type transactionDomainError struct {
+	err error
+}
+
+func (e transactionDomainError) Error() string {
+	return e.err.Error()
+}
+
+func (e transactionDomainError) Unwrap() error {
+	return e.err
+}
+
+// MarkTransactionDomainError identifies a deterministic business rejection.
+// Infrastructure failures must remain unmarked so the sequencer stops.
+func MarkTransactionDomainError(err error) error {
+	if err == nil || IsTransactionDomainError(err) {
+		return err
+	}
+	return transactionDomainError{err: err}
+}
+
+func IsTransactionDomainError(err error) bool {
+	var target transactionDomainError
+	return errors.As(err, &target)
+}
+
 // Stats is an inexpensive runtime snapshot intended for admission control,
 // benchmark diagnostics, and production metrics.
 type Stats struct {
@@ -279,14 +305,33 @@ func (s *Sequencer) SubmitTransactions(
 		return []BatchResult{}, nil
 	}
 	for i := range transactions {
-		cmd := transactions[i].Command
-		if err := cmd.ValidateIngress(); err != nil {
-			return nil, fmt.Errorf("sequencer: batch command %d: %w", i, err)
+		tx := transactions[i]
+		if command.IsAccountOnlyTransaction(tx) {
+			if tx.Reservation != nil || s.options.TransactionApplier == nil {
+				return nil, fmt.Errorf(
+					"sequencer: batch command %d: account-only transaction is unavailable",
+					i,
+				)
+			}
+		} else {
+			if len(tx.AccountEffects) > 0 {
+				return nil, fmt.Errorf(
+					"sequencer: batch command %d: account effects require an account-only transaction",
+					i,
+				)
+			}
+			if err := tx.Command.ValidateIngress(); err != nil {
+				return nil, fmt.Errorf("sequencer: batch command %d: %w", i, err)
+			}
+			if _, ok := s.markets[tx.Command.Market]; !ok {
+				return nil, fmt.Errorf(
+					"sequencer: batch command %d: unknown market %q",
+					i,
+					tx.Command.Market,
+				)
+			}
 		}
-		if _, ok := s.markets[cmd.Market]; !ok {
-			return nil, fmt.Errorf("sequencer: batch command %d: unknown market %q", i, cmd.Market)
-		}
-		if reservation := transactions[i].Reservation; reservation != nil {
+		if reservation := tx.Reservation; reservation != nil {
 			if reservation.ReservationID == "" ||
 				reservation.UserID <= 0 ||
 				reservation.Currency == "" ||
@@ -519,13 +564,15 @@ func (s *Sequencer) sequence(request *submitRequest) bool {
 		request.finish(Result{}, err)
 		return false
 	}
-	timestamp, err := s.nextAcceptedTimestamp()
-	if err != nil {
-		request.finish(Result{}, err)
-		return false
+	if !command.IsAccountOnlyTransaction(request.transaction) {
+		timestamp, err := s.nextAcceptedTimestamp()
+		if err != nil {
+			request.finish(Result{}, err)
+			return false
+		}
+		request.command.Timestamp = timestamp
+		request.transaction.Command = request.command
 	}
-	request.command.Timestamp = timestamp
-	request.transaction.Command = request.command
 	atomic.AddUint64(&s.sequenced, 1)
 	atomic.StoreInt64(&s.lastProgressUnix, time.Now().Unix())
 	return true
@@ -630,6 +677,19 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 	maxIndex := indexes[len(indexes)-1]
 	for i := range batch {
 		request := &batch[i]
+		if command.IsAccountOnlyTransaction(request.transaction) {
+			err := s.applyAccountOnly(indexes[i], request.transaction)
+			if err != nil {
+				request.finish(Result{Index: indexes[i]}, err)
+				if !IsTransactionDomainError(err) {
+					finishBatch(batch[i+1:], err)
+					return err
+				}
+			} else {
+				request.finish(Result{Index: indexes[i]}, nil)
+			}
+			continue
+		}
 		market := s.markets[request.command.Market]
 		if err := market.begin(indexes[i], request.transaction, *request); err != nil {
 			request.finish(Result{Index: indexes[i]}, err)
@@ -643,6 +703,28 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 		}
 	}
 	s.dispatchedIndex.Store(maxIndex)
+	return nil
+}
+
+func (s *Sequencer) applyAccountOnly(
+	index uint64,
+	tx command.Transaction,
+) error {
+	if s.options.TransactionApplier == nil {
+		return errors.New("sequencer: account-only transaction applier is unavailable")
+	}
+	if err := s.options.TransactionApplier.Prepare(context.Background(), index, tx); err != nil {
+		return err
+	}
+	if err := s.options.TransactionApplier.Finalize(
+		context.Background(),
+		index,
+		tx,
+		nil,
+		nil,
+	); err != nil {
+		return err
+	}
 	return nil
 }
 

@@ -260,6 +260,14 @@ func openExchangeRuntime(
 			return nil, nil, err
 		}
 	}
+	if runtime.unifiedCommandWAL {
+		if err := accounts.CaptureSnapshot(ctx); err != nil {
+			return nil, nil, fmt.Errorf(
+				"gateway: checkpoint unified account recovery: %w",
+				err,
+			)
+		}
+	}
 
 	options, err := sequencerOptionsFromEnv(initialIndexes)
 	if err != nil {
@@ -273,6 +281,11 @@ func openExchangeRuntime(
 		return nil, nil, err
 	}
 	runtime.sequencer = marketSequencer
+	if runtime.unifiedCommandWAL {
+		if err := configureUnifiedAccountMutations(accounts, marketSequencer); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	if shadowEnabled && !recoveredFromShadow {
 		shadow, trigger, err := buildShadowSnapshotter(
@@ -657,6 +670,37 @@ func recoverShardedBooks(
 		}
 	}
 	if err := journal.ReplayTransactionsFrom(replayStart, func(index uint64, tx command.Transaction) error {
+		if command.IsAccountOnlyTransaction(tx) {
+			if index <= unifiedIndex {
+				return nil
+			}
+			if unifiedApplier == nil {
+				return fmt.Errorf(
+					"gateway: account-only WAL index %d requires unified account recovery",
+					index,
+				)
+			}
+			applyErr := applyUnifiedRecoveryTransaction(
+				ctx,
+				unifiedApplier,
+				index,
+				tx,
+				nil,
+			)
+			if applyErr == nil {
+				return nil
+			}
+			if !sequencer.IsTransactionDomainError(applyErr) {
+				return fmt.Errorf(
+					"gateway: recover unified account transaction %d: %w",
+					index,
+					applyErr,
+				)
+			}
+			logrus.WithError(applyErr).WithField("walIndex", index).
+				Warn("sharded recovery deterministic account rejection")
+			return nil
+		}
 		cmd := tx.Command
 		if err := orderIDs.Observe(cmd.OrderID); err != nil {
 			return err
@@ -683,6 +727,13 @@ func recoverShardedBooks(
 			applyErr = applyReplayCommand(book, cmd)
 		}
 		if applyErr != nil {
+			if unifiedApplier != nil && !sequencer.IsTransactionDomainError(applyErr) {
+				return fmt.Errorf(
+					"gateway: recover unified transaction %d: %w",
+					index,
+					applyErr,
+				)
+			}
 			logrus.WithError(applyErr).WithFields(logrus.Fields{
 				"market":   cmd.Market,
 				"walIndex": index,
@@ -740,11 +791,20 @@ func applyUnifiedRecoveryTransaction(
 	if err := applier.Prepare(ctx, index, tx); err != nil {
 		return err
 	}
+	if command.IsAccountOnlyTransaction(tx) {
+		if err := applier.Finalize(ctx, index, tx, nil, nil); err != nil {
+			return err
+		}
+		return nil
+	}
 	trades, applyErr := applyReplayCommandWithTrades(book, tx.Command)
 	if finalizeErr := applier.Finalize(ctx, index, tx, trades, applyErr); finalizeErr != nil {
 		return finalizeErr
 	}
-	return applyErr
+	if applyErr != nil {
+		return sequencer.MarkTransactionDomainError(applyErr)
+	}
+	return nil
 }
 
 func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, error) {

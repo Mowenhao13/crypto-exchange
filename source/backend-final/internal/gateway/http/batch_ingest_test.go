@@ -181,6 +181,257 @@ func TestAppendBatchUsesOneUnifiedCommandTransactionWAL(t *testing.T) {
 	}
 }
 
+func TestUnifiedAccountOnlyDepositRecoversBeforeOrder(t *testing.T) {
+	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
+	dataDir := t.TempDir()
+	config := accountdurable.Config{
+		Directory:        filepath.Join(dataDir, "account"),
+		Projection:       account.NewMemoryStore(),
+		SnapshotInterval: time.Hour,
+		MaxBatchSize:     64,
+		MaxBatchDelay:    time.Millisecond,
+	}
+	store1, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange1 := newBatchIngestTestExchangeAt(t, dataDir, []int64{7}, store1)
+	accountWALBefore := store1.AccountStats().DurableIndex
+	const depositAmount = account.Amount(1_000_000_000_000)
+	if _, err := exchange1.accounts.Deposit(
+		context.Background(),
+		7,
+		"USDT",
+		depositAmount,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got := store1.AccountStats().DurableIndex; got != accountWALBefore {
+		t.Fatalf("account WAL advanced from %d to %d for deposit", accountWALBefore, got)
+	}
+
+	const reservationAmount = account.Amount(2_000_000_000_000)
+	orderRules := exchange1.orderbooks[MarketETH].MarketRules()
+	results, err := exchange1.runtime.sequencer.SubmitTransactions(
+		context.Background(),
+		[]command.Transaction{{
+			Command: command.Command{
+				Kind:    command.KindPlaceLimit,
+				Market:  string(MarketETH),
+				OrderID: 101,
+				UserID:  7,
+				Size:    engine.QtyLots(reservationAmount),
+				Price:   1,
+				Bid:     true,
+				PriceScale:   orderRules.PriceScale,
+				QtyScale:     orderRules.QtyScale,
+				QuoteScale:   orderRules.QuoteScale,
+				ScaleVersion: orderRules.ScaleVersion,
+			},
+			Reservation: &command.ReservationEffect{
+				ReservationID: "order:101",
+				UserID:        7,
+				Currency:      "USDT",
+				Amount:        int64(reservationAmount),
+				CreatedAt:     time.Now().UnixMilli(),
+			},
+		}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("place result=%+v", results)
+	}
+	manager1, _ := exchange1.accounts.UnifiedTransactions()
+	if got := manager1.UnifiedCommandIndex(); got != 2 {
+		t.Fatalf("unified command index=%d want=2", got)
+	}
+	balanceBefore, err := exchange1.accounts.Balance(context.Background(), 7, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balanceBefore.Available != 0 || balanceBefore.Frozen != reservationAmount {
+		t.Fatalf("balance before restart=%+v", balanceBefore)
+	}
+	if err := exchange1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	config.Projection = account.NewMemoryStore()
+	store2, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store2.Close(); err != nil {
+			t.Errorf("close second durable store: %v", err)
+		}
+	})
+	exchange2 := newBatchIngestTestExchangeAtWithFunding(t, dataDir, []int64{7}, false, store2)
+	balanceAfter, err := exchange2.accounts.Balance(context.Background(), 7, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balanceAfter.Available != 0 || balanceAfter.Frozen != reservationAmount {
+		t.Fatalf("recovered balance=%+v", balanceAfter)
+	}
+	if _, ok := exchange2.orderbooks[MarketETH].OpenOrder(101); !ok {
+		t.Fatal("recovered order is missing")
+	}
+	manager2, _ := exchange2.accounts.UnifiedTransactions()
+	if got := manager2.UnifiedCommandIndex(); got != 2 {
+		t.Fatalf("recovered unified command index=%d want=2", got)
+	}
+}
+
+func TestUnifiedTradeThenWithdrawalRecoversInCommandOrder(t *testing.T) {
+	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
+	dataDir := t.TempDir()
+	config := accountdurable.Config{
+		Directory:        filepath.Join(dataDir, "account"),
+		Projection:       account.NewMemoryStore(),
+		SnapshotInterval: time.Hour,
+		MaxBatchSize:     64,
+		MaxBatchDelay:    time.Millisecond,
+	}
+	store1, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange1 := newBatchIngestTestExchangeAt(t, dataDir, []int64{7, 8}, store1)
+	createdAt := time.Now().UnixMilli()
+	orderRules := exchange1.orderbooks[MarketETH].MarketRules()
+	results, err := exchange1.runtime.sequencer.SubmitTransactions(
+		context.Background(),
+		[]command.Transaction{
+			{
+				Command: command.Command{
+					Kind:    command.KindPlaceLimit,
+					Market:  string(MarketETH),
+					OrderID: 201,
+					UserID:  7,
+					Size:    1_000_000,
+					Price:   100_000_000,
+					Bid:     false,
+					PriceScale:   orderRules.PriceScale,
+					QtyScale:     orderRules.QtyScale,
+					QuoteScale:   orderRules.QuoteScale,
+					ScaleVersion: orderRules.ScaleVersion,
+				},
+				Reservation: &command.ReservationEffect{
+					ReservationID: "order:201",
+					UserID:        7,
+					Currency:      "ETH",
+					Amount:        1_000_000,
+					CreatedAt:     createdAt,
+				},
+			},
+			{
+				Command: command.Command{
+					Kind:    command.KindPlaceLimit,
+					Market:  string(MarketETH),
+					OrderID: 202,
+					UserID:  8,
+					Size:    1_000_000,
+					Price:   100_000_000,
+					Bid:     true,
+					PriceScale:   orderRules.PriceScale,
+					QtyScale:     orderRules.QtyScale,
+					QuoteScale:   orderRules.QuoteScale,
+					ScaleVersion: orderRules.ScaleVersion,
+				},
+				Reservation: &command.ReservationEffect{
+					ReservationID: "order:202",
+					UserID:        8,
+					Currency:      "USDT",
+					Amount:        1_000_000,
+					CreatedAt:     createdAt,
+				},
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range results {
+		if results[i].Err != nil {
+			t.Fatalf("trade command %d: %v", i, results[i].Err)
+		}
+	}
+	if active := exchange1.orderbooks[MarketETH].ActiveOrderCount(); active != 0 {
+		t.Fatalf("active orders after trade=%d want=0", active)
+	}
+	sellerBalance, err := exchange1.accounts.Balance(context.Background(), 7, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sellerBalance.Available <= 1_000_000_000_000 {
+		t.Fatalf("trade did not increase seller quote balance: %+v", sellerBalance)
+	}
+	if err := exchange1.accounts.Reserve(
+		context.Background(),
+		"withdraw-after-trade",
+		7,
+		"USDT",
+		sellerBalance.Available,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := exchange1.accounts.SettleWithdrawal(
+		context.Background(),
+		"withdraw-after-trade-settled",
+		"withdraw-after-trade",
+	); err != nil {
+		t.Fatal(err)
+	}
+	manager1, _ := exchange1.accounts.UnifiedTransactions()
+	if got := manager1.UnifiedCommandIndex(); got != 4 {
+		t.Fatalf("unified command index=%d want=4", got)
+	}
+	if err := exchange1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	config.Projection = account.NewMemoryStore()
+	store2, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store2.Close(); err != nil {
+			t.Errorf("close second durable store: %v", err)
+		}
+	})
+	exchange2 := newBatchIngestTestExchangeAtWithFunding(
+		t,
+		dataDir,
+		[]int64{7, 8},
+		false,
+		store2,
+	)
+	recoveredBalance, err := exchange2.accounts.Balance(context.Background(), 7, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recoveredBalance.Available != 0 || recoveredBalance.Frozen != 0 {
+		t.Fatalf("recovered withdrawal balance=%+v", recoveredBalance)
+	}
+	if active := exchange2.orderbooks[MarketETH].ActiveOrderCount(); active != 0 {
+		t.Fatalf("recovered active orders=%d want=0", active)
+	}
+	manager2, _ := exchange2.accounts.UnifiedTransactions()
+	if got := manager2.UnifiedCommandIndex(); got != 4 {
+		t.Fatalf("recovered unified command index=%d want=4", got)
+	}
+}
+
 func TestUnifiedCommandWALRecoversAccountAndOrderbookTogether(t *testing.T) {
 	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
 	dataDir := t.TempDir()
@@ -657,6 +908,23 @@ func newBatchIngestTestExchangeAt(
 	stores ...account.Store,
 ) *Exchange {
 	t.Helper()
+	return newBatchIngestTestExchangeAtWithFunding(
+		t,
+		dataDir,
+		userIDs,
+		true,
+		stores...,
+	)
+}
+
+func newBatchIngestTestExchangeAtWithFunding(
+	t *testing.T,
+	dataDir string,
+	userIDs []int64,
+	fundAccounts bool,
+	stores ...account.Store,
+) *Exchange {
+	t.Helper()
 	t.Setenv("EXCHANGE_DATA_DIR", dataDir)
 	t.Setenv("EXCHANGE_INGEST_SOCKET", "off")
 	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "1h")
@@ -673,6 +941,9 @@ func newBatchIngestTestExchangeAt(
 	for _, userID := range userIDs {
 		if err := users.EnsureSystemUser(context.Background(), userID, "batch"); err != nil {
 			t.Fatal(err)
+		}
+		if !fundAccounts {
+			continue
 		}
 		for _, currency := range []string{"ETH", "USDT"} {
 			if _, err := accounts.EnsureAccount(context.Background(), userID, currency); err != nil {

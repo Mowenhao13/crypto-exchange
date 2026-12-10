@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -124,6 +125,137 @@ func TestSequencerOrdersWALBeforeParallelMarketApply(t *testing.T) {
 	}
 }
 
+func TestSequencerExecutesAccountOnlyTransaction(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applier := &recordingTransactionApplier{}
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": engine.NewOrderbook()},
+		Options{
+			MaxBatch:           16,
+			MaxDelay:           time.Millisecond,
+			CommitDelay:        time.Millisecond,
+			TransactionApplier: applier,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx := command.Transaction{AccountEffects: []byte(`[{"version":1,"kind":3}]`)}
+	results, err := sequencer.SubmitTransactions(context.Background(), []command.Transaction{tx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("account-only result=%+v", results)
+	}
+	if results[0].Result.Index != 1 {
+		t.Fatalf("account-only index=%d want=1", results[0].Result.Index)
+	}
+	if got := applier.indexes(); !reflect.DeepEqual(got, []uint64{1, 1}) {
+		t.Fatalf("applier indexes=%v want=[1 1]", got)
+	}
+
+	var transactions int
+	if err := journal.ReplayTransactionsFrom(1, func(index uint64, tx command.Transaction) error {
+		transactions++
+		if index != 1 || !command.IsAccountOnlyTransaction(tx) {
+			t.Fatalf("replayed index=%d tx=%+v", index, tx)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if transactions != 1 {
+		t.Fatalf("replayed transactions=%d want=1", transactions)
+	}
+	if err := sequencer.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSequencerStopsAfterAccountOnlyInfrastructureError(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := errors.New("account state unavailable")
+	applier := &recordingTransactionApplier{prepareErr: expected}
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": engine.NewOrderbook()},
+		Options{TransactionApplier: applier},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := sequencer.SubmitTransactions(context.Background(), []command.Transaction{{
+		AccountEffects: []byte(`[{"version":1,"kind":3}]`),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || !errors.Is(results[0].Err, expected) {
+		t.Fatalf("account-only result=%+v want error %v", results, expected)
+	}
+	select {
+	case <-sequencer.failed:
+	case <-time.After(time.Second):
+		t.Fatal("sequencer did not stop after infrastructure error")
+	}
+	if _, err := sequencer.SubmitTransactions(context.Background(), []command.Transaction{{
+		AccountEffects: []byte(`[{"version":1,"kind":3}]`),
+	}}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("submit after infrastructure error=%v want %v", err, ErrUnavailable)
+	}
+	if err := sequencer.Close(); err == nil {
+		t.Fatal("close did not report the account infrastructure error")
+	}
+}
+
+func TestSequencerReportsAccountOnlyDomainErrorWithoutStopping(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := errors.New("insufficient funds")
+	applier := &recordingTransactionApplier{
+		prepareErr: MarkTransactionDomainError(expected),
+	}
+	sequencer, err := New(
+		journal,
+		map[string]*engine.Orderbook{"ETH-USDT": engine.NewOrderbook()},
+		Options{TransactionApplier: applier},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+
+	results, err := sequencer.SubmitTransactions(context.Background(), []command.Transaction{{
+		AccountEffects: []byte(`[{"version":1,"kind":3}]`),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 ||
+		!errors.Is(results[0].Err, expected) ||
+		!IsTransactionDomainError(results[0].Err) {
+		t.Fatalf("account-only result=%+v", results)
+	}
+	applier.setPrepareErr(nil)
+	if _, err := sequencer.SubmitTransactions(context.Background(), []command.Transaction{{
+		AccountEffects: []byte(`[{"version":1,"kind":3}]`),
+	}}); err != nil {
+		t.Fatalf("sequencer stopped after domain error: %v", err)
+	}
+}
+
 func TestSequencerBarrierAdvancesIdleMarkets(t *testing.T) {
 	journal, err := command.Open(t.TempDir(), wal.Options{})
 	if err != nil {
@@ -172,6 +304,52 @@ func TestSequencerBarrierAdvancesIdleMarkets(t *testing.T) {
 			t.Fatalf("%s last=%d target=%d", market, last, target)
 		}
 	}
+}
+
+type recordingTransactionApplier struct {
+	mu          sync.Mutex
+	prepares    []uint64
+	finalizes   []uint64
+	prepareErr  error
+	finalizeErr error
+}
+
+func (a *recordingTransactionApplier) Prepare(
+	_ context.Context,
+	index uint64,
+	_ command.Transaction,
+) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.prepares = append(a.prepares, index)
+	return a.prepareErr
+}
+
+func (a *recordingTransactionApplier) Finalize(
+	_ context.Context,
+	index uint64,
+	_ command.Transaction,
+	_ []engine.TradeEvent,
+	_ error,
+) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.finalizes = append(a.finalizes, index)
+	return a.finalizeErr
+}
+
+func (a *recordingTransactionApplier) indexes() []uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	indexes := append([]uint64(nil), a.prepares...)
+	indexes = append(indexes, a.finalizes...)
+	return indexes
+}
+
+func (a *recordingTransactionApplier) setPrepareErr(err error) {
+	a.mu.Lock()
+	a.prepareErr = err
+	a.mu.Unlock()
 }
 
 func TestSequencerSubmitBatchPreservesContiguousCommandOrder(t *testing.T) {

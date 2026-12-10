@@ -122,6 +122,10 @@ func decodeTransaction(payload []byte, validate bool) (Transaction, error) {
 	if commandSize < 0 || commandSize > len(payload)-transactionHeaderSize {
 		return Transaction{}, ErrInvalidEncoding
 	}
+	if flags&transactionAccountBit != 0 &&
+		(commandSize != 0 || flags&transactionReservationBit != 0) {
+		return Transaction{}, ErrInvalidEncoding
+	}
 	commandEnd := transactionHeaderSize + commandSize
 	var cmd Command
 	if commandSize > 0 {
@@ -204,6 +208,10 @@ func decodeTransaction(payload []byte, validate bool) (Transaction, error) {
 }
 
 func TransactionEncodedSize(tx Transaction) (int, error) {
+	if len(tx.AccountEffects) > 0 &&
+		(tx.Command.Kind != 0 || tx.Reservation != nil) {
+		return 0, ErrInvalidCommand
+	}
 	commandSize := 0
 	if tx.Command.Kind != 0 {
 		var err error

@@ -1,6 +1,9 @@
 package account
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 const MutationVersion = 1
 
@@ -40,6 +43,50 @@ type Mutation struct {
 	ReleaseReservationIDs []string             `json:"release_reservation_ids,omitempty"`
 	Settlement            TradeSettlement      `json:"settlement,omitempty"`
 	Settlements           []TradeSettlement    `json:"settlements,omitempty"`
+}
+
+func ValidateAccountOnlyMutation(mutation Mutation) error {
+	if mutation.Version != MutationVersion {
+		return fmt.Errorf("account: unsupported mutation version %d", mutation.Version)
+	}
+	switch mutation.Kind {
+	case MutationEnsureAccount:
+		if mutation.UserID <= 0 || mutation.Currency == "" || mutation.UpdatedAt <= 0 {
+			return fmt.Errorf("account: invalid ensure-account mutation")
+		}
+	case MutationEnsureAccounts:
+		if mutation.UserID <= 0 || len(mutation.Currencies) == 0 || mutation.UpdatedAt <= 0 {
+			return fmt.Errorf("account: invalid ensure-accounts mutation")
+		}
+		for _, currency := range mutation.Currencies {
+			if currency == "" {
+				return fmt.Errorf("account: invalid ensure-accounts mutation")
+			}
+		}
+	case MutationCreditDeposit:
+		if mutation.Reference == "" ||
+			mutation.UserID <= 0 ||
+			mutation.Currency == "" ||
+			mutation.Amount <= 0 ||
+			mutation.CreatedAt <= 0 {
+			return fmt.Errorf("account: invalid deposit mutation")
+		}
+	case MutationReserve:
+		if mutation.ReservationID == "" ||
+			mutation.UserID <= 0 ||
+			mutation.Currency == "" ||
+			mutation.Amount <= 0 ||
+			mutation.CreatedAt <= 0 {
+			return fmt.Errorf("account: invalid reserve mutation")
+		}
+	case MutationSettleWithdrawal, MutationReleaseWithdrawal:
+		if mutation.Reference == "" || mutation.ReservationID == "" || mutation.CreatedAt <= 0 {
+			return fmt.Errorf("account: invalid withdrawal mutation")
+		}
+	default:
+		return fmt.Errorf("account: unsupported account-only mutation kind %d", mutation.Kind)
+	}
+	return nil
 }
 
 type BatchMutationApplier interface {

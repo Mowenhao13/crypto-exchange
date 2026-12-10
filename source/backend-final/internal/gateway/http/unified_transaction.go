@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -37,8 +38,37 @@ func (a *unifiedAccountApplier) Prepare(
 	tx command.Transaction,
 ) error {
 	manager, _ := a.accounts.UnifiedTransactions()
+	var accountMutations []account.Mutation
+	if command.IsAccountOnlyTransaction(tx) {
+		var err error
+		accountMutations, err = decodeUnifiedAccountEffects(tx.AccountEffects)
+		if err != nil {
+			return err
+		}
+	}
 	if err := manager.BeginUnifiedTransaction(commandIndex); err != nil {
 		return err
+	}
+	if len(accountMutations) > 0 {
+		errorsByMutation := manager.ApplyUnifiedMutations(ctx, accountMutations)
+		if len(errorsByMutation) != len(accountMutations) {
+			manager.AbortUnifiedTransaction()
+			return errors.New("gateway: unified account mutation result count mismatch")
+		}
+		for _, err := range errorsByMutation {
+			if err == nil {
+				continue
+			}
+			if account.IsDomainError(err) {
+				if finishErr := manager.FinishUnifiedTransaction(commandIndex); finishErr != nil {
+					return finishErr
+				}
+				return sequencer.MarkTransactionDomainError(err)
+			}
+			manager.AbortUnifiedTransaction()
+			return fmt.Errorf("gateway: unified account mutation: %w", err)
+		}
+		return nil
 	}
 	if tx.Reservation == nil {
 		return nil
@@ -59,7 +89,7 @@ func (a *unifiedAccountApplier) Prepare(
 		if finishErr := manager.FinishUnifiedTransaction(commandIndex); finishErr != nil {
 			return finishErr
 		}
-		return err
+		return sequencer.MarkTransactionDomainError(err)
 	}
 	manager.AbortUnifiedTransaction()
 	return err
@@ -73,6 +103,12 @@ func (a *unifiedAccountApplier) Finalize(
 	commandErr error,
 ) error {
 	manager, _ := a.accounts.UnifiedTransactions()
+	if command.IsAccountOnlyTransaction(tx) {
+		if err := manager.FinishUnifiedTransaction(commandIndex); err != nil {
+			return fmt.Errorf("gateway: finish unified account transaction: %w", err)
+		}
+		return nil
+	}
 	cmd := tx.Command
 	mutations := make([]account.Mutation, 0, 2)
 	if len(trades) > 0 {
@@ -114,6 +150,74 @@ func (a *unifiedAccountApplier) Finalize(
 	if err := manager.FinishUnifiedTransaction(commandIndex); err != nil {
 		return fmt.Errorf("gateway: finish unified account transaction: %w", err)
 	}
+	return nil
+}
+
+func decodeUnifiedAccountEffects(payload []byte) ([]account.Mutation, error) {
+	if len(payload) == 0 {
+		return nil, errors.New("gateway: account-only transaction has no effects")
+	}
+	var mutations []account.Mutation
+	if err := json.Unmarshal(payload, &mutations); err != nil {
+		return nil, fmt.Errorf("gateway: decode unified account effects: %w", err)
+	}
+	if len(mutations) != 1 {
+		return nil, fmt.Errorf(
+			"gateway: account-only transaction requires exactly one mutation, got %d",
+			len(mutations),
+		)
+	}
+	for i := range mutations {
+		if err := account.ValidateAccountOnlyMutation(mutations[i]); err != nil {
+			return nil, err
+		}
+	}
+	return mutations, nil
+}
+
+func configureUnifiedAccountMutations(
+	accounts *account.Service,
+	marketSequencer *sequencer.Sequencer,
+) error {
+	if accounts == nil {
+		return errors.New("gateway: unified account mutations require accounts")
+	}
+	if marketSequencer == nil {
+		return errors.New("gateway: unified account mutations require a sequencer")
+	}
+	accounts.SetUnifiedMutationSubmitter(func(
+		ctx context.Context,
+		mutations []account.Mutation,
+	) error {
+		if len(mutations) != 1 {
+			return fmt.Errorf(
+				"gateway: unified account submission requires exactly one mutation, got %d",
+				len(mutations),
+			)
+		}
+		normalized := append([]account.Mutation(nil), mutations...)
+		normalized[0].Version = account.MutationVersion
+		if err := account.ValidateAccountOnlyMutation(normalized[0]); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(normalized)
+		if err != nil {
+			return fmt.Errorf("gateway: encode unified account effects: %w", err)
+		}
+		results, err := marketSequencer.SubmitTransactions(ctx, []command.Transaction{{
+			AccountEffects: payload,
+		}})
+		if err != nil {
+			return err
+		}
+		if len(results) != 1 {
+			return fmt.Errorf(
+				"gateway: unified account submission returned %d results",
+				len(results),
+			)
+		}
+		return results[0].Err
+	})
 	return nil
 }
 

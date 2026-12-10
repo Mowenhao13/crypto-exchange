@@ -125,6 +125,9 @@ func (m *Market) run() {
 				request.transaction,
 			); prepareErr != nil {
 				err = prepareErr
+				if !IsTransactionDomainError(prepareErr) && m.onFatal != nil {
+					m.onFatal(prepareErr)
+				}
 			} else {
 				trades, err = applyCommand(m.book, request.transaction.Command)
 				if finalizeErr := m.applier.Finalize(
@@ -135,7 +138,7 @@ func (m *Market) run() {
 					err,
 				); finalizeErr != nil {
 					err = finalizeErr
-					if m.onFatal != nil {
+					if !IsTransactionDomainError(finalizeErr) && m.onFatal != nil {
 						m.onFatal(finalizeErr)
 					}
 				}
