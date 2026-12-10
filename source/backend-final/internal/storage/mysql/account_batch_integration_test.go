@@ -396,6 +396,66 @@ func TestAccountBatchStoreRollsBackPartialSettleTradesMutation(t *testing.T) {
 	assertTableCount(t, ctx, db, "account_reservations", 2)
 }
 
+func TestAccountBatchStoreProjectsCompactBalancesWithoutHotLedgerRows(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	db := openIntegrationDB(t, ctx)
+	resetDatabase(t, db)
+	store, err := mysqlstorage.NewAccountBatchStore(
+		mysqlstorage.NewAccountDAO(db),
+		mysqlstorage.AccountBatchOptions{
+			QueueDepth:         256,
+			MaxBatchSize:       16,
+			MaxBatchDelay:      250 * time.Microsecond,
+			TransactionTimeout: 10 * time.Second,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close account batch store: %v", closeErr)
+		}
+	}()
+
+	balances := []account.BalanceSnapshot{
+		{UserID: 7, Currency: "BTC", Available: 11, Frozen: 2, UpdatedAt: 1},
+		{UserID: 7, Currency: "USDT", Available: 1_000, Frozen: 25, UpdatedAt: 2},
+	}
+	if err := store.ProjectBalances(ctx, balances); err != nil {
+		t.Fatal(err)
+	}
+	balances[0].Available = 9
+	balances[0].Frozen = 4
+	balances[0].UpdatedAt = 3
+	if err := store.ProjectBalances(ctx, balances); err != nil {
+		t.Fatal(err)
+	}
+
+	var btc struct {
+		UserID    int64  `db:"user_id"`
+		Currency  string `db:"currency"`
+		Available int64  `db:"available"`
+		Frozen    int64  `db:"frozen"`
+		UpdatedAt int64  `db:"updated_at"`
+	}
+	if err := db.GetContext(ctx, &btc, `
+		SELECT user_id, currency, available, frozen, updated_at
+		FROM user_assets
+		WHERE user_id = 7 AND currency = 'BTC'`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if btc.UserID != 7 || btc.Currency != "BTC" ||
+		btc.Available != 9 || btc.Frozen != 4 || btc.UpdatedAt != 3 {
+		t.Fatalf("BTC balance=%+v", btc)
+	}
+	assertTableCount(t, ctx, db, "account_reservations", 0)
+	assertTableCount(t, ctx, db, "ledger_entries", 0)
+}
+
 func assertTableCount(t *testing.T, ctx context.Context, db *sqlx.DB, table string, want int) {
 	t.Helper()
 	var count int

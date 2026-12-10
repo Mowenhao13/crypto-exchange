@@ -413,7 +413,10 @@ func startPersistenceShard(
 
 	marketDataQueue := eventstream.New[engine.Event](shardDownstreamCapacity)
 	outboxQueue := eventstream.New[engine.Event](shardOutboxQueueCapacity)
-	privateDataQueue := eventstream.New[engine.Event](shardDownstreamCapacity)
+	var privateDataQueue *eventstream.Queue[engine.Event]
+	if privateData != nil {
+		privateDataQueue = eventstream.New[engine.Event](shardDownstreamCapacity)
+	}
 	projectionTracker := newTradeProjectionTracker(65_536)
 	router, err := eventrouter.NewShard(
 		scope,
@@ -461,6 +464,10 @@ func startPersistenceShard(
 		AlreadySettled:  runtime.settledTrades.contains,
 		OnTradeSettled:  runtime.settledTrades.mark,
 		OrderStatesOnly: !runtime.asyncClearing,
+	}
+	clearingOptions.BatchSize, err = clearingBatchSizeFromEnv()
+	if err != nil {
+		return nil, err
 	}
 	if privateData != nil {
 		clearingOptions.OnBalanceChanged = privateData.PublishBalance
@@ -662,6 +669,34 @@ func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, erro
 	if len(initial) > 256 {
 		options.ApplyQueueDepth = 16
 	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_MAX_BATCH")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return sequencer.Options{}, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_MAX_BATCH")
+		}
+		options.MaxBatch = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_MAX_BATCH_BYTES")); value != "" {
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed <= 0 {
+			return sequencer.Options{}, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_MAX_BATCH_BYTES")
+		}
+		options.MaxBatchBytes = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_MAX_DELAY")); value != "" {
+		parsed, err := time.ParseDuration(value)
+		if err != nil || parsed <= 0 {
+			return sequencer.Options{}, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_MAX_DELAY")
+		}
+		options.MaxDelay = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_COMMIT_DELAY")); value != "" {
+		parsed, err := time.ParseDuration(value)
+		if err != nil || parsed <= 0 {
+			return sequencer.Options{}, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_COMMIT_DELAY")
+		}
+		options.CommitDelay = parsed
+	}
 	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH")); value != "" {
 		parsed, err := strconv.Atoi(value)
 		if err != nil || parsed <= 0 {
@@ -688,6 +723,18 @@ func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, erro
 		true,
 	)
 	return options, nil
+}
+
+func clearingBatchSizeFromEnv() (int, error) {
+	value := strings.TrimSpace(os.Getenv("EXCHANGE_CLEARING_BATCH_SIZE"))
+	if value == "" {
+		return 1_024, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("gateway: invalid EXCHANGE_CLEARING_BATCH_SIZE")
+	}
+	return parsed, nil
 }
 
 func buildShadowSnapshotter(

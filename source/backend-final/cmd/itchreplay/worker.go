@@ -23,7 +23,7 @@ import (
 type replayJob struct {
 	message itchreplay.Message
 	reset   bool
-	done    chan struct{}
+	done    chan error
 }
 
 type liveOrder struct {
@@ -50,6 +50,7 @@ type replayWorker struct {
 	scheduleMu    sync.Mutex
 	scheduled     bool
 	limiter       *semaphore.Weighted
+	rateLimiter   *adaptiveRateLimiter
 	discardQueued atomic.Bool
 
 	orders       map[uint64]liveOrder
@@ -129,7 +130,7 @@ func (w *replayWorker) run(ctx context.Context) {
 				w.recordError(err, itchreplay.Message{})
 			}
 			if resetDone != nil {
-				w.cancelAll(ctx)
+				resetDone <- w.cancelAll(ctx)
 				close(resetDone)
 			}
 		}
@@ -168,7 +169,7 @@ func (w *replayWorker) runPartition(ctx context.Context, started chan<- error) {
 		}
 		if resetDone != nil {
 			w.discardQueued.Store(false)
-			w.cancelAll(ctx)
+			resetDone <- w.cancelAll(ctx)
 			close(resetDone)
 		}
 	}
@@ -177,14 +178,14 @@ func (w *replayWorker) runPartition(ctx context.Context, started chan<- error) {
 func (w *replayWorker) processQueuedBatch(
 	ctx context.Context,
 	first replayJob,
-) (chan struct{}, error) {
+) (chan error, error) {
 	return w.processBatch(ctx, first, false)
 }
 
 func (w *replayWorker) processPartitionBatch(
 	ctx context.Context,
 	first replayJob,
-) (chan struct{}, error) {
+) (chan error, error) {
 	return w.processBatch(ctx, first, true)
 }
 
@@ -192,13 +193,13 @@ func (w *replayWorker) processBatch(
 	ctx context.Context,
 	first replayJob,
 	partition bool,
-) (chan struct{}, error) {
+) (chan error, error) {
 	if first.reset {
 		return first.done, nil
 	}
 	messages := make([]itchreplay.Message, 0, min(w.cfg.batchSize, 64))
 	messages = append(messages, first.message)
-	var resetDone chan struct{}
+	var resetDone chan error
 	deadline := time.Now().Add(w.cfg.batchDelay)
 	var timer *time.Timer
 	if !partition {
@@ -502,36 +503,26 @@ func (w *replayWorker) cancel(ctx context.Context, order liveOrder) error {
 }
 
 func (w *replayWorker) submit(ctx context.Context, cmd command.Command) error {
-	if cmd.Timestamp == 0 {
-		cmd.Timestamp = time.Now().UnixNano()
-	}
-	payload, err := command.Encode(cmd)
+	results, err := w.submitBatch(ctx, []command.Command{cmd})
 	if err != nil {
-		w.state.skipped.Add(1)
 		return err
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, w.cfg.requestTimeout)
-	defer cancel()
-	started := time.Now()
-	_, err = w.client.Append(requestCtx, payload)
-	w.state.recordLatency(time.Since(started))
-	w.state.commands.Add(1)
-	if w.metrics != nil {
-		w.metrics.recordCommand(ctx, time.Since(started))
+	if len(results) == 0 {
+		return fmt.Errorf("ordered command returned no result")
 	}
-	if err != nil {
-		if isOrderNotFound(err) {
-			w.state.skipped.Add(1)
-			return nil
-		}
-		w.state.errors.Add(1)
-		w.metrics.recordError(ctx)
+	if results[0].Err != nil {
+		return results[0].Err
 	}
-	return err
+	return nil
 }
 
 func isOrderNotFound(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "order not found")
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "order not found") ||
+		(strings.Contains(message, "order ") && strings.Contains(message, " not found"))
 }
 
 func (w *replayWorker) makeRoom(ctx context.Context, market string, marketLimit int) {
@@ -644,15 +635,19 @@ func (w *replayWorker) queued() int64 {
 	return int64(len(w.queue))
 }
 
-func (w *replayWorker) cancelAll(ctx context.Context) {
+func (w *replayWorker) cancelAll(ctx context.Context) error {
 	if len(w.orders) == 0 {
 		w.liveRefs = w.liveRefs[:0]
 		w.evictAt = 0
-		return
+		return nil
 	}
 	commands := make([]command.Command, 0, len(w.orders))
+	refs := make([]uint64, 0, len(w.orders))
 	seen := make(map[uint64]struct{}, len(w.orders))
 	for _, ref := range w.liveRefs {
+		if _, ok := seen[ref]; ok {
+			continue
+		}
 		order, ok := w.orders[ref]
 		if !ok {
 			continue
@@ -664,6 +659,7 @@ func (w *replayWorker) cancelAll(ctx context.Context) {
 			OrderID: order.exchangeID,
 			UserID:  order.userID,
 		})
+		refs = append(refs, ref)
 	}
 	for ref, order := range w.orders {
 		if _, ok := seen[ref]; ok {
@@ -675,28 +671,63 @@ func (w *replayWorker) cancelAll(ctx context.Context) {
 			OrderID: order.exchangeID,
 			UserID:  order.userID,
 		})
+		refs = append(refs, ref)
 	}
 	chunkSize := min(w.cfg.batchSize, w.cfg.maxBatchCommands)
 	if chunkSize <= 0 {
 		chunkSize = 1
 	}
+	var cleanupErrors []error
 	for start := 0; start < len(commands); start += chunkSize {
 		end := min(start+chunkSize, len(commands))
-		results, err := w.submitBatch(ctx, commands[start:end])
+		results, err := w.submitBatchForCleanup(ctx, commands[start:end])
 		if err != nil {
+			w.recordError(err, itchreplay.Message{})
+			cleanupErrors = append(cleanupErrors, fmt.Errorf(
+				"cancel orders %d:%d: %w",
+				start,
+				end,
+				err,
+			))
 			continue
 		}
-		for i := range results {
-			if results[i].Err == nil {
-				w.state.cancels.Add(1)
+		for i := start; i < end; i++ {
+			resultIndex := i - start
+			ref := refs[i]
+			if resultIndex >= len(results) {
+				err := fmt.Errorf("missing cleanup result for order reference %d", ref)
+				w.state.errors.Add(1)
+				if w.metrics != nil {
+					w.metrics.recordError(ctx)
+				}
+				w.recordError(err, itchreplay.Message{})
+				cleanupErrors = append(cleanupErrors, err)
+				continue
 			}
+			if results[resultIndex].Err != nil {
+				w.recordError(results[resultIndex].Err, itchreplay.Message{})
+				cleanupErrors = append(cleanupErrors, fmt.Errorf(
+					"cancel order reference %d: %w",
+					ref,
+					results[resultIndex].Err,
+				))
+				continue
+			}
+			if _, ok := w.orders[ref]; !ok {
+				continue
+			}
+			w.removeOrder(ref)
+			w.state.cancels.Add(1)
 		}
 	}
-	w.state.liveOrders.Add(-int64(len(w.orders)))
-	w.orders = make(map[uint64]liveOrder, min(w.cfg.maxOutstandingPerWorker*2, 256))
-	w.marketCounts = make(map[string]int)
-	w.liveRefs = w.liveRefs[:0]
-	w.evictAt = 0
+	w.compactLiveRefs()
+	if len(w.orders) == 0 {
+		w.orders = make(map[uint64]liveOrder, min(w.cfg.maxOutstandingPerWorker*2, 256))
+		w.marketCounts = make(map[string]int)
+		w.liveRefs = w.liveRefs[:0]
+		w.evictAt = 0
+	}
+	return errors.Join(cleanupErrors...)
 }
 
 func (w *replayWorker) marketFor(stock string, locate uint16) string {
@@ -728,12 +759,51 @@ func (w *replayWorker) takerUser(makerUser int64) int64 {
 }
 
 func (w *replayWorker) recordError(err error, message itchreplay.Message) {
-	if w.state.errors.Load()%1000 == 0 {
-		logrus.WithError(err).WithFields(logrus.Fields{
-			"worker": w.id,
-			"type":   string(message.Type),
-			"ref":    message.OrderRef,
-		}).Warn("NASDAQ replay command failed")
+	if err == nil {
+		return
+	}
+	class := replayErrorClass(err)
+	if !w.state.shouldLogError(class, time.Now()) {
+		return
+	}
+	logrus.WithError(err).WithFields(logrus.Fields{
+		"error_class": class,
+		"worker":      w.id,
+		"type":        string(message.Type),
+		"ref":         message.OrderRef,
+	}).Warn("NASDAQ replay command failed")
+}
+
+func replayErrorClass(err error) string {
+	if err == nil {
+		return "none"
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "projection overloaded"):
+		return "projection_overloaded"
+	case strings.Contains(message, "sequencer: overloaded"),
+		strings.Contains(message, "in-flight limit reached"),
+		strings.Contains(message, "ingress queue full"):
+		return "sequencer_overloaded"
+	case strings.Contains(message, "order not found"),
+		strings.Contains(message, "order ") && strings.Contains(message, " not found"):
+		return "order_not_found"
+	case strings.Contains(message, "reservation not found"):
+		return "reservation_not_found"
+	case strings.Contains(message, "operation not found"):
+		return "operation_not_found"
+	case strings.Contains(message, "context deadline exceeded"):
+		return "deadline_exceeded"
+	case strings.Contains(message, "connection refused"):
+		return "connection_refused"
+	case strings.Contains(message, "i/o timeout"):
+		return "io_timeout"
+	default:
+		if len(message) > 80 {
+			message = message[:80]
+		}
+		return message
 	}
 }
 

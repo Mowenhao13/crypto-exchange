@@ -7,6 +7,7 @@ STATE_ROOT="/var/lib/crypto-exchange/soak"
 ITCH_STATE_ROOT="/var/lib/crypto-exchange/nasdaq-multisymbol-soak"
 ITCH_SOURCE="${ITCH_SOURCE:-/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz}"
 ITCH_PARTITION_PLAN="${ITCH_PARTITION_PLAN:-$ITCH_STATE_ROOT/partition-plan.json}"
+ITCH_PREPARTITIONED="${ITCH_PREPARTITIONED:-$ITCH_STATE_ROOT/prepartitioned}"
 ITCH_PARTITION_COUNT="${ITCH_PARTITION_COUNT:-$(nproc)}"
 SYSTEMD_ROOT="/etc/systemd/system"
 MONITORING_ROOT="/opt/crypto-exchange/monitoring"
@@ -46,15 +47,16 @@ upsert_env EXCHANGE_INGEST_SOCKET "$ITCH_STATE_ROOT/ingest.sock"
 upsert_env EXCHANGE_SNAPSHOT_INTERVAL "30m"
 upsert_env EXCHANGE_SOAK_USER_START_ID "2000"
 upsert_env EXCHANGE_SOAK_USER_COUNT "1"
-upsert_env EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER "false"
+upsert_env EXCHANGE_DEMO_ACCOUNT_BALANCE "9000000000000000000"
+upsert_env EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER "true"
 upsert_env EXCHANGE_ACCOUNT_BATCH_QUEUE_DEPTH "65536"
-upsert_env EXCHANGE_ACCOUNT_BATCH_SIZE "64"
+upsert_env EXCHANGE_ACCOUNT_BATCH_SIZE "512"
 upsert_env EXCHANGE_ACCOUNT_BATCH_DELAY "250us"
-upsert_env EXCHANGE_ACCOUNT_BATCH_TIMEOUT "10s"
+upsert_env EXCHANGE_ACCOUNT_BATCH_TIMEOUT "30s"
 upsert_env EXCHANGE_ACCOUNT_DURABLE_ENABLED "true"
-upsert_env EXCHANGE_ACCOUNT_DURABLE_QUEUE_DEPTH "65536"
-upsert_env EXCHANGE_ACCOUNT_DURABLE_BATCH_SIZE "64"
-upsert_env EXCHANGE_ACCOUNT_DURABLE_BATCH_DELAY "250us"
+upsert_env EXCHANGE_ACCOUNT_DURABLE_QUEUE_DEPTH "131072"
+upsert_env EXCHANGE_ACCOUNT_DURABLE_BATCH_SIZE "2048"
+upsert_env EXCHANGE_ACCOUNT_DURABLE_BATCH_DELAY "2ms"
 upsert_env EXCHANGE_ACCOUNT_HISTORY_LIMIT "131072"
 upsert_env EXCHANGE_ACCOUNT_SNAPSHOT_INTERVAL "30m"
 upsert_env EXCHANGE_ACCOUNT_PROJECTION_CURSOR_INTERVAL "1s"
@@ -62,6 +64,8 @@ upsert_env EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE "32"
 upsert_env EXCHANGE_ACCOUNT_PROJECTION_MAX_LAG "1024"
 upsert_env EXCHANGE_ACCOUNT_PROJECTION_LOW_WATERMARK "960"
 upsert_env EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD "true"
+upsert_env EXCHANGE_ACCOUNT_COMPACT_BALANCE_PROJECTION "true"
+upsert_env EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL "250ms"
 upsert_env EXCHANGE_ACCOUNT_PROJECTION_DRAIN_TIMEOUT "30s"
 upsert_env EXCHANGE_ACCOUNT_SNAPSHOT_PROJECTION_TIMEOUT "30s"
 upsert_env EXCHANGE_ACCOUNT_WAL_APPEND_TIMEOUT "15s"
@@ -71,10 +75,19 @@ upsert_env EXCHANGE_BATCH_POOL_BURST_WORKERS "2048"
 upsert_env EXCHANGE_BATCH_POOL_QUEUE_DEPTH "65536"
 upsert_env EXCHANGE_BATCH_POOL_WARM_WORKERS "64"
 upsert_env EXCHANGE_ASYNC_ACCOUNT_CLEARING "true"
+upsert_env EXCHANGE_CLEARING_BATCH_SIZE "1024"
+upsert_env EXCHANGE_OUTBOX_WRITE_BATCH_SIZE "1024"
 upsert_env EXCHANGE_PERSISTENCE_SHARDS "32"
+upsert_env EXCHANGE_PRIVATE_DATA_ENABLED "false"
 upsert_env EXCHANGE_PARTITION_PLAN "$ITCH_STATE_ROOT/partition-plan.json"
 upsert_env EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS "false"
 upsert_env EXCHANGE_SEED_MARKET_ASSETS "true"
+upsert_env EXCHANGE_SEQUENCER_MAX_BATCH "8192"
+upsert_env EXCHANGE_SEQUENCER_MAX_BATCH_BYTES "4194304"
+upsert_env EXCHANGE_SEQUENCER_MAX_DELAY "5ms"
+upsert_env EXCHANGE_SEQUENCER_COMMIT_DELAY "2ms"
+upsert_env EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH "131072"
+upsert_env EXCHANGE_SEQUENCER_MAX_IN_FLIGHT "131072"
 upsert_env EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH "16"
 upsert_env EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE "true"
 upsert_env EXCHANGE_ORDER_POOL_CAPACITY "0"
@@ -89,6 +102,7 @@ sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchreplay ./cmd/itchreplay
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchmarkets ./cmd/itchmarkets
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchpartitions ./cmd/itchpartitions
+  go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchsplit ./cmd/itchsplit
 )
 
 if [[ ! -s "$ITCH_STATE_ROOT/markets.list" ]]; then
@@ -105,6 +119,14 @@ if [[ ! -s "$ITCH_PARTITION_PLAN" || "${ITCH_REBUILD_PARTITION_PLAN:-false}" == 
     -output "$ITCH_PARTITION_PLAN"
   chown crypto-exchange:crypto-exchange "$ITCH_PARTITION_PLAN"
 fi
+
+if [[ ! -s "$ITCH_PREPARTITIONED/manifest.json" ]]; then
+  /usr/local/bin/crypto-exchange-itchsplit \
+    -source "$ITCH_SOURCE" \
+    -partition-plan "$ITCH_PARTITION_PLAN" \
+    -output "$ITCH_PREPARTITIONED"
+fi
+chown -R crypto-exchange:crypto-exchange "$ITCH_PREPARTITIONED"
 
 install -m 0755 "$ROOT/deploy/soak/observe.sh" /usr/local/libexec/crypto-exchange-soak-observe
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange.service" "$SYSTEMD_ROOT/crypto-exchange.service"

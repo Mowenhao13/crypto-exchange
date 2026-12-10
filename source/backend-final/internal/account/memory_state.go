@@ -179,6 +179,11 @@ func (s *MemoryStore) RestoreState(state MemoryState) error {
 	s.operations = operations
 	s.ledger = append([]LedgerEntry(nil), state.Ledger...)
 	s.nextLedgerID = state.NextLedgerID
+	s.dirtyBalances = make(map[accountKey]uint64, len(s.accounts))
+	s.dirtyVersion = 0
+	for key := range s.accounts {
+		s.markBalanceLocked(key)
+	}
 
 	settlementOrder := make([]settlementKey, 0, len(state.SettlementOrder))
 	for _, snapshot := range state.SettlementOrder {

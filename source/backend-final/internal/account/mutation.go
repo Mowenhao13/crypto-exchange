@@ -43,3 +43,9 @@ type Mutation struct {
 type BatchMutationApplier interface {
 	ApplyMutations(ctx context.Context, mutations []Mutation) []error
 }
+
+// BalanceProjector persists compact net balance snapshots without replaying
+// every transient reservation and ledger mutation through the relational store.
+type BalanceProjector interface {
+	ProjectBalances(ctx context.Context, balances []BalanceSnapshot) error
+}

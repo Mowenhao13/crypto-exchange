@@ -22,6 +22,7 @@ type workerScheduler struct {
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
 	dedicated bool
+	rate      *adaptiveRateLimiter
 }
 
 func newPartitionScheduler(
@@ -38,10 +39,12 @@ func newPartitionScheduler(
 		workers:   workers,
 		cancel:    cancel,
 		dedicated: true,
+		rate:      newAdaptiveRateLimiter(cfg, state),
 	}
 	started := make(chan error, len(workers))
 	for _, worker := range workers {
 		worker.limiter = semaphore.NewWeighted(cfg.maxInflightCommands)
+		worker.rateLimiter = scheduler.rate
 		scheduler.wg.Add(1)
 		go func(worker *replayWorker) {
 			defer scheduler.wg.Done()
@@ -89,10 +92,12 @@ func newWorkerScheduler(
 		state:   state,
 		workers: workers,
 		pool:    pool,
+		rate:    newAdaptiveRateLimiter(cfg, state),
 	}
 	limiter := semaphore.NewWeighted(cfg.maxInflightCommands)
 	for _, worker := range workers {
 		worker.limiter = limiter
+		worker.rateLimiter = scheduler.rate
 	}
 	state.setPoolStatsSource(scheduler.stats)
 	return scheduler
@@ -166,7 +171,7 @@ func (s *workerScheduler) drain(worker *replayWorker) {
 				worker.recordError(err, itchreplay.Message{})
 			}
 			if resetDone != nil {
-				worker.cancelAll(s.ctx)
+				resetDone <- worker.cancelAll(s.ctx)
 				close(resetDone)
 			}
 		default:

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +37,7 @@ type config struct {
 	partitionPlan           *itchpartition.Plan
 	partitionByLocate       map[uint16]int
 	marketPeakByLocate      map[uint16]int64
+	prepartitionDir         string
 	pinCPUs                 bool
 	cpuIDs                  []int
 	marketByStock           map[string]string
@@ -52,6 +54,15 @@ type config struct {
 	maxBatchCommands        int
 	batchDelay              time.Duration
 	maxInflightCommands     int64
+	adaptiveRate            bool
+	initialCommandRate      float64
+	minCommandRate          float64
+	maxCommandRate          float64
+	rateIncrease            float64
+	rateDecrease            float64
+	rateAdjustInterval      time.Duration
+	overloadBackoffMin      time.Duration
+	overloadBackoffMax      time.Duration
 	maxOutstanding          int
 	maxOutstandingPerWorker int
 	maxOutstandingPerMarket int
@@ -104,6 +115,7 @@ func parseConfig() (config, error) {
 	flag.StringVar(&marketsRaw, "markets", "", "comma-separated exchange markets; empty derives from symbols")
 	flag.StringVar(&cfg.marketsFile, "markets-file", "", "newline-separated exchange market list")
 	flag.StringVar(&cfg.partitionPlanPath, "partition-plan", "", "static weighted stock partition plan JSON")
+	flag.StringVar(&cfg.prepartitionDir, "prepartition-dir", "", "directory containing one ordered ITCH file per partition")
 	flag.BoolVar(&cfg.pinCPUs, "pin-cpus", true, "pin each replay partition to its assigned CPU")
 	flag.StringVar(&symbolsRaw, "symbols", "", "optional comma-separated Nasdaq stock symbols")
 	flag.BoolVar(&cfg.allSymbols, "all-symbols", false, "replay all symbols present in the source")
@@ -118,6 +130,15 @@ func parseConfig() (config, error) {
 	flag.IntVar(&cfg.maxBatchCommands, "max-batch-commands", 128, "maximum expanded Exchange commands in one UDS batch")
 	flag.DurationVar(&cfg.batchDelay, "batch-delay", 10*time.Millisecond, "maximum wait to fill an ordered UDS batch")
 	flag.Int64Var(&cfg.maxInflightCommands, "max-inflight-commands", 512, "global weighted command limit across replay lanes")
+	flag.BoolVar(&cfg.adaptiveRate, "adaptive-rate", true, "enable shared AIMD command-rate control")
+	flag.Float64Var(&cfg.initialCommandRate, "initial-rate", defaultAdaptiveInitialRate, "initial adaptive command rate per second")
+	flag.Float64Var(&cfg.minCommandRate, "min-rate", defaultAdaptiveMinRate, "minimum adaptive command rate per second")
+	flag.Float64Var(&cfg.maxCommandRate, "max-rate", defaultAdaptiveMaxRate, "maximum adaptive command rate per second")
+	flag.Float64Var(&cfg.rateIncrease, "rate-increase", defaultAdaptiveRateIncrease, "additive command-rate increase per adjustment window")
+	flag.Float64Var(&cfg.rateDecrease, "rate-decrease", defaultAdaptiveRateDecrease, "multiplicative command-rate decrease on overload")
+	flag.DurationVar(&cfg.rateAdjustInterval, "rate-adjust-interval", defaultAdaptiveAdjustInterval, "minimum interval between adaptive rate adjustments")
+	flag.DurationVar(&cfg.overloadBackoffMin, "overload-backoff-min", defaultOverloadBackoffMin, "minimum overload retry backoff")
+	flag.DurationVar(&cfg.overloadBackoffMax, "overload-backoff-max", defaultOverloadBackoffMax, "maximum overload retry backoff")
 	flag.IntVar(&cfg.maxOutstanding, "max-outstanding", 65_536, "maximum live exchange orders across the replay process")
 	flag.IntVar(&cfg.maxOutstandingPerWorker, "max-outstanding-per-worker", 0, "maximum live orders in one replay worker; 0 uses max-outstanding")
 	flag.IntVar(&cfg.maxOutstandingPerMarket, "max-outstanding-per-market", 32_768, "fallback maximum live orders per market when no tier applies")
@@ -190,6 +211,26 @@ func parseConfig() (config, error) {
 	}
 	if int64(cfg.maxBatchCommands) > cfg.maxInflightCommands {
 		return config{}, errors.New("max-batch-commands must not exceed max-inflight-commands")
+	}
+	if cfg.adaptiveRate {
+		if cfg.initialCommandRate <= 0 || cfg.minCommandRate <= 0 ||
+			cfg.maxCommandRate <= 0 || cfg.initialCommandRate < cfg.minCommandRate ||
+			cfg.initialCommandRate > cfg.maxCommandRate {
+			return config{}, errors.New("adaptive rates must be positive and ordered min <= initial <= max")
+		}
+		if cfg.rateIncrease <= 0 {
+			return config{}, errors.New("rate-increase must be positive")
+		}
+		if cfg.rateDecrease <= 0 || cfg.rateDecrease >= 1 {
+			return config{}, errors.New("rate-decrease must be between 0 and 1")
+		}
+		if cfg.rateAdjustInterval <= 0 {
+			return config{}, errors.New("rate-adjust-interval must be positive")
+		}
+		if cfg.overloadBackoffMin <= 0 ||
+			cfg.overloadBackoffMax < cfg.overloadBackoffMin {
+			return config{}, errors.New("overload backoff must be positive and ordered min <= max")
+		}
 	}
 	if cfg.marketsFile != "" && strings.TrimSpace(marketsRaw) == "" {
 		fileMarkets, err := readMarketFile(cfg.marketsFile)
@@ -282,6 +323,9 @@ func parseConfig() (config, error) {
 			}
 		}
 	}
+	if cfg.prepartitionDir != "" && cfg.partitionPlan == nil {
+		return config{}, errors.New("prepartition-dir requires partition-plan")
+	}
 	cfg.userIDs, err = parseUserIDs(userIDsRaw)
 	if err != nil {
 		return config{}, err
@@ -346,6 +390,7 @@ func run(cfg config) error {
 		"socket":                 cfg.socket,
 		"markets":                cfg.markets,
 		"partition_plan":         cfg.partitionPlanPath,
+		"prepartition_dir":       cfg.prepartitionDir,
 		"partitions":             cfg.workers,
 		"partition_cpus":         cfg.cpuIDs,
 		"pin_cpus":               cfg.pinCPUs,
@@ -361,6 +406,15 @@ func run(cfg config) error {
 		"max_batch_commands":     cfg.maxBatchCommands,
 		"batch_delay":            cfg.batchDelay,
 		"max_inflight_commands":  cfg.maxInflightCommands,
+		"adaptive_rate":          cfg.adaptiveRate,
+		"initial_command_rate":   cfg.initialCommandRate,
+		"min_command_rate":       cfg.minCommandRate,
+		"max_command_rate":       cfg.maxCommandRate,
+		"rate_increase":          cfg.rateIncrease,
+		"rate_decrease":          cfg.rateDecrease,
+		"rate_adjust_interval":   cfg.rateAdjustInterval,
+		"overload_backoff_min":   cfg.overloadBackoffMin,
+		"overload_backoff_max":   cfg.overloadBackoffMax,
 		"max_outstanding":        cfg.maxOutstanding,
 		"max_outstanding_worker": cfg.maxOutstandingPerWorker,
 		"max_outstanding_market": cfg.maxOutstandingPerMarket,
@@ -475,6 +529,193 @@ func markProviderProgress(ctx context.Context, provider *observability.Provider)
 	}
 }
 
+func replayPrepartitionedSource(
+	ctx context.Context,
+	cfg config,
+	state *runState,
+	metrics *replayMetrics,
+	workers []*replayWorker,
+	scheduler *workerScheduler,
+) error {
+	if err := verifyPrepartitionDir(cfg.prepartitionDir, len(workers)); err != nil {
+		return err
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cycleCtx, cancel := context.WithCancel(ctx)
+		errCh := make(chan error, len(workers))
+		var wait sync.WaitGroup
+		for id, worker := range workers {
+			id, worker := id, worker
+			wait.Add(1)
+			go func() {
+				defer wait.Done()
+				path := filepath.Join(cfg.prepartitionDir, itchpartition.ChunkFilename(id))
+				if err := replayPartitionFile(cycleCtx, cfg, state, metrics, scheduler, worker, path); err != nil {
+					errCh <- fmt.Errorf("replay partition %d: %w", id, err)
+					cancel()
+				}
+			}()
+		}
+		wait.Wait()
+		cancel()
+		close(errCh)
+
+		var firstErr error
+		for err := range errCh {
+			if firstErr == nil && !errors.Is(err, context.Canceled) {
+				firstErr = err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if firstErr != nil {
+			return firstErr
+		}
+		if err := resetWorkers(ctx, workers, scheduler, state, false); err != nil {
+			return err
+		}
+		state.sourceLoops.Add(1)
+		logrus.WithFields(logrus.Fields{
+			"source_loops": state.sourceLoops.Load(),
+			"messages":     state.messages.Load(),
+			"commands":     state.commands.Load(),
+			"partitions":   len(workers),
+		}).Info("NASDAQ ITCH prepartitioned source completed one replay cycle")
+		if !cfg.loop {
+			return nil
+		}
+	}
+}
+
+type prepartitionManifest struct {
+	Version        int      `json:"version"`
+	PartitionCount int      `json:"partition_count"`
+	Partitions     []uint64 `json:"partition_messages"`
+}
+
+func verifyPrepartitionDir(dir string, workers int) error {
+	contents, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return fmt.Errorf("read prepartition manifest: %w", err)
+	}
+	var manifest prepartitionManifest
+	if err := json.Unmarshal(contents, &manifest); err != nil {
+		return fmt.Errorf("decode prepartition manifest: %w", err)
+	}
+	if manifest.Version != 1 ||
+		manifest.PartitionCount != workers ||
+		len(manifest.Partitions) != workers {
+		return fmt.Errorf(
+			"prepartition manifest count version=%d count=%d partitions=%d workers=%d",
+			manifest.Version,
+			manifest.PartitionCount,
+			len(manifest.Partitions),
+			workers,
+		)
+	}
+	for id := 0; id < workers; id++ {
+		path := filepath.Join(dir, itchpartition.ChunkFilename(id))
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("inspect prepartition %d: %w", id, err)
+		}
+		if info.Size() == 0 {
+			return fmt.Errorf("prepartition %d is empty", id)
+		}
+	}
+	return nil
+}
+
+func replayPartitionFile(
+	ctx context.Context,
+	cfg config,
+	state *runState,
+	metrics *replayMetrics,
+	scheduler *workerScheduler,
+	worker *replayWorker,
+	path string,
+) error {
+	const accountingBatchSize = 4_096
+	reader, err := itchreplay.Open(path)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+
+	var (
+		pendingMessages  uint64
+		pendingRelevant  uint64
+		pendingSkipped   uint64
+		pendingLastStock string
+		firstTimestamp   uint64
+		cycleStart       = time.Now()
+	)
+	flushAccounting := func() {
+		if pendingMessages > 0 {
+			state.messages.Add(pendingMessages)
+			metrics.recordMessages(ctx, int64(pendingMessages))
+			pendingMessages = 0
+		}
+		if pendingRelevant > 0 {
+			state.relevant.Add(pendingRelevant)
+			pendingRelevant = 0
+		}
+		if pendingSkipped > 0 {
+			state.skipped.Add(pendingSkipped)
+			pendingSkipped = 0
+		}
+		if pendingLastStock != "" {
+			state.lastStock.Store(pendingLastStock)
+			pendingLastStock = ""
+		}
+	}
+	defer flushAccounting()
+
+	for {
+		message, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		pendingMessages++
+		if message.Stock == "" && (cfg.allSymbols || len(cfg.symbols) > 0) {
+			pendingSkipped++
+			if pendingMessages >= accountingBatchSize {
+				flushAccounting()
+			}
+			continue
+		}
+		if len(cfg.symbols) > 0 {
+			if _, ok := cfg.symbols[message.Stock]; !ok {
+				pendingSkipped++
+				if pendingMessages >= accountingBatchSize {
+					flushAccounting()
+				}
+				continue
+			}
+		}
+		if firstTimestamp == 0 {
+			firstTimestamp = message.TimestampNanos
+			cycleStart = time.Now()
+		}
+		pace(ctx, cycleStart, firstTimestamp, message.TimestampNanos, cfg.speed)
+		pendingRelevant++
+		pendingLastStock = message.Stock
+		if err := scheduler.enqueue(ctx, worker, replayJob{message: message}); err != nil {
+			return err
+		}
+		if pendingMessages >= accountingBatchSize {
+			flushAccounting()
+		}
+	}
+}
+
 func replaySource(
 	ctx context.Context,
 	cfg config,
@@ -483,6 +724,37 @@ func replaySource(
 	workers []*replayWorker,
 	scheduler *workerScheduler,
 ) error {
+	if cfg.prepartitionDir != "" {
+		return replayPrepartitionedSource(ctx, cfg, state, metrics, workers, scheduler)
+	}
+	const accountingBatchSize = 4_096
+	var (
+		pendingMessages  uint64
+		pendingRelevant  uint64
+		pendingSkipped   uint64
+		pendingLastStock string
+	)
+	flushAccounting := func() {
+		if pendingMessages > 0 {
+			state.messages.Add(pendingMessages)
+			metrics.recordMessages(ctx, int64(pendingMessages))
+			pendingMessages = 0
+		}
+		if pendingRelevant > 0 {
+			state.relevant.Add(pendingRelevant)
+			pendingRelevant = 0
+		}
+		if pendingSkipped > 0 {
+			state.skipped.Add(pendingSkipped)
+			pendingSkipped = 0
+		}
+		if pendingLastStock != "" {
+			state.lastStock.Store(pendingLastStock)
+			pendingLastStock = ""
+		}
+	}
+	defer flushAccounting()
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -502,15 +774,20 @@ func replaySource(
 				_ = reader.Close()
 				return err
 			}
-			state.messages.Add(1)
-			metrics.recordMessages(ctx, 1)
+			pendingMessages++
 			if message.Stock == "" && (cfg.allSymbols || len(cfg.symbols) > 0) {
-				state.skipped.Add(1)
+				pendingSkipped++
+				if pendingMessages >= accountingBatchSize {
+					flushAccounting()
+				}
 				continue
 			}
 			if len(cfg.symbols) > 0 {
 				if _, ok := cfg.symbols[message.Stock]; !ok {
-					state.skipped.Add(1)
+					pendingSkipped++
+					if pendingMessages >= accountingBatchSize {
+						flushAccounting()
+					}
 					continue
 				}
 			}
@@ -519,11 +796,14 @@ func replaySource(
 				cycleStart = time.Now()
 			}
 			pace(ctx, cycleStart, firstTimestamp, message.TimestampNanos, cfg.speed)
-			state.relevant.Add(1)
-			state.lastStock.Store(message.Stock)
+			pendingRelevant++
+			pendingLastStock = message.Stock
 			partition, ok := cfg.partitionFor(message)
 			if !ok {
-				state.skipped.Add(1)
+				pendingSkipped++
+				if pendingMessages >= accountingBatchSize {
+					flushAccounting()
+				}
 				continue
 			}
 			worker := workers[partition]
@@ -531,6 +811,9 @@ func replaySource(
 			if err := scheduler.enqueue(ctx, worker, job); err != nil {
 				_ = reader.Close()
 				return err
+			}
+			if pendingMessages >= accountingBatchSize {
+				flushAccounting()
 			}
 		}
 		_ = reader.Close()
@@ -558,26 +841,34 @@ func resetWorkers(
 ) error {
 	resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	dones := make([]chan struct{}, len(workers))
+	dones := make([]chan error, len(workers))
 	for i, worker := range workers {
 		if dropPending {
 			worker.dropQueued()
 		}
-		done := make(chan struct{})
+		done := make(chan error, 1)
 		dones[i] = done
 		job := replayJob{reset: true, done: done}
 		if err := scheduler.enqueue(resetCtx, worker, job); err != nil {
 			return err
 		}
 	}
-	for _, done := range dones {
+	var cleanupErrors []error
+	for i, done := range dones {
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf(
+					"worker %d cleanup: %w",
+					i,
+					err,
+				))
+			}
 		case <-resetCtx.Done():
 			return resetCtx.Err()
 		}
 	}
-	return nil
+	return errors.Join(cleanupErrors...)
 }
 
 func pace(ctx context.Context, started time.Time, first, current uint64, speed float64) {
@@ -638,6 +929,8 @@ func startStatusWriter(ctx context.Context, cfg config, state *runState) chan st
 				logrus.WithFields(logrus.Fields{
 					"messages":     snapshot.Messages,
 					"commands":     snapshot.Commands,
+					"attempts":     snapshot.Attempts,
+					"overloads":    snapshot.Overloads,
 					"batches":      snapshot.Batches,
 					"live_orders":  snapshot.LiveOrders,
 					"queue_depth":  snapshot.QueueDepth,
@@ -645,6 +938,7 @@ func startStatusWriter(ctx context.Context, cfg config, state *runState) chan st
 					"pool_queued":  snapshot.PoolQueued,
 					"p99_ms":       snapshot.P99MS,
 					"errors":       snapshot.Errors,
+					"command_rate": snapshot.CommandRate,
 				}).Info("NASDAQ replay status")
 			}
 		}

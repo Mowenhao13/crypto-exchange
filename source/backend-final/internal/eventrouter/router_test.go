@@ -209,6 +209,35 @@ func TestRouterRejectsInvalidDependencies(t *testing.T) {
 	}
 }
 
+func TestShardRouterAllowsDisabledPrivateFanout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	upstream := eventstream.New[engine.Event](4)
+	marketData := eventstream.New[engine.Event](4)
+	outboxStore := eventstream.New[engine.Event](4)
+	router, err := NewShard("shard-0", upstream, marketData, outboxStore, nil, newTestOrderIDs(t), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.Run(ctx)
+	}()
+	event := engine.Event{Sequence: 1, Market: "AAPL-USDT", Kind: engine.EventKindOrderState}
+	if !upstream.PublishContext(ctx, event) {
+		t.Fatal("publish upstream")
+	}
+	if got, ok := marketData.Next(ctx); !ok || got.Sequence != event.Sequence {
+		t.Fatalf("market data event=%+v ok=%v", got, ok)
+	}
+	if got, ok := outboxStore.Next(ctx); !ok || got.Sequence != event.Sequence {
+		t.Fatalf("outbox event=%+v ok=%v", got, ok)
+	}
+	cancel()
+	<-done
+}
+
 func newTestOrderIDs(t testing.TB) *engine.OrderIDSequencer {
 	t.Helper()
 	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)

@@ -27,6 +27,7 @@ const (
 	defaultAccountWALAppendTimeout       = 15 * time.Second
 	defaultAccountProjectionBatchSize    = 32
 	defaultAccountHistoryLimit           = 131_072
+	defaultAccountBalanceProjectionEvery = 250 * time.Millisecond
 )
 
 var (
@@ -50,6 +51,8 @@ type Config struct {
 	SnapshotProjectionTimeout time.Duration
 	WALAppendTimeout          time.Duration
 	RejectProjectionOverload  bool
+	CompactBalanceProjection  bool
+	BalanceProjectionInterval time.Duration
 	WALOptions                wal.Options
 }
 
@@ -79,6 +82,7 @@ type Store struct {
 	cursorMu        sync.Mutex
 	persistedCursor uint64
 	truncateMu      sync.Mutex
+	projectMu       sync.Mutex
 	wakeMu          sync.Mutex
 	wake            chan struct{}
 
@@ -157,6 +161,9 @@ func normalizeConfig(config Config) Config {
 	if config.WALAppendTimeout <= 0 {
 		config.WALAppendTimeout = defaultAccountWALAppendTimeout
 	}
+	if config.BalanceProjectionInterval <= 0 {
+		config.BalanceProjectionInterval = defaultAccountBalanceProjectionEvery
+	}
 	return config
 }
 
@@ -180,6 +187,11 @@ func Open(config Config) (*Store, error) {
 	config = normalizeConfig(config)
 	if config.Projection == nil {
 		return nil, errors.New("account durable: projection store is required")
+	}
+	if config.CompactBalanceProjection {
+		if _, ok := config.Projection.(account.BalanceProjector); !ok {
+			return nil, errors.New("account durable: compact balance projection is not supported by the projection store")
+		}
 	}
 	if err := validateConfig(config); err != nil {
 		return nil, err
@@ -669,6 +681,9 @@ func (s *Store) enqueueAndWait(
 }
 
 func (s *Store) waitProjectionLag(ctx context.Context) error {
+	if s.config.CompactBalanceProjection {
+		return nil
+	}
 	if barrier := s.snapshotBarrier.Load(); barrier > 0 {
 		return s.waitProjected(ctx, barrier)
 	}
@@ -841,6 +856,10 @@ func (s *Store) handleSnapshot(request *writerRequest) {
 
 func (s *Store) runProjector() {
 	defer close(s.projectorDone)
+	if s.config.CompactBalanceProjection {
+		s.runCompactProjector()
+		return
+	}
 	lastPersist := time.Now()
 	for {
 		durable := s.journal.DurableIndex()
@@ -875,6 +894,9 @@ func (s *Store) runProjector() {
 				return
 			}
 			s.projectionErrors.Add(1)
+			if s.follower != nil {
+				_ = s.follower.Close()
+			}
 			s.follower, _ = wal.NewFollower(s.walDir, start)
 			log.Printf("account durable: projection stopped at index %d: %v", s.follower.NextIndex()-1, err)
 			select {
@@ -904,6 +926,63 @@ func (s *Store) runProjector() {
 			}
 		}
 	}
+}
+
+func (s *Store) runCompactProjector() {
+	ticker := time.NewTicker(s.config.BalanceProjectionInterval)
+	defer ticker.Stop()
+	if err := s.projectCompactBalances(s.ctx, true); err != nil && s.ctx.Err() == nil {
+		s.projectionErrors.Add(1)
+		log.Printf("account durable: compact balance projection failed: %v", err)
+	}
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			if err := s.projectCompactBalances(s.ctx, false); err != nil && s.ctx.Err() == nil {
+				s.projectionErrors.Add(1)
+				log.Printf("account durable: compact balance projection failed: %v", err)
+			}
+		}
+	}
+}
+
+func (s *Store) projectCompactBalances(ctx context.Context, all bool) error {
+	s.projectMu.Lock()
+	defer s.projectMu.Unlock()
+
+	projector, ok := s.projection.(account.BalanceProjector)
+	if !ok {
+		return errors.New("account durable: projection does not support compact balances")
+	}
+	durable := s.journal.DurableIndex()
+	var (
+		balances []account.BalanceSnapshot
+		version  uint64
+	)
+	if all {
+		balances, version = s.memory.AllBalances()
+	} else {
+		balances, version = s.memory.ChangedBalances()
+	}
+	if len(balances) > 0 {
+		projectCtx, cancel := context.WithTimeout(ctx, s.config.ProjectionDrainTimeout)
+		err := projector.ProjectBalances(projectCtx, balances)
+		cancel()
+		if err != nil {
+			return err
+		}
+		s.memory.AckChangedBalances(version)
+	}
+	if durable > 0 && durable != s.projectedIndex.Load() {
+		if err := s.persistCursor(durable); err != nil {
+			return err
+		}
+		s.projectedIndex.Store(durable)
+		s.signalWake()
+	}
+	return nil
 }
 
 type projectionRecord struct {
@@ -987,16 +1066,22 @@ func (s *Store) captureAndPublishSnapshot(ctx context.Context) error {
 		return err
 	}
 	s.snapshotIndex.Store(snapshot.WALIndex)
-	if s.projectedIndex.Load() < snapshot.WALIndex {
-		s.snapshotBarrier.Store(snapshot.WALIndex)
-		defer s.snapshotBarrier.Store(0)
-	}
-	if err := s.waitProjected(ctx, snapshot.WALIndex); err != nil {
-		return fmt.Errorf(
-			"account durable: projection has not reached snapshot %d: %w",
-			snapshot.WALIndex,
-			err,
-		)
+	if s.config.CompactBalanceProjection {
+		if err := s.projectCompactBalances(ctx, true); err != nil {
+			return fmt.Errorf("account durable: project snapshot balances: %w", err)
+		}
+	} else {
+		if s.projectedIndex.Load() < snapshot.WALIndex {
+			s.snapshotBarrier.Store(snapshot.WALIndex)
+			defer s.snapshotBarrier.Store(0)
+		}
+		if err := s.waitProjected(ctx, snapshot.WALIndex); err != nil {
+			return fmt.Errorf(
+				"account durable: projection has not reached snapshot %d: %w",
+				snapshot.WALIndex,
+				err,
+			)
+		}
 	}
 	return s.truncateThrough(snapshot.WALIndex)
 }
@@ -1088,6 +1173,7 @@ func (s *Store) Close() error {
 	if err != nil {
 		s.cancel()
 		<-s.projectorDone
+		_ = s.follower.Close()
 		_ = s.journal.Close()
 		return err
 	}
@@ -1103,19 +1189,28 @@ func (s *Store) Close() error {
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.config.ProjectionDrainTimeout)
-	projectionErr := s.waitProjected(ctx, lastIndex)
+	var projectionErr error
+	if s.config.CompactBalanceProjection {
+		projectionErr = s.projectCompactBalances(ctx, true)
+	} else {
+		projectionErr = s.waitProjected(ctx, lastIndex)
+	}
 	cancel()
 	if projectionErr == nil {
 		projectionErr = s.truncateThrough(lastIndex)
 	}
 	s.cancel()
 	<-s.projectorDone
+	followerErr := s.follower.Close()
 	closeErr := s.journal.Close()
 	if projectionErr != nil {
 		return fmt.Errorf("account durable: drain projection: %w", projectionErr)
 	}
 	if err != nil {
 		return err
+	}
+	if followerErr != nil {
+		return followerErr
 	}
 	return closeErr
 }

@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -55,5 +56,72 @@ func TestMemoryStoreStateRoundTrip(t *testing.T) {
 	}
 	if len(ledger) != 0 {
 		t.Fatalf("ledger retained in hot state: %d", len(ledger))
+	}
+}
+
+func TestMemoryStoreTracksChangedBalancesByVersion(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	if _, err := store.EnsureAccount(ctx, 7, "USDT", 1); err != nil {
+		t.Fatal(err)
+	}
+	balances, firstVersion := store.ChangedBalances()
+	if len(balances) != 1 || balances[0].UserID != 7 || balances[0].Currency != "USDT" {
+		t.Fatalf("first changed balances=%+v", balances)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit", 7, "USDT", 10, 2); err != nil {
+		t.Fatal(err)
+	}
+	store.AckChangedBalances(firstVersion)
+	balances, secondVersion := store.ChangedBalances()
+	if secondVersion <= firstVersion {
+		t.Fatalf("versions first=%d second=%d", firstVersion, secondVersion)
+	}
+	if len(balances) != 1 || balances[0].Available != 10 {
+		t.Fatalf("second changed balances=%+v", balances)
+	}
+	store.AckChangedBalances(secondVersion)
+	if balances, _ := store.ChangedBalances(); len(balances) != 0 {
+		t.Fatalf("changed balances after ack=%+v", balances)
+	}
+	all, _ := store.AllBalances()
+	if len(all) != 1 || all[0].Available != 10 {
+		t.Fatalf("all balances=%+v", all)
+	}
+}
+
+func TestMemoryStoreReleasesReservationsInOneBatch(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	if _, err := store.EnsureAccount(ctx, 7, "USDT", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit", 7, "USDT", 100, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"r1", "r2"} {
+		if err := store.Reserve(ctx, id, 7, "USDT", 30, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	amounts, errs := store.ReleaseReservations(
+		ctx,
+		[]string{"r1", "r2", "r1", "missing"},
+		4,
+	)
+	if amounts[0] != 30 || amounts[1] != 30 || amounts[2] != 0 || amounts[3] != 0 {
+		t.Fatalf("amounts=%v", amounts)
+	}
+	if errs[0] != nil || errs[1] != nil ||
+		!errors.Is(errs[2], ErrReservationNotFound) ||
+		!errors.Is(errs[3], ErrReservationNotFound) {
+		t.Fatalf("errors=%v", errs)
+	}
+	balance, err := store.Balance(ctx, 7, "USDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance.Available != 100 || balance.Frozen != 0 {
+		t.Fatalf("balance=%+v", balance)
 	}
 }

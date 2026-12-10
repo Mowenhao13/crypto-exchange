@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -320,6 +321,90 @@ func TestNamedCursorIsIndependentFromDefaultConsumer(t *testing.T) {
 	}
 }
 
+func TestNamedCursorReadNextFollowsAppendedRecords(t *testing.T) {
+	dir := t.TempDir()
+	outbox, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+
+	cursor, err := outbox.OpenCursor("sequential", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := outbox.AppendBatch([]engine.Event{
+		limitEvent(1, 1),
+		limitEvent(2, 2),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := cursor.ReadNext(context.Background(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 || records[0].Index != 1 || records[1].Index != 2 {
+		t.Fatalf("first ReadNext records=%+v", records)
+	}
+	if err := cursor.AckThrough(records[len(records)-1].Index); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := outbox.Append(limitEvent(3, 3)); err != nil {
+		t.Fatal(err)
+	}
+	records, err = cursor.ReadNext(context.Background(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Index != 3 {
+		t.Fatalf("second ReadNext records=%+v", records)
+	}
+}
+
+func TestOutboxDrainBatchReplaysFailedRecordFromRetainedFollower(t *testing.T) {
+	outbox, err := Open(t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+	if _, err := outbox.AppendBatch([]engine.Event{
+		limitEvent(1, 1),
+		limitEvent(2, 2),
+		limitEvent(3, 3),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	handlerErr := errors.New("batch handler failed")
+	_, err = outbox.DrainBatch(context.Background(), 2, func(_ context.Context, records []Record) error {
+		if records[len(records)-1].Index == 3 {
+			return handlerErr
+		}
+		return nil
+	})
+	if !errors.Is(err, handlerErr) {
+		t.Fatalf("DrainBatch error=%v", err)
+	}
+	if outbox.Cursor() != 2 {
+		t.Fatalf("cursor=%d want=2", outbox.Cursor())
+	}
+
+	var delivered []uint64
+	processed, err := outbox.DrainBatch(context.Background(), 2, func(_ context.Context, records []Record) error {
+		for _, record := range records {
+			delivered = append(delivered, record.Index)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 || !reflect.DeepEqual(delivered, []uint64{3}) {
+		t.Fatalf("processed=%d delivered=%v", processed, delivered)
+	}
+}
+
 func TestTruncateConsumedUsesSlowestCursor(t *testing.T) {
 	dir := t.TempDir()
 	outbox, err := Open(dir, Options{})
@@ -378,6 +463,48 @@ func TestTruncateConsumedUsesSlowestCursor(t *testing.T) {
 	}
 	if base != 4 {
 		t.Fatalf("base index after all consumers = %d, want 4", base)
+	}
+}
+
+func TestTruncateConsumedThrottlesRepeatedChecks(t *testing.T) {
+	outbox, err := Open(t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+	if _, err := outbox.AppendBatch([]engine.Event{
+		limitEvent(1, 1),
+		limitEvent(2, 2),
+		limitEvent(3, 3),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.AckThrough(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.TruncateConsumedThrottled(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	base, err := outbox.log.BaseIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != 2 {
+		t.Fatalf("base=%d want=2", base)
+	}
+
+	if err := outbox.AckThrough(3); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.TruncateConsumedThrottled(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	base, err = outbox.log.BaseIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != 2 {
+		t.Fatalf("throttled base=%d want=2", base)
 	}
 }
 
@@ -677,6 +804,81 @@ func BenchmarkOutboxReadAfter(b *testing.B) {
 		if _, err := outbox.ReadAfter(9_936, 64); err != nil {
 			b.Fatal(err)
 		}
+	}
+	b.StopTimer()
+	if err := outbox.Close(); err != nil {
+		b.Fatal(err)
+	}
+}
+
+func BenchmarkOutboxFollowerSequentialDrain(b *testing.B) {
+	dir := b.TempDir()
+	outbox, err := Open(dir, Options{WAL: wal.Options{MaxSegmentBytes: 1 << 20}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for start := 0; start < b.N; start += 1_024 {
+		end := min(start+1_024, b.N)
+		events := make([]engine.Event, end-start)
+		for i := range events {
+			sequence := uint64(start + i + 1)
+			events[i] = limitEvent(sequence, engine.OrderID(sequence))
+		}
+		if _, err := outbox.AppendBatch(events); err != nil {
+			b.Fatal(err)
+		}
+	}
+	follower, err := wal.NewFollower(filepath.Join(dir, "events"), 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer follower.Close()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		records, err := outbox.readFollowerBatch(context.Background(), follower, 1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(records) != 1 {
+			b.Fatalf("records=%d want=1", len(records))
+		}
+	}
+	b.StopTimer()
+	if err := outbox.Close(); err != nil {
+		b.Fatal(err)
+	}
+}
+
+func BenchmarkOutboxReadAfterSequentialDrain(b *testing.B) {
+	outbox, err := Open(b.TempDir(), Options{WAL: wal.Options{MaxSegmentBytes: 1 << 20}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for start := 0; start < b.N; start += 1_024 {
+		end := min(start+1_024, b.N)
+		events := make([]engine.Event, end-start)
+		for i := range events {
+			sequence := uint64(start + i + 1)
+			events[i] = limitEvent(sequence, engine.OrderID(sequence))
+		}
+		if _, err := outbox.AppendBatch(events); err != nil {
+			b.Fatal(err)
+		}
+	}
+	var after uint64
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		records, err := outbox.ReadAfter(after, 1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(records) != 1 {
+			b.Fatalf("records=%d want=1", len(records))
+		}
+		after = records[0].Index
 	}
 	b.StopTimer()
 	if err := outbox.Close(); err != nil {

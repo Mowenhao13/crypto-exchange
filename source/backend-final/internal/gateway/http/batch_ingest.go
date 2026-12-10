@@ -250,20 +250,16 @@ func (ex *Exchange) resolveBatchOrderOwners(prepared []preparedBatchCommand) {
 		}
 	}
 
-	ex.mu.RLock()
-	defer ex.mu.RUnlock()
 	for i := range prepared {
 		entry := &prepared[i]
 		if entry.preflightErr != nil || entry.command.Kind != command.KindCancel {
 			continue
 		}
 		orderID := entry.command.OrderID
-		if market, ok := ex.orderMarkets[orderID]; ok {
-			if ownerID, ok := ex.orderOwners[orderID]; ok {
-				entry.command.Market = string(market)
-				entry.command.UserID = ownerID
-				continue
-			}
+		if market, ownerID, ok := ex.orderIndex.Lookup(orderID); ok {
+			entry.command.Market = string(market)
+			entry.command.UserID = ownerID
+			continue
 		}
 		if order, ok := created[orderID]; ok {
 			entry.command.Market = order.market
@@ -435,14 +431,7 @@ func (ex *Exchange) finalizeBatchPlaceLimit(
 	cmd := prepared.command
 	book := ex.orderbooks[Market(cmd.Market)]
 	if _, open := book.OpenOrder(cmd.OrderID); open {
-		ex.mu.Lock()
-		if ex.Orders[cmd.UserID] == nil {
-			ex.Orders[cmd.UserID] = make(map[engine.OrderID]Market)
-		}
-		ex.Orders[cmd.UserID][cmd.OrderID] = Market(cmd.Market)
-		ex.orderMarkets[cmd.OrderID] = Market(cmd.Market)
-		ex.orderOwners[cmd.OrderID] = cmd.UserID
-		ex.mu.Unlock()
+		ex.orderIndex.Add(cmd.OrderID, cmd.UserID, Market(cmd.Market))
 	}
 	return nil
 }

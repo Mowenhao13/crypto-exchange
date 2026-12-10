@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 )
 
 const (
@@ -169,4 +170,12 @@ func (p Plan) CPUSet() []int {
 	cpus := append([]int(nil), p.CPUs...)
 	sort.Ints(cpus)
 	return cpus
+}
+
+func ChunkFilename(partitionID int) string {
+	id := strconv.Itoa(partitionID)
+	for len(id) < 3 {
+		id = "0" + id
+	}
+	return "partition-" + id + ".itch"
 }

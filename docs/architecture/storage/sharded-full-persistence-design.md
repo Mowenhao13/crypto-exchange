@@ -2,6 +2,12 @@
 
 状态：Stage 1-3 已实施
 
+后续第二梯队吞吐改造与验证见：
+
+```text
+docs/architecture/market-data/second-tier-throughput-implementation.md
+```
+
 本文设计如何彻底移除 `EXCHANGE_LIGHTWEIGHT_MARKETS`（`openLightweightExchangeRuntime`），让 12,056 个 NASDAQ 交易对在单进程内完整跑通 **Event Router -> Durable Outbox -> Clearing / Kafka Dispatcher -> Snapshot** 全链路持久化，同时通过 **按 Shard（分片）复用替代 Per-Market（每市场独立）实例**，将资源开销从 $O(M)$（$M = 12,056$）压缩到 $O(S)$（$S = 16 \sim 32$）。
 
 已落地实现：
@@ -23,6 +29,9 @@
 docs/architecture/storage/account-durable-memory.md
 docs/architecture/market-data/ordered-batch-ingest.md
 docs/architecture/market-data/projection-backpressure-p99-diagnosis.md
+docs/architecture/market-data/sharded-soak-8h-diagnosis-and-speedup.md
+docs/architecture/market-data/second-tier-throughput-implementation.md
+docs/testing/2026-12-10-sharded-full-persistence-8h-soak/README.md
 docs/agent-guides/grafana-nasdaq-replay.md
 ```
 

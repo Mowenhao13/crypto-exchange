@@ -129,34 +129,8 @@ func (r *Reader) Stocks() map[uint16]string {
 }
 
 func (r *Reader) Next() (Message, error) {
-	if r == nil || r.reader == nil {
-		return Message{}, io.EOF
-	}
 	for {
-		var sizeBytes [2]byte
-		if _, err := io.ReadFull(r.reader, sizeBytes[:]); err != nil {
-			if errors.Is(err, io.EOF) {
-				return Message{}, io.EOF
-			}
-			if errors.Is(err, io.ErrUnexpectedEOF) {
-				return Message{}, fmt.Errorf("%w: truncated length", ErrInvalidLength)
-			}
-			return Message{}, err
-		}
-		size := int(binary.BigEndian.Uint16(sizeBytes[:]))
-		if size < 1 {
-			return Message{}, ErrInvalidLength
-		}
-		if cap(r.buffer) < size {
-			r.buffer = make([]byte, size)
-		} else {
-			r.buffer = r.buffer[:size]
-		}
-		if _, err := io.ReadFull(r.reader, r.buffer); err != nil {
-			return Message{}, fmt.Errorf("%w: truncated frame: %v", ErrInvalidLength, err)
-		}
-		r.records++
-		message, ok, err := r.decode(r.buffer)
+		_, message, ok, err := r.NextRaw()
 		if err != nil {
 			return Message{}, err
 		}
@@ -164,6 +138,43 @@ func (r *Reader) Next() (Message, error) {
 			return message, nil
 		}
 	}
+}
+
+// NextRaw returns the current frame payload and decoded message. The frame is
+// valid until the next read. Unsupported frames return ok=false with the raw
+// payload retained for offline routing/splitting.
+func (r *Reader) NextRaw() ([]byte, Message, bool, error) {
+	if r == nil || r.reader == nil {
+		return nil, Message{}, false, io.EOF
+	}
+	var sizeBytes [2]byte
+	if _, err := io.ReadFull(r.reader, sizeBytes[:]); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, Message{}, false, io.EOF
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, Message{}, false, fmt.Errorf("%w: truncated length", ErrInvalidLength)
+		}
+		return nil, Message{}, false, err
+	}
+	size := int(binary.BigEndian.Uint16(sizeBytes[:]))
+	if size < 1 {
+		return nil, Message{}, false, ErrInvalidLength
+	}
+	if cap(r.buffer) < size {
+		r.buffer = make([]byte, size)
+	} else {
+		r.buffer = r.buffer[:size]
+	}
+	if _, err := io.ReadFull(r.reader, r.buffer); err != nil {
+		return nil, Message{}, false, fmt.Errorf("%w: truncated frame: %v", ErrInvalidLength, err)
+	}
+	r.records++
+	message, ok, err := r.decode(r.buffer)
+	if err != nil {
+		return nil, Message{}, false, err
+	}
+	return r.buffer, message, ok, nil
 }
 
 func (r *Reader) decode(frame []byte) (Message, bool, error) {

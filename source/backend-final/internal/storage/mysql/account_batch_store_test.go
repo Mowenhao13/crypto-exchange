@@ -3,11 +3,14 @@ package mysqlstorage
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -157,6 +160,71 @@ func TestAccountBatchStoreSubmitGroupEnqueuesBeforeWaiting(t *testing.T) {
 		if err != nil {
 			t.Fatalf("group result %d: %v", i, err)
 		}
+	}
+}
+
+func TestCollectReleaseMutationsMergesSinglesAndBatchesAcrossTimestamps(t *testing.T) {
+	mutations := []account.Mutation{
+		{
+			Kind:          account.MutationReleaseReservation,
+			ReservationID: "order:1",
+			CreatedAt:     10,
+		},
+		{
+			Kind:                  account.MutationReleaseReservations,
+			ReleaseReservationIDs: []string{"order:2", "order:3"},
+			CreatedAt:             11,
+		},
+		{
+			Kind:          account.MutationReleaseReservation,
+			ReservationID: "order:4",
+			CreatedAt:     12,
+		},
+		{
+			Kind:          account.MutationReserve,
+			ReservationID: "stop",
+			CreatedAt:     13,
+		},
+	}
+	ids, spans, end := collectReleaseMutations(mutations, 0)
+	if end != 3 {
+		t.Fatalf("end=%d want=3", end)
+	}
+	if want := []string{"order:1", "order:2", "order:3", "order:4"}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("ids=%v want=%v", ids, want)
+	}
+	if len(spans) != 3 {
+		t.Fatalf("spans=%d want=3", len(spans))
+	}
+	if spans[0] != (releaseMutationSpan{mutationIndex: 0, start: 0, end: 1, single: true}) ||
+		spans[1] != (releaseMutationSpan{mutationIndex: 1, start: 1, end: 3}) ||
+		spans[2] != (releaseMutationSpan{mutationIndex: 2, start: 3, end: 4, single: true}) {
+		t.Fatalf("unexpected spans: %+v", spans)
+	}
+}
+
+func TestBalanceUpsertDeduplicatesAndKeepsLatestSnapshot(t *testing.T) {
+	balances := []account.BalanceSnapshot{
+		{UserID: 2, Currency: "USDT", Available: 20, UpdatedAt: 2},
+		{UserID: 1, Currency: "BTC", Available: 1, Frozen: 2, UpdatedAt: 1},
+		{UserID: 2, Currency: "USDT", Available: 30, UpdatedAt: 3},
+	}
+	normalized := normalizeBalanceSnapshots(balances)
+	if len(normalized) != 2 {
+		t.Fatalf("normalized=%d want=2", len(normalized))
+	}
+	if normalized[0].UserID != 1 || normalized[0].Currency != "BTC" ||
+		normalized[1].UserID != 2 || normalized[1].Currency != "USDT" ||
+		normalized[1].Available != 30 {
+		t.Fatalf("unexpected normalized balances: %+v", normalized)
+	}
+
+	query, args := balanceUpsertStatement(normalized)
+	if strings.Count(query, "(?,?,?,?,?)") != 2 {
+		t.Fatalf("unexpected placeholders: %s", query)
+	}
+	if len(args) != 10 {
+		t.Fatalf("args=%d want=10", len(args))
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -24,6 +25,16 @@ type batchRecordingAppender struct {
 	payloads   [][]byte
 	batches    int
 	batchSizes []int
+}
+
+type overloadOnceAppender struct {
+	mu    sync.Mutex
+	calls int
+}
+
+type alwaysFailBatchAppender struct {
+	mu    sync.Mutex
+	calls int
 }
 
 type partitionRecordingAppender struct {
@@ -123,6 +134,49 @@ func (a *batchRecordingAppender) AppendBatch(
 		results[i] = ingest.AppendResult{Index: uint64(len(a.payloads))}
 	}
 	return results, nil
+}
+
+func (a *overloadOnceAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
+	results, err := a.AppendBatch(ctx, [][]byte{payload})
+	if err != nil {
+		return 0, err
+	}
+	return results[0].Index, results[0].Err
+}
+
+func (a *overloadOnceAppender) AppendBatch(
+	_ context.Context,
+	payloads [][]byte,
+) ([]ingest.AppendResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls++
+	results := make([]ingest.AppendResult, len(payloads))
+	if a.calls == 1 {
+		for i := range results {
+			results[i].Err = errors.New("account durable: projection overloaded")
+		}
+		return results, nil
+	}
+	for i := range results {
+		results[i].Index = uint64(i + 1)
+	}
+	return results, nil
+}
+
+func (a *alwaysFailBatchAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
+	_, err := a.AppendBatch(ctx, [][]byte{payload})
+	return 0, err
+}
+
+func (a *alwaysFailBatchAppender) AppendBatch(
+	_ context.Context,
+	_ [][]byte,
+) ([]ingest.AppendResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls++
+	return nil, errors.New("permission denied")
 }
 
 func TestParseUserIDsSupportsRanges(t *testing.T) {
@@ -279,6 +333,9 @@ func TestRunWorkersDoesNotStartGoroutinePerColdLane(t *testing.T) {
 func TestOrderNotFoundIsAnExpectedLifecycleDrift(t *testing.T) {
 	if !isOrderNotFound(errors.New("ingest: remote append failed: gateway: order not found")) {
 		t.Fatal("expected order-not-found classification")
+	}
+	if !isOrderNotFound(errors.New("ingest: remote append failed: order 389267199740710939 not found")) {
+		t.Fatal("expected numeric order-not-found classification")
 	}
 	if isOrderNotFound(errors.New("ingest: connection refused")) {
 		t.Fatal("unexpected classification for transport error")
@@ -529,6 +586,117 @@ func TestPartitionReplayKeepsStockOrderAndAllowsParallelPartitions(t *testing.T)
 	}
 }
 
+func TestPrepartitionedReplayReadsPartitionFilesInParallel(t *testing.T) {
+	prepartitionDir := filepath.Join(t.TempDir(), "partitions")
+	if err := os.MkdirAll(prepartitionDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writePartition := func(id int, stock string, locate uint16, firstRef uint64) {
+		t.Helper()
+		data := addFrameForReplay(locate, stock, 1, firstRef)
+		data = append(data, addFrameForReplay(locate, stock, 2, firstRef+1)...)
+		data = append(data, deleteFrameForReplay(locate, 3, firstRef)...)
+		if err := os.WriteFile(
+			filepath.Join(prepartitionDir, itchpartition.ChunkFilename(id)),
+			data,
+			0o600,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePartition(0, "AAPL", 1, 1)
+	writePartition(1, "MSFT", 2, 3)
+	manifestContents, err := json.Marshal(prepartitionManifest{
+		Version:        1,
+		PartitionCount: 2,
+		Partitions:     []uint64{3, 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prepartitionDir, "manifest.json"), manifestContents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	socket := filepath.Join(t.TempDir(), "ingest.sock")
+	appender := &batchRecordingAppender{}
+	server, err := ingest.NewServer(socket, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		_ = server.Close()
+		<-serveDone
+	}()
+
+	plan := &itchpartition.Plan{
+		Version:        itchpartition.PlanVersion,
+		Source:         "prepartitioned",
+		Strategy:       itchpartition.Strategy,
+		PartitionCount: 2,
+		CPUs:           []int{0, 1},
+		Partitions: []itchpartition.Spec{
+			{ID: 0, CPU: 0, Stocks: []itchpartition.StockSpec{{StockLocate: 1, Stock: "AAPL", Market: "AAPL-USDT"}}},
+			{ID: 1, CPU: 1, Stocks: []itchpartition.StockSpec{{StockLocate: 2, Stock: "MSFT", Market: "MSFT-USDT"}}},
+		},
+	}
+	cfg := config{
+		socket:                  socket,
+		speed:                   1,
+		prepartitionDir:         prepartitionDir,
+		partitionPlan:           plan,
+		partitionByLocate:       plan.PartitionByStock(),
+		markets:                 []string{"AAPL-USDT", "MSFT-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT", "MSFT": "MSFT-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 2,
+		queueDepth:              64,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		batchDelay:              2 * time.Millisecond,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 4,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+		requestTimeout:          time.Second,
+	}
+	state := newRunState()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	workers, scheduler, err := runWorkers(ctx, cfg, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scheduler.close()
+	if err := replayPrepartitionedSource(ctx, cfg, state, nil, workers, scheduler); err != nil {
+		t.Fatal(err)
+	}
+
+	appender.mu.Lock()
+	defer appender.mu.Unlock()
+	if len(appender.payloads) != 8 {
+		t.Fatalf("payloads=%d want=8", len(appender.payloads))
+	}
+	counts := map[string]int{}
+	for _, payload := range appender.payloads {
+		cmd, err := command.Decode(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts[cmd.Market]++
+	}
+	if counts["AAPL-USDT"] != 4 || counts["MSFT-USDT"] != 4 {
+		t.Fatalf("market command counts=%v", counts)
+	}
+	if state.sourceLoops.Load() != 1 {
+		t.Fatalf("source loops=%d", state.sourceLoops.Load())
+	}
+}
+
 func TestHandleBatchCapsExpandedCommandsPerUDSTransaction(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "ingest.sock")
 	appender := &batchRecordingAppender{}
@@ -595,6 +763,72 @@ func TestHandleBatchCapsExpandedCommandsPerUDSTransaction(t *testing.T) {
 		if size > cfg.maxBatchCommands {
 			t.Fatalf("batch size=%d exceeds limit=%d", size, cfg.maxBatchCommands)
 		}
+	}
+}
+
+func TestHandleBatchSeparatesAttemptsFromOverloadRetries(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "ingest.sock")
+	appender := &overloadOnceAppender{}
+	server, err := ingest.NewServer(socket, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		_ = server.Close()
+		<-serveDone
+	}()
+
+	cfg := config{
+		socket:                  socket,
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+		requestTimeout:          time.Second,
+	}
+	state := newRunState()
+	worker, err := newReplayWorker(0, cfg, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := worker.handleBatch(ctx, []itchreplay.Message{{
+		Type:        itchreplay.MessageAddNoMPID,
+		StockLocate: 1,
+		Stock:       "AAPL",
+		OrderRef:    1,
+		Side:        'B',
+		Shares:      10,
+		Price:       1_000_000,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := state.snapshot()
+	if snapshot.Commands != 1 || snapshot.Attempts != 2 || snapshot.Overloads != 1 {
+		t.Fatalf("commands=%d attempts=%d overloads=%d",
+			snapshot.Commands,
+			snapshot.Attempts,
+			snapshot.Overloads,
+		)
+	}
+	appender.mu.Lock()
+	defer appender.mu.Unlock()
+	if appender.calls != 2 {
+		t.Fatalf("appender calls=%d want=2", appender.calls)
 	}
 }
 
@@ -683,6 +917,74 @@ func TestResetWorkersCleansOrdersAfterReplayContextEnds(t *testing.T) {
 	}
 }
 
+func TestResetWorkersRetainsOrdersWhenCancelFails(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "ingest.sock")
+	appender := &alwaysFailBatchAppender{}
+	server, err := ingest.NewServer(socket, appender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		_ = server.Close()
+		<-serveDone
+	}()
+
+	cfg := config{
+		socket:                  socket,
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+		requestTimeout:          time.Second,
+	}
+	state := newRunState()
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	defer workerCancel()
+	workers, scheduler, err := runWorkers(workerCtx, cfg, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scheduler.close()
+
+	orderID, err := workers[0].orderIDs.NextOrderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	workers[0].addOrder(1, liveOrder{
+		exchangeID: orderID,
+		userID:     7,
+		market:     "AAPL-USDT",
+		price:      1_000_000,
+		remaining:  10,
+		bid:        true,
+		stock:      "AAPL",
+	})
+
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Second)
+	defer cleanupCancel()
+	err = resetWorkers(cleanupCtx, workers, scheduler, state, true)
+	if err == nil {
+		t.Fatal("cleanup unexpectedly succeeded")
+	}
+	if len(workers[0].orders) != 1 || state.liveOrders.Load() != 1 {
+		t.Fatalf("failed cleanup orders=%d live_orders=%d",
+			len(workers[0].orders),
+			state.liveOrders.Load(),
+		)
+	}
+}
+
 func itchFrame(messageType byte, length int, fill func([]byte)) []byte {
 	message := make([]byte, length)
 	message[0] = messageType
@@ -691,6 +993,26 @@ func itchFrame(messageType byte, length int, fill func([]byte)) []byte {
 	binary.BigEndian.PutUint16(result[:2], uint16(length))
 	copy(result[2:], message)
 	return result
+}
+
+func addFrameForReplay(locate uint16, stock string, timestamp uint64, reference uint64) []byte {
+	return itchFrame('A', 36, func(message []byte) {
+		binary.BigEndian.PutUint16(message[1:3], locate)
+		putFrameTimestamp(message, timestamp)
+		binary.BigEndian.PutUint64(message[11:19], reference)
+		message[19] = 'B'
+		binary.BigEndian.PutUint32(message[20:24], 10)
+		copy(message[24:32], []byte(stock+"    "))
+		binary.BigEndian.PutUint32(message[32:36], 1_000_000)
+	})
+}
+
+func deleteFrameForReplay(locate uint16, timestamp uint64, reference uint64) []byte {
+	return itchFrame('D', 19, func(message []byte) {
+		binary.BigEndian.PutUint16(message[1:3], locate)
+		putFrameTimestamp(message, timestamp)
+		binary.BigEndian.PutUint64(message[11:19], reference)
+	})
 }
 
 func putFrameTimestamp(message []byte, value uint64) {

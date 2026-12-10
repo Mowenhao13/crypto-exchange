@@ -51,7 +51,6 @@ func New(
 		upstream == nil ||
 		marketData == nil ||
 		outbox == nil ||
-		privateData == nil ||
 		orderIDs == nil {
 		return nil, ErrInvalidRouter
 	}
@@ -85,7 +84,6 @@ func NewShard(
 		upstream == nil ||
 		marketData == nil ||
 		outbox == nil ||
-		privateData == nil ||
 		orderIDs == nil {
 		return nil, ErrInvalidRouter
 	}
@@ -128,7 +126,7 @@ func (r *Router) Run(ctx context.Context) {
 		if !r.outbox.PublishContext(ctx, event) {
 			return
 		}
-		if !r.privateData.PublishContext(ctx, event) {
+		if r.privateData != nil && !r.privateData.PublishContext(ctx, event) {
 			return
 		}
 	}

@@ -241,7 +241,8 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	if ex.orderbooks[MarketETH].ActiveOrderCount() != 0 {
 		t.Fatal("fully matched orders are still active")
 	}
-	if len(ex.Orders[seller.ID]) != 0 || len(ex.Orders[buyer.ID]) != 0 {
+	if len(ex.orderIndex.UserOrders(seller.ID)) != 0 ||
+		len(ex.orderIndex.UserOrders(buyer.ID)) != 0 {
 		t.Fatal("fully matched orders remain in the user order index")
 	}
 }
@@ -618,7 +619,7 @@ func TestLimitFOKUnfillableReleasesReservation(t *testing.T) {
 	if ex.orderbooks[MarketETH].ActiveOrderCount() != 1 {
 		t.Fatal("unfillable FOK mutated the orderbook")
 	}
-	if len(ex.Orders[buyer.ID]) != 0 {
+	if len(ex.orderIndex.UserOrders(buyer.ID)) != 0 {
 		t.Fatal("expired FOK remained in user order index")
 	}
 }

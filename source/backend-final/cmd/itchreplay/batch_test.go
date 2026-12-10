@@ -25,6 +25,33 @@ func TestRetryableOverloadClassification(t *testing.T) {
 	}
 }
 
+func TestCleanupRetryClassification(t *testing.T) {
+	for _, err := range []error{
+		errReplayOverload,
+		errors.New("ingest: connection reset by peer"),
+		errors.New("ingest: i/o timeout"),
+	} {
+		if !isRetryableCleanupError(err) {
+			t.Fatalf("cleanup error was not retryable: %v", err)
+		}
+	}
+	if isRetryableCleanupError(errors.New("permission denied")) {
+		t.Fatal("permission error was classified as retryable cleanup error")
+	}
+}
+
+func TestReplayErrorClassUsesBoundedCategories(t *testing.T) {
+	if got := replayErrorClass(errors.New("account durable: projection overloaded")); got != "projection_overloaded" {
+		t.Fatalf("projection class=%q", got)
+	}
+	if got := replayErrorClass(errors.New("ingest: remote append failed: gateway: order not found")); got != "order_not_found" {
+		t.Fatalf("order class=%q", got)
+	}
+	if got := replayErrorClass(errors.New("ingest: remote append failed: order 123 not found")); got != "order_not_found" {
+		t.Fatalf("numeric order class=%q", got)
+	}
+}
+
 func TestBatchPlannerMaintainsITCHLifecycleOrder(t *testing.T) {
 	worker, err := newReplayWorker(0, config{
 		markets:                 []string{"AAPL-USDT"},
@@ -127,8 +154,8 @@ func TestBatchPlannerEvictsWithinHotMarketBeforeColdMarket(t *testing.T) {
 	if _, ok := planner.lookup(1); !ok {
 		t.Fatal("cold market order was evicted")
 	}
-	if planner.marketLive["HOT-USDT"] != 2 {
-		t.Fatalf("hot market live=%d want=2", planner.marketLive["HOT-USDT"])
+	if planner.marketLive("HOT-USDT") != 2 {
+		t.Fatalf("hot market live=%d want=2", planner.marketLive("HOT-USDT"))
 	}
 	if len(planner.actions) != 5 {
 		t.Fatalf("actions=%d want=5", len(planner.actions))

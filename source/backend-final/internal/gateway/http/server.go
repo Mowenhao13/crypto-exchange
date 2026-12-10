@@ -398,23 +398,20 @@ func httpErrorHandler(err error, c echo.Context) {
 }
 
 type Exchange struct {
-	Client *ethclient.Client
-	mu     sync.RWMutex
-	Users  map[int64]*User
-	// Orders maps each user's active order IDs to their markets.
-	Orders       map[int64]map[engine.OrderID]Market
-	orderMarkets map[engine.OrderID]Market
-	orderOwners  map[engine.OrderID]int64
-	PrivateKey   *ecdsa.PrivateKey
-	orderbooks   map[Market]*engine.Orderbook
-	orderIDs     *engine.OrderIDSequencer
-	users        *userservice.Service
-	accounts     *account.Service
-	authService  *auth.Service
-	funding      *funding.Service
-	runtime      *exchangeRuntime
-	marketData   *marketdata.Aggregator
-	privateData  *privatedata.Hub
+	Client      *ethclient.Client
+	mu          sync.RWMutex
+	Users       map[int64]*User
+	orderIndex  *orderIndex
+	PrivateKey  *ecdsa.PrivateKey
+	orderbooks  map[Market]*engine.Orderbook
+	orderIDs    *engine.OrderIDSequencer
+	users       *userservice.Service
+	accounts    *account.Service
+	authService *auth.Service
+	funding     *funding.Service
+	runtime     *exchangeRuntime
+	marketData  *marketdata.Aggregator
+	privateData *privatedata.Hub
 
 	batchPoolMu  sync.Mutex
 	batchPool    *batchExecutor
@@ -454,11 +451,14 @@ func NewExchange(
 	if err != nil {
 		return nil, err
 	}
-	privateData := privatedata.NewHub(privatedata.Options{})
-	fundingService.SetObserver(&privateFundingObserver{
-		hub:      privateData,
-		accounts: accounts,
-	})
+	var privateData *privatedata.Hub
+	if envBoolOrDefault("EXCHANGE_PRIVATE_DATA_ENABLED", true) {
+		privateData = privatedata.NewHub(privatedata.Options{})
+		fundingService.SetObserver(&privateFundingObserver{
+			hub:      privateData,
+			accounts: accounts,
+		})
+	}
 
 	pk, err := crypto.HexToECDSA(privateKey)
 	if err != nil {
@@ -472,14 +472,12 @@ func NewExchange(
 	if err != nil {
 		return nil, err
 	}
-	orders, orderMarkets, orderOwners := rebuildOrderIndexes(orderbooks)
+	orderIndex := rebuildOrderIndexes(orderbooks)
 
 	exchange := &Exchange{
 		Client:        client,
 		Users:         make(map[int64]*User),
-		Orders:        orders,
-		orderMarkets:  orderMarkets,
-		orderOwners:   orderOwners,
+		orderIndex:    orderIndex,
 		PrivateKey:    pk,
 		orderbooks:    orderbooks,
 		orderIDs:      orderIDs,
@@ -601,12 +599,7 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 		return c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
 	}
 
-	ex.mu.RLock()
-	orderRefs := make([]UserOrder, 0, len(ex.Orders[int64(userID)]))
-	for id, market := range ex.Orders[int64(userID)] {
-		orderRefs = append(orderRefs, UserOrder{Market: market, ID: id})
-	}
-	ex.mu.RUnlock()
+	orderRefs := ex.orderIndex.UserOrders(int64(userID))
 	sort.Slice(orderRefs, func(i, j int) bool {
 		return orderRefs[i].ID < orderRefs[j].ID
 	})
@@ -763,18 +756,7 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, APIError{Error: "order canceled but reservation release failed"})
 	}
 
-	ex.mu.Lock()
-	delete(ex.orderMarkets, id)
-	delete(ex.orderOwners, id)
-	if ownerID != 0 {
-		if orders := ex.Orders[ownerID]; orders != nil {
-			delete(orders, id)
-			if len(orders) == 0 {
-				delete(ex.Orders, ownerID)
-			}
-		}
-	}
-	ex.mu.Unlock()
+	ex.orderIndex.Remove(id, ownerID)
 
 	logrus.WithFields(logrus.Fields{
 		"orderID":  id,
@@ -789,11 +771,8 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 }
 
 func (ex *Exchange) orderMarket(id engine.OrderID) (Market, int64, bool) {
-	ex.mu.RLock()
-	market, ok := ex.orderMarkets[id]
-	ownerID, ownerOK := ex.orderOwners[id]
-	ex.mu.RUnlock()
-	if !ok || !ownerOK {
+	market, ownerID, ok := ex.orderIndex.Lookup(id)
+	if !ok {
 		return "", 0, false
 	}
 	if book := ex.orderbooks[market]; book != nil {
@@ -955,14 +934,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	}
 	if kind == command.KindPlaceLimit {
 		if _, open := orderbook.OpenOrder(orderID); open {
-			ex.mu.Lock()
-			if ex.Orders[placeOrderData.UserID] == nil {
-				ex.Orders[placeOrderData.UserID] = make(map[engine.OrderID]Market)
-			}
-			ex.Orders[placeOrderData.UserID][orderID] = market
-			ex.orderMarkets[orderID] = market
-			ex.orderOwners[orderID] = placeOrderData.UserID
-			ex.mu.Unlock()
+			ex.orderIndex.Add(orderID, placeOrderData.UserID, market)
 		}
 	}
 	if err := ex.handleMatches(c.Request().Context(), market, result.Trades); err != nil {
@@ -1113,17 +1085,7 @@ func (ex *Exchange) finalizeAsyncMatchedOrders(trades []engine.TradeEvent) {
 }
 
 func (ex *Exchange) removeUserOrderReference(orderID engine.OrderID, userID int64) {
-	ex.mu.Lock()
-	defer ex.mu.Unlock()
-
-	delete(ex.orderMarkets, orderID)
-	delete(ex.orderOwners, orderID)
-	if orders := ex.Orders[userID]; orders != nil {
-		delete(orders, orderID)
-		if len(orders) == 0 {
-			delete(ex.Orders, userID)
-		}
-	}
+	ex.orderIndex.Remove(orderID, userID)
 }
 
 func transferETH(client *ethclient.Client, fromPrivKey *ecdsa.PrivateKey, to common.Address, amount *big.Int) error {

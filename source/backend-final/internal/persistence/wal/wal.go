@@ -418,6 +418,9 @@ func (l *Log) IterateFrom(start uint64, fn func(Record) error) error {
 		}
 		err = iterateFile(file, start, fn)
 		closeErr := file.Close()
+		if errors.Is(err, ErrStopIteration) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -513,9 +516,6 @@ func iterateFile(file *os.File, start uint64, fn func(Record) error) error {
 			continue
 		}
 		if err := fn(record); err != nil {
-			if errors.Is(err, ErrStopIteration) {
-				return nil
-			}
 			return err
 		}
 	}

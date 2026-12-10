@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
+	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
@@ -128,6 +130,36 @@ type ensureCountingStore struct {
 	calls int
 }
 
+type overloadToggleStore struct {
+	*account.MemoryStore
+	overload bool
+}
+
+func (s *overloadToggleStore) ReserveBatch(
+	ctx context.Context,
+	requests []account.ReservationRequest,
+	createdAt int64,
+) []error {
+	results := make([]error, len(requests))
+	if s.overload {
+		for i := range results {
+			results[i] = accountdurable.ErrProjectionOverloaded
+		}
+		return results
+	}
+	for i, request := range requests {
+		results[i] = s.MemoryStore.Reserve(
+			ctx,
+			request.ReservationID,
+			request.UserID,
+			request.Currency,
+			request.Amount,
+			createdAt,
+		)
+	}
+	return results
+}
+
 func (s *ensureCountingStore) EnsureAccounts(
 	ctx context.Context,
 	userID int64,
@@ -244,6 +276,71 @@ func TestAppendBatchReleasesCanceledReservationsAsOneOrderedBatch(t *testing.T) 
 	}
 	if active := exchange.orderbooks[MarketETH].ActiveOrderCount(); active != 0 {
 		t.Fatalf("active orders=%d want=0", active)
+	}
+}
+
+func TestAppendBatchRejectsMixedBatchAtomicallyOnProjectionOverload(t *testing.T) {
+	store := &overloadToggleStore{MemoryStore: account.NewMemoryStore()}
+	exchange := newBatchIngestTestExchange(t, []int64{7}, store)
+
+	place := func(orderID engine.OrderID) []byte {
+		payload, err := command.Encode(command.Command{
+			Kind:      command.KindPlaceLimit,
+			Market:    string(MarketETH),
+			OrderID:   orderID,
+			UserID:    7,
+			Size:      1_000_000,
+			Price:     engine.PriceTicks(100_000_000 + int64(orderID)),
+			Bid:       true,
+			Timestamp: int64(orderID),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
+	results, err := exchange.AppendBatch(context.Background(), [][]byte{place(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("initial place results=%+v", results)
+	}
+
+	cancelPayload, err := command.Encode(command.Command{
+		Kind:      command.KindCancel,
+		Market:    string(MarketETH),
+		OrderID:   1,
+		UserID:    7,
+		Timestamp: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.overload = true
+	results, err = exchange.AppendBatch(context.Background(), [][]byte{
+		cancelPayload,
+		place(2),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("mixed batch results=%d want=2", len(results))
+	}
+	for i, result := range results {
+		if !errors.Is(result.Err, accountdurable.ErrProjectionOverloaded) {
+			t.Fatalf("result %d error=%v", i, result.Err)
+		}
+	}
+	if active := exchange.orderbooks[MarketETH].ActiveOrderCount(); active != 1 {
+		t.Fatalf("active orders=%d want existing order retained", active)
+	}
+	if _, ok := exchange.orderbooks[MarketETH].OpenOrder(1); !ok {
+		t.Fatal("existing order was canceled by a rejected mixed batch")
+	}
+	if _, ok := exchange.orderbooks[MarketETH].OpenOrder(2); ok {
+		t.Fatal("new order from a rejected mixed batch was accepted")
 	}
 }
 

@@ -580,6 +580,35 @@ func TestWALIterateFrom(t *testing.T) {
 	assertEqual(t, records[1].Index, uint64(4))
 }
 
+func TestWALIterateFromStopsAcrossSegments(t *testing.T) {
+	dir := t.TempDir()
+	log, err := Open(dir, Options{MaxSegmentBytes: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	for i := 0; i < 100; i++ {
+		if _, err := appendAndWait(
+			context.Background(),
+			log,
+			[]byte(fmt.Sprintf("record-%03d", i)),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	count := 0
+	if err := log.IterateFrom(1, func(Record) error {
+		count++
+		return ErrStopIteration
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("callback count=%d want=1", count)
+	}
+}
+
 func TestWALIterateFromUsesRebuiltSparseCheckpoints(t *testing.T) {
 	dir := t.TempDir()
 	log, err := Open(dir, Options{MaxSegmentBytes: 64 << 10})

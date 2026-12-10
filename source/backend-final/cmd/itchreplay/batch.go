@@ -44,10 +44,11 @@ type pendingOrder struct {
 type batchPlanner struct {
 	worker        *replayWorker
 	overlay       map[uint64]pendingOrder
-	liveRefs      []uint64
+	pendingRefs   []uint64
+	pendingRefSet map[uint64]struct{}
 	evictAt       int
 	live          int
-	marketLive    map[string]int
+	marketDelta   map[string]int
 	marketEvictAt map[string]int
 
 	commands []command.Command
@@ -58,17 +59,10 @@ func newBatchPlanner(worker *replayWorker) *batchPlanner {
 	planner := &batchPlanner{
 		worker:        worker,
 		overlay:       make(map[uint64]pendingOrder),
+		pendingRefSet: make(map[uint64]struct{}),
 		live:          len(worker.orders),
-		marketLive:    make(map[string]int, len(worker.marketCounts)),
+		marketDelta:   make(map[string]int, min(len(worker.marketCounts), 32)),
 		marketEvictAt: make(map[string]int),
-	}
-	for market, count := range worker.marketCounts {
-		planner.marketLive[market] = count
-	}
-	for _, ref := range worker.liveRefs {
-		if _, ok := worker.orders[ref]; ok {
-			planner.liveRefs = append(planner.liveRefs, ref)
-		}
 	}
 	return planner
 }
@@ -85,13 +79,18 @@ func (p *batchPlanner) set(ref uint64, order liveOrder) {
 	existing, ok := p.lookup(ref)
 	if !ok {
 		p.live++
-		p.marketLive[order.market]++
+		p.marketDelta[order.market]++
+		if _, base := p.worker.orders[ref]; !base {
+			if _, pending := p.pendingRefSet[ref]; !pending {
+				p.pendingRefSet[ref] = struct{}{}
+				p.pendingRefs = append(p.pendingRefs, ref)
+			}
+		}
 	} else if existing.market != order.market {
-		p.marketLive[existing.market]--
-		p.marketLive[order.market]++
+		p.marketDelta[existing.market]--
+		p.marketDelta[order.market]++
 	}
 	p.overlay[ref] = pendingOrder{order: order, exists: true}
-	p.liveRefs = append(p.liveRefs, ref)
 }
 
 func (p *batchPlanner) remove(ref uint64) bool {
@@ -99,10 +98,25 @@ func (p *batchPlanner) remove(ref uint64) bool {
 	if !ok {
 		return false
 	}
-	p.marketLive[order.market]--
+	p.marketDelta[order.market]--
 	p.overlay[ref] = pendingOrder{order: order, exists: false}
 	p.live--
 	return true
+}
+
+func (p *batchPlanner) liveRefCount() int {
+	return len(p.worker.liveRefs) + len(p.pendingRefs)
+}
+
+func (p *batchPlanner) liveRefAt(index int) uint64 {
+	if index < len(p.worker.liveRefs) {
+		return p.worker.liveRefs[index]
+	}
+	return p.pendingRefs[index-len(p.worker.liveRefs)]
+}
+
+func (p *batchPlanner) marketLive(market string) int {
+	return p.worker.marketCounts[market] + p.marketDelta[market]
 }
 
 func (p *batchPlanner) appendCommand(cmd command.Command) int {
@@ -118,11 +132,12 @@ func (p *batchPlanner) planEviction(market string) bool {
 		cursor = &value
 		defer func() { p.marketEvictAt[market] = value }()
 	}
-	for attempts := 0; attempts < len(p.liveRefs); attempts++ {
-		if *cursor >= len(p.liveRefs) {
+	totalRefs := p.liveRefCount()
+	for attempts := 0; attempts < totalRefs; attempts++ {
+		if *cursor >= totalRefs {
 			*cursor = 0
 		}
-		ref := p.liveRefs[*cursor]
+		ref := p.liveRefAt(*cursor)
 		(*cursor)++
 		order, ok := p.lookup(ref)
 		if !ok {
@@ -160,7 +175,7 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 	}
 	market := p.worker.marketFor(message.Stock, message.StockLocate)
 	marketLimit := p.worker.cfg.maxOutstandingForMarket(message.StockLocate)
-	for p.marketLive[market] >= marketLimit {
+	for p.marketLive(market) >= marketLimit {
 		if !p.planEviction(market) {
 			p.worker.state.skipped.Add(1)
 			return
@@ -409,52 +424,43 @@ func (w *replayWorker) flushPlanner(ctx context.Context, planner *batchPlanner) 
 	if len(planner.commands) == 0 {
 		return nil
 	}
-	retryDelay := 50 * time.Millisecond
-	var results []ingest.AppendResult
-	for {
-		var err error
-		results, err = w.submitBatch(ctx, planner.commands)
-		if err == nil {
-			break
-		}
-		if !isRetryableOverload(err) {
-			return err
-		}
-		timer := time.NewTimer(retryDelay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		if retryDelay < time.Second {
-			retryDelay *= 2
-			if retryDelay > time.Second {
-				retryDelay = time.Second
-			}
-		}
+	results, err := w.submitBatch(ctx, planner.commands)
+	if err != nil {
+		return err
 	}
 	w.applyBatchActions(planner.actions, results)
 	return nil
+}
+
+type batchSubmitOptions struct {
+	throttle bool
+	record   bool
 }
 
 func (w *replayWorker) submitBatch(
 	ctx context.Context,
 	commands []command.Command,
 ) ([]ingest.AppendResult, error) {
-	if w.limiter != nil {
-		weight := int64(len(commands))
-		if weight > w.cfg.maxInflightCommands {
-			return nil, fmt.Errorf(
-				"ordered batch size %d exceeds max in-flight commands %d",
-				weight,
-				w.cfg.maxInflightCommands,
-			)
-		}
-		if err := w.limiter.Acquire(ctx, weight); err != nil {
-			return nil, err
-		}
-		defer w.limiter.Release(weight)
+	return w.submitBatchWithOptions(ctx, commands, batchSubmitOptions{
+		throttle: true,
+		record:   true,
+	})
+}
+
+func (w *replayWorker) submitBatchForCleanup(
+	ctx context.Context,
+	commands []command.Command,
+) ([]ingest.AppendResult, error) {
+	return w.submitBatchWithOptions(ctx, commands, batchSubmitOptions{})
+}
+
+func (w *replayWorker) submitBatchWithOptions(
+	ctx context.Context,
+	commands []command.Command,
+	options batchSubmitOptions,
+) ([]ingest.AppendResult, error) {
+	if len(commands) == 0 {
+		return []ingest.AppendResult{}, nil
 	}
 	payloads := make([][]byte, len(commands))
 	for i := range commands {
@@ -469,26 +475,97 @@ func (w *replayWorker) submitBatch(
 		payloads[i] = payload
 	}
 	started := time.Now()
+	retry := 0
+	for {
+		results, err := w.submitBatchAttempt(
+			ctx,
+			payloads,
+			len(commands),
+			options.throttle,
+		)
+		if err == nil {
+			if options.record {
+				w.state.commands.Add(uint64(len(commands)))
+				w.state.batches.Add(1)
+				w.state.recordLatency(time.Since(started))
+				if w.metrics != nil {
+					w.metrics.recordBatch(ctx, len(commands), time.Since(started))
+				}
+				if w.rateLimiter != nil && options.throttle {
+					w.rateLimiter.OnSuccess(time.Now())
+				}
+			}
+			return results, nil
+		}
+		overload := isRetryableOverload(err)
+		if !overload && (options.record || !isRetryableCleanupError(err)) {
+			return nil, err
+		}
+		if overload {
+			w.state.overloads.Add(uint64(len(commands)))
+			if w.metrics != nil {
+				w.metrics.recordOverloadRetry(ctx, len(commands))
+			}
+			if w.rateLimiter != nil && options.throttle {
+				w.rateLimiter.OnOverload(time.Now())
+			}
+		}
+		timer := time.NewTimer(overloadBackoff(w.cfg, retry))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		retry++
+	}
+}
+
+func (w *replayWorker) submitBatchAttempt(
+	ctx context.Context,
+	payloads [][]byte,
+	commands int,
+	throttle bool,
+) ([]ingest.AppendResult, error) {
+	if throttle && w.rateLimiter != nil {
+		if err := w.rateLimiter.WaitN(ctx, commands); err != nil {
+			return nil, err
+		}
+	}
+	if w.limiter != nil {
+		weight := int64(commands)
+		if weight > w.cfg.maxInflightCommands {
+			return nil, fmt.Errorf(
+				"ordered batch size %d exceeds max in-flight commands %d",
+				weight,
+				w.cfg.maxInflightCommands,
+			)
+		}
+		if err := w.limiter.Acquire(ctx, weight); err != nil {
+			return nil, err
+		}
+		defer w.limiter.Release(weight)
+	}
+	started := time.Now()
 	requestCtx, cancel := context.WithTimeout(ctx, w.cfg.requestTimeout)
 	defer cancel()
 	results, err := w.client.AppendBatch(requestCtx, payloads)
 	elapsed := time.Since(started)
-	w.state.recordLatency(elapsed)
-	w.state.commands.Add(uint64(len(commands)))
-	w.state.batches.Add(1)
+	w.state.attempts.Add(uint64(commands))
 	if w.metrics != nil {
-		w.metrics.recordBatch(ctx, len(commands), elapsed)
+		w.metrics.recordAttempt(ctx, commands, elapsed)
 	}
 	if err != nil {
 		if isRetryableOverload(err) {
 			return nil, errReplayOverload
 		}
-		w.state.errors.Add(uint64(len(commands)))
+		w.state.errors.Add(uint64(commands))
 		if w.metrics != nil {
-			for range commands {
+			for range payloads {
 				w.metrics.recordError(ctx)
 			}
 		}
+		w.recordError(err, itchreplay.Message{})
 		return nil, err
 	}
 	if resultsOverloaded(results) {
@@ -536,6 +613,22 @@ func isRetryableOverload(err error) bool {
 		strings.Contains(message, "sequencer: overloaded") ||
 		strings.Contains(message, "in-flight limit reached") ||
 		strings.Contains(message, "ingress queue full")
+}
+
+func isRetryableCleanupError(err error) bool {
+	if isRetryableOverload(err) {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "connection reset") ||
+		strings.Contains(message, "connection refused") ||
+		strings.Contains(message, "broken pipe") ||
+		strings.Contains(message, "i/o timeout") ||
+		strings.Contains(message, "unexpected eof") ||
+		strings.Contains(message, "service unavailable")
 }
 
 func isExpectedLifecycleDrift(err error) bool {

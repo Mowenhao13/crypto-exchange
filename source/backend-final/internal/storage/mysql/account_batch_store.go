@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,8 +22,9 @@ const (
 	defaultAccountBatchQueueDepth = 65_536
 	defaultAccountBatchSize       = 512
 	defaultAccountBatchDelay      = 250 * time.Microsecond
-	defaultAccountBatchTimeout    = 10 * time.Second
+	defaultAccountBatchTimeout    = 30 * time.Second
 	maxReservationsPerTransaction = 16
+	maxBalanceRowsPerUpsert       = 500
 )
 
 // AccountBatchOptions controls the account single-writer executor.
@@ -409,8 +412,7 @@ func (s *AccountBatchStore) ApplyMutations(
 				end := i + 1
 				reservations := append([]account.ReservationRequest(nil), mutation.Reservations...)
 				for end < len(mutations) &&
-					mutations[end].Kind == account.MutationReserveBatch &&
-					mutations[end].CreatedAt == mutation.CreatedAt {
+					mutations[end].Kind == account.MutationReserveBatch {
 					reservations = append(reservations, mutations[end].Reservations...)
 					end++
 				}
@@ -430,15 +432,8 @@ func (s *AccountBatchStore) ApplyMutations(
 				}
 				i = end
 				continue
-			case account.MutationReleaseReservations:
-				end := i + 1
-				ids := append([]string(nil), mutation.ReleaseReservationIDs...)
-				for end < len(mutations) &&
-					mutations[end].Kind == account.MutationReleaseReservations &&
-					mutations[end].CreatedAt == mutation.CreatedAt {
-					ids = append(ids, mutations[end].ReleaseReservationIDs...)
-					end++
-				}
+			case account.MutationReleaseReservation, account.MutationReleaseReservations:
+				ids, spans, end := collectReleaseMutations(mutations, i)
 				_, releaseResults, err := releaseReservationsTx(
 					opCtx,
 					tx,
@@ -451,6 +446,17 @@ func (s *AccountBatchStore) ApplyMutations(
 				for _, result := range releaseResults {
 					if result != nil && !account.IsDomainError(result) {
 						return result
+					}
+				}
+				for _, span := range spans {
+					if !span.single {
+						continue
+					}
+					for resultIndex := span.start; resultIndex < span.end; resultIndex++ {
+						if releaseResults[resultIndex] != nil {
+							results[span.mutationIndex] = releaseResults[resultIndex]
+							break
+						}
 					}
 				}
 				i = end
@@ -498,6 +504,48 @@ func (s *AccountBatchStore) ApplyMutations(
 		}
 	}
 	return results
+}
+
+type releaseMutationSpan struct {
+	mutationIndex int
+	start         int
+	end           int
+	single        bool
+}
+
+func isReleaseMutation(kind account.MutationKind) bool {
+	return kind == account.MutationReleaseReservation ||
+		kind == account.MutationReleaseReservations
+}
+
+func collectReleaseMutations(
+	mutations []account.Mutation,
+	start int,
+) ([]string, []releaseMutationSpan, int) {
+	if start < 0 || start >= len(mutations) {
+		return nil, nil, start
+	}
+	ids := make([]string, 0, 4)
+	spans := make([]releaseMutationSpan, 0, 4)
+	end := start
+	for end < len(mutations) && isReleaseMutation(mutations[end].Kind) {
+		current := mutations[end]
+		idsStart := len(ids)
+		switch current.Kind {
+		case account.MutationReleaseReservation:
+			ids = append(ids, current.ReservationID)
+		case account.MutationReleaseReservations:
+			ids = append(ids, current.ReleaseReservationIDs...)
+		}
+		spans = append(spans, releaseMutationSpan{
+			mutationIndex: end,
+			start:         idsStart,
+			end:           len(ids),
+			single:        current.Kind == account.MutationReleaseReservation,
+		})
+		end++
+	}
+	return ids, spans, end
 }
 
 func applyAccountMutationTx(
@@ -681,6 +729,84 @@ func (s *AccountBatchStore) SettleTrades(
 		}
 		return nil
 	})
+}
+
+func (s *AccountBatchStore) ProjectBalances(
+	ctx context.Context,
+	balances []account.BalanceSnapshot,
+) error {
+	if len(balances) == 0 {
+		return nil
+	}
+	return s.submit(ctx, func(opCtx context.Context, tx *sqlx.Tx) error {
+		return projectBalancesTx(opCtx, tx, balances)
+	})
+}
+
+func projectBalancesTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	balances []account.BalanceSnapshot,
+) error {
+	normalized := normalizeBalanceSnapshots(balances)
+	for start := 0; start < len(normalized); start += maxBalanceRowsPerUpsert {
+		end := min(start+maxBalanceRowsPerUpsert, len(normalized))
+		query, args := balanceUpsertStatement(normalized[start:end])
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("project account balances: %w", err)
+		}
+	}
+	return nil
+}
+
+func normalizeBalanceSnapshots(balances []account.BalanceSnapshot) []account.BalanceSnapshot {
+	byKey := make(map[assetKey]account.BalanceSnapshot, len(balances))
+	for _, balance := range balances {
+		key := assetKey{userID: balance.UserID, currency: balance.Currency}
+		existing, ok := byKey[key]
+		if !ok || balance.UpdatedAt >= existing.UpdatedAt {
+			byKey[key] = balance
+		}
+	}
+	normalized := make([]account.BalanceSnapshot, 0, len(byKey))
+	for _, balance := range byKey {
+		normalized = append(normalized, balance)
+	}
+	sort.Slice(normalized, func(i, j int) bool {
+		if normalized[i].UserID != normalized[j].UserID {
+			return normalized[i].UserID < normalized[j].UserID
+		}
+		return normalized[i].Currency < normalized[j].Currency
+	})
+	return normalized
+}
+
+func balanceUpsertStatement(balances []account.BalanceSnapshot) (string, []any) {
+	var query strings.Builder
+	query.WriteString(`
+		INSERT INTO user_assets (user_id, currency, available, frozen, updated_at)
+		VALUES `)
+	args := make([]any, 0, len(balances)*5)
+	for i, balance := range balances {
+		if i > 0 {
+			query.WriteByte(',')
+		}
+		query.WriteString("(?,?,?,?,?)")
+		args = append(
+			args,
+			balance.UserID,
+			balance.Currency,
+			balance.Available,
+			balance.Frozen,
+			balance.UpdatedAt,
+		)
+	}
+	query.WriteString(`
+		ON DUPLICATE KEY UPDATE
+			available = VALUES(available),
+			frozen = VALUES(frozen),
+			updated_at = VALUES(updated_at)`)
+	return query.String(), args
 }
 
 func (s *AccountBatchStore) Ledger(ctx context.Context) ([]account.LedgerEntry, error) {

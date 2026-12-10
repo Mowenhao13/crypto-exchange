@@ -24,6 +24,7 @@ var (
 )
 
 const defaultPollInterval = 10 * time.Millisecond
+const defaultCursorPersistInterval = 250 * time.Millisecond
 
 type Options struct {
 	WAL          wal.Options
@@ -52,8 +53,13 @@ type Outbox struct {
 	wakeMu sync.Mutex
 	wake   chan struct{}
 
-	cursorMu sync.Mutex
-	cursor   uint64
+	follower *wal.Follower
+
+	cursorMu        sync.Mutex
+	cursor          uint64
+	persistedCursor uint64
+	cursorDirty     bool
+	lastCursorWrite time.Time
 
 	namedCursorMu sync.Mutex
 	namedCursors  map[string]*Cursor
@@ -61,6 +67,7 @@ type Outbox struct {
 	consumeMu sync.Mutex
 	readMu    sync.Mutex
 	truncMu   sync.Mutex
+	truncated time.Time
 }
 
 // Cursor is an independent durable reader over the same outbox WAL. It allows
@@ -70,8 +77,13 @@ type Cursor struct {
 	name   string
 	path   string
 
-	mu    sync.Mutex
-	index uint64
+	mu             sync.Mutex
+	readMu         sync.Mutex
+	index          uint64
+	persistedIndex uint64
+	indexDirty     bool
+	lastWrite      time.Time
+	follower       *wal.Follower
 }
 
 func Open(dir string, options Options) (*Outbox, error) {
@@ -111,15 +123,23 @@ func Open(dir string, options Options) (*Outbox, error) {
 		_ = lock.Close()
 		return nil, fmt.Errorf("%w: cursor %d is beyond last index %d", ErrInvalidCursor, cursor, lastIndex)
 	}
+	follower, err := wal.NewFollower(filepath.Join(dir, "events"), cursor+1)
+	if err != nil {
+		_ = log.Close()
+		_ = lock.Close()
+		return nil, fmt.Errorf("outbox: initialize follower: %w", err)
+	}
 
 	return &Outbox{
-		dir:          dir,
-		log:          log,
-		lock:         lock,
-		poll:         options.PollInterval,
-		wake:         make(chan struct{}),
-		namedCursors: make(map[string]*Cursor),
-		cursor:       cursor,
+		dir:             dir,
+		log:             log,
+		lock:            lock,
+		poll:            options.PollInterval,
+		wake:            make(chan struct{}),
+		follower:        follower,
+		namedCursors:    make(map[string]*Cursor),
+		cursor:          cursor,
+		persistedCursor: cursor,
 	}, nil
 }
 
@@ -222,10 +242,15 @@ func (o *Outbox) OpenCursor(name string, initializeAtLatest bool) (*Cursor, erro
 		}
 	}
 	cursor := &Cursor{
-		outbox: o,
-		name:   name,
-		path:   path,
-		index:  index,
+		outbox:         o,
+		name:           name,
+		path:           path,
+		index:          index,
+		persistedIndex: index,
+	}
+	cursor.follower, err = wal.NewFollower(filepath.Join(o.dir, "events"), index+1)
+	if err != nil {
+		return nil, fmt.Errorf("outbox: initialize cursor follower: %w", err)
 	}
 	o.namedCursorMu.Lock()
 	o.namedCursors[name] = cursor
@@ -247,10 +272,41 @@ func (c *Cursor) ReadAfter(limit int) ([]Record, error) {
 	return c.outbox.ReadAfter(c.Index(), limit)
 }
 
+// ReadNext reads from the cursor's retained sequential WAL position. It is the
+// hot-path replacement for repeatedly calling ReadAfter with the last durable
+// cursor position.
+func (c *Cursor) ReadNext(ctx context.Context, limit int) ([]Record, error) {
+	if limit < 1 {
+		return nil, ErrInvalidLimit
+	}
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+
+	index := c.Index()
+	if c.follower == nil || c.follower.NextIndex() == 0 ||
+		c.follower.NextIndex()-1 < index {
+		follower, err := wal.NewFollower(filepath.Join(c.outbox.dir, "events"), index+1)
+		if err != nil {
+			return nil, fmt.Errorf("outbox: reset cursor follower: %w", err)
+		}
+		c.follower = follower
+	}
+	return c.outbox.readFollowerBatch(ctx, c.follower, limit)
+}
+
 func (c *Cursor) AckThrough(index uint64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.ackThroughLocked(index, true)
+}
 
+func (c *Cursor) AckThroughFast(index uint64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ackThroughLocked(index, false)
+}
+
+func (c *Cursor) ackThroughLocked(index uint64, force bool) error {
 	if index <= c.index {
 		return nil
 	}
@@ -261,10 +317,26 @@ func (c *Cursor) AckThrough(index uint64) error {
 	if index > lastIndex {
 		return fmt.Errorf("%w: index %d is beyond last index %d", ErrInvalidCursor, index, lastIndex)
 	}
-	if err := writeCursor(c.path, index); err != nil {
+	c.index = index
+	c.indexDirty = c.persistedIndex != index
+	if c.indexDirty && (force ||
+		c.lastWrite.IsZero() ||
+		time.Since(c.lastWrite) >= defaultCursorPersistInterval) {
+		return c.persistLocked()
+	}
+	return nil
+}
+
+func (c *Cursor) persistLocked() error {
+	if !c.indexDirty {
+		return nil
+	}
+	if err := writeCursor(c.path, c.index); err != nil {
 		return err
 	}
-	c.index = index
+	c.persistedIndex = c.index
+	c.indexDirty = false
+	c.lastWrite = time.Now()
 	return nil
 }
 
@@ -293,7 +365,8 @@ func (o *Outbox) Drain(ctx context.Context, handler Handler) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return processed, err
 		}
-		records, err := o.ReadAfter(o.Cursor(), 64)
+		o.resetDefaultFollower()
+		records, err := o.readFollowerBatch(ctx, o.follower, 64)
 		if err != nil {
 			return processed, err
 		}
@@ -313,7 +386,7 @@ func (o *Outbox) Drain(ctx context.Context, handler Handler) (int, error) {
 			lastHandled = record.Index
 			processed++
 		}
-		if err := o.AckThrough(lastHandled); err != nil {
+		if err := o.AckThroughFast(lastHandled); err != nil {
 			return processed, err
 		}
 	}
@@ -367,7 +440,8 @@ func (o *Outbox) DrainBatch(ctx context.Context, limit int, handler BatchHandler
 		if err := ctx.Err(); err != nil {
 			return processed, err
 		}
-		records, err := o.ReadAfter(o.Cursor(), limit)
+		o.resetDefaultFollower()
+		records, err := o.readFollowerBatch(ctx, o.follower, limit)
 		if err != nil {
 			return processed, err
 		}
@@ -377,7 +451,7 @@ func (o *Outbox) DrainBatch(ctx context.Context, limit int, handler BatchHandler
 		if err := handler(ctx, records); err != nil {
 			return processed, err
 		}
-		if err := o.AckThrough(records[len(records)-1].Index); err != nil {
+		if err := o.AckThroughFast(records[len(records)-1].Index); err != nil {
 			return processed, err
 		}
 		processed += len(records)
@@ -433,11 +507,27 @@ func (o *Outbox) Ack(index uint64) error {
 func (o *Outbox) AckThrough(index uint64) error {
 	o.cursorMu.Lock()
 	defer o.cursorMu.Unlock()
+	return o.ackThroughLocked(index, true)
+}
 
+func (o *Outbox) AckThroughFast(index uint64) error {
+	o.cursorMu.Lock()
+	defer o.cursorMu.Unlock()
+	return o.ackThroughLocked(index, false)
+}
+
+func (o *Outbox) ackThroughLocked(index uint64, force bool) error {
 	if index <= o.cursor {
 		return nil
 	}
-	return o.persistCursorLocked(index)
+	o.cursor = index
+	o.cursorDirty = o.persistedCursor != index
+	if o.cursorDirty && (force ||
+		o.lastCursorWrite.IsZero() ||
+		time.Since(o.lastCursorWrite) >= defaultCursorPersistInterval) {
+		return o.persistCursorLocked(index)
+	}
+	return nil
 }
 
 func (o *Outbox) Cursor() uint64 {
@@ -451,7 +541,25 @@ func (o *Outbox) Cursor() uint64 {
 func (o *Outbox) TruncateConsumed() error {
 	o.truncMu.Lock()
 	defer o.truncMu.Unlock()
+	return o.truncateConsumedLocked()
+}
 
+func (o *Outbox) TruncateConsumedThrottled(interval time.Duration) error {
+	if interval <= 0 {
+		return o.TruncateConsumed()
+	}
+	o.truncMu.Lock()
+	defer o.truncMu.Unlock()
+	if !o.truncated.IsZero() && time.Since(o.truncated) < interval {
+		return nil
+	}
+	return o.truncateConsumedLocked()
+}
+
+func (o *Outbox) truncateConsumedLocked() error {
+	if err := o.flushCursorsLocked(); err != nil {
+		return err
+	}
 	minimum := o.Cursor()
 	o.namedCursorMu.Lock()
 	cursors := make([]*Cursor, 0, len(o.namedCursors))
@@ -468,12 +576,21 @@ func (o *Outbox) TruncateConsumed() error {
 	if minimum == 0 {
 		return nil
 	}
+	base, err := o.log.BaseIndex()
+	if err != nil {
+		return err
+	}
+	if minimum+1 <= base {
+		o.truncated = time.Now()
+		return nil
+	}
 
 	o.readMu.Lock()
 	defer o.readMu.Unlock()
 	if err := o.log.TruncateBefore(minimum + 1); err != nil {
 		return fmt.Errorf("outbox: truncate consumed WAL: %w", err)
 	}
+	o.truncated = time.Now()
 	return nil
 }
 
@@ -482,12 +599,73 @@ func (o *Outbox) LastIndex() (uint64, error) {
 }
 
 func (o *Outbox) Close() error {
+	cursorErr := o.flushCursors()
+	followerErr := error(nil)
+	if o.follower != nil {
+		followerErr = o.follower.Close()
+	}
 	logErr := o.log.Close()
 	lockErr := o.lock.Close()
+	if cursorErr != nil {
+		return cursorErr
+	}
+	if followerErr != nil {
+		return followerErr
+	}
 	if logErr != nil {
 		return logErr
 	}
 	return lockErr
+}
+
+func (o *Outbox) readFollowerBatch(
+	ctx context.Context,
+	follower *wal.Follower,
+	limit int,
+) ([]Record, error) {
+	if follower == nil {
+		return nil, errors.New("outbox: follower is not initialized")
+	}
+	start := follower.NextIndex()
+	durable := o.log.DurableIndex()
+	if durable < start {
+		return nil, nil
+	}
+	maxIndex := durable
+	if remaining := uint64(limit); durable-start >= remaining {
+		maxIndex = start + remaining - 1
+	}
+
+	records := make([]Record, 0, limit)
+	o.readMu.Lock()
+	defer o.readMu.Unlock()
+	_, err := follower.Poll(ctx, maxIndex, func(record wal.Record) error {
+		event, err := decodeEvent(record.Data)
+		if err != nil {
+			return fmt.Errorf("outbox: decode WAL index %d: %w", record.Index, err)
+		}
+		records = append(records, Record{
+			Index:     record.Index,
+			Timestamp: record.Timestamp,
+			Event:     event,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (o *Outbox) resetDefaultFollower() {
+	cursor := o.Cursor()
+	if o.follower != nil && o.follower.NextIndex() == cursor+1 {
+		return
+	}
+	follower, err := wal.NewFollower(filepath.Join(o.dir, "events"), cursor+1)
+	if err == nil {
+		o.follower = follower
+	}
 }
 
 func (o *Outbox) signal() {
@@ -516,7 +694,65 @@ func (o *Outbox) persistCursorLocked(index uint64) error {
 		return err
 	}
 	o.cursor = index
+	o.persistedCursor = index
+	o.cursorDirty = false
+	o.lastCursorWrite = time.Now()
 	return nil
+}
+
+func (o *Outbox) flushCursors() error {
+	o.cursorMu.Lock()
+	defer o.cursorMu.Unlock()
+	if err := o.persistCursorIfDirtyLocked(); err != nil {
+		return err
+	}
+	o.namedCursorMu.Lock()
+	cursors := make([]*Cursor, 0, len(o.namedCursors))
+	for _, cursor := range o.namedCursors {
+		cursors = append(cursors, cursor)
+	}
+	o.namedCursorMu.Unlock()
+	for _, cursor := range cursors {
+		cursor.mu.Lock()
+		err := cursor.persistLocked()
+		cursor.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *Outbox) flushCursorsLocked() error {
+	o.cursorMu.Lock()
+	if err := o.persistCursorIfDirtyLocked(); err != nil {
+		o.cursorMu.Unlock()
+		return err
+	}
+	o.cursorMu.Unlock()
+
+	o.namedCursorMu.Lock()
+	cursors := make([]*Cursor, 0, len(o.namedCursors))
+	for _, cursor := range o.namedCursors {
+		cursors = append(cursors, cursor)
+	}
+	o.namedCursorMu.Unlock()
+	for _, cursor := range cursors {
+		cursor.mu.Lock()
+		err := cursor.persistLocked()
+		cursor.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *Outbox) persistCursorIfDirtyLocked() error {
+	if !o.cursorDirty {
+		return nil
+	}
+	return o.persistCursorLocked(o.cursor)
 }
 
 func cursorPath(dir string) string {

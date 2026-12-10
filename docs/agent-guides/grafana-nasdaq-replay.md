@@ -12,6 +12,7 @@ docs/architecture/market-data/submission-latency-p99-diagnosis.md
 docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md
 docs/architecture/market-data/projection-backpressure-p99-diagnosis.md
 docs/architecture/storage/sharded-full-persistence-design.md
+docs/architecture/market-data/sharded-soak-8h-diagnosis-and-speedup.md
 ```
 
 ## Quick Facts
@@ -214,12 +215,16 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -duration 8h
 -speed 100000
 -loop=false
+-prepartition-dir /var/lib/crypto-exchange/nasdaq-multisymbol-soak/prepartitioned
 -partition-plan /var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
 -pin-cpus
 -queue-depth 262144
--batch-size 256
--batch-delay 10ms
--max-inflight-commands 256
+-batch-size 2048
+-max-batch-commands 1024
+-batch-delay 5ms
+-max-inflight-commands 4096
+-adaptive-rate
+-initial-rate 100000
 -max-outstanding 65536
 -max-outstanding-per-worker 65536
 -max-outstanding-per-market 32768
@@ -243,7 +248,13 @@ EXCHANGE_PARTITION_PLAN=/var/lib/crypto-exchange/nasdaq-multisymbol-soak/partiti
 EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS=false
 EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE=32
 EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD=true
+EXCHANGE_ACCOUNT_COMPACT_BALANCE_PROJECTION=true
+EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL=250ms
+EXCHANGE_CLEARING_BATCH_SIZE=1024
+EXCHANGE_OUTBOX_WRITE_BATCH_SIZE=1024
 EXCHANGE_ASYNC_ACCOUNT_CLEARING=true
+EXCHANGE_PRIVATE_DATA_ENABLED=false
+EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER=true
 ```
 
 完整持久化 soak 使用异步 Clearing：成交结算、终态撤单解冻和私有余额推送由 shard
@@ -255,6 +266,23 @@ Clearing consumer 完成，不进入撮合请求的返回延迟。Kafka Dispatch
 ```text
 /var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
 ```
+
+预分区 replay 文件由安装脚本生成：
+
+```text
+/var/lib/crypto-exchange/nasdaq-multisymbol-soak/prepartitioned
+```
+
+手工生成：
+
+```bash
+sudo -u crypto-exchange /usr/local/bin/crypto-exchange-itchsplit \
+  -source /var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz \
+  -partition-plan /var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json \
+  -output /var/lib/crypto-exchange/nasdaq-multisymbol-soak/prepartitioned
+```
+
+预分区 manifest 的 `partition_messages` 总和必须等于完整 ITCH 消息数。
 
 需要按最新 ITCH 分布重建时：
 

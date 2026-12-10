@@ -104,6 +104,18 @@ func ConfigFromEnv(projection account.Store, directory string) (Config, error) {
 	); err != nil {
 		return Config{}, err
 	}
+	if config.CompactBalanceProjection, err = envBool(
+		"EXCHANGE_ACCOUNT_COMPACT_BALANCE_PROJECTION",
+		false,
+	); err != nil {
+		return Config{}, err
+	}
+	if config.BalanceProjectionInterval, err = envPositiveDuration(
+		"EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL",
+		defaultAccountBalanceProjectionEvery,
+	); err != nil {
+		return Config{}, err
+	}
 	segmentBytes, err := envPositiveInt64(
 		"EXCHANGE_ACCOUNT_WAL_SEGMENT_BYTES",
 		wal.DefaultMaxSegmentBytes,

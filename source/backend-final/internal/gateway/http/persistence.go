@@ -294,7 +294,10 @@ func openLegacyExchangeRuntime(
 		runtime.outboxes[string(market)] = marketOutbox
 		marketDataQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
 		outboxQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
-		privateDataQueue := eventstream.New[engine.Event](downstreamEventQueueCapacity)
+		var privateDataQueue *eventstream.Queue[engine.Event]
+		if privateData != nil {
+			privateDataQueue = eventstream.New[engine.Event](downstreamEventQueueCapacity)
+		}
 		marketName := string(market)
 		router, err := eventrouter.New(
 			marketName,
@@ -331,7 +334,7 @@ func openLegacyExchangeRuntime(
 				runTradeDispatcher(ctx, market, dispatcher)
 			}(market, dispatcher)
 		}
-		runtime.wg.Add(4)
+		runtime.wg.Add(3)
 		go func(
 			router *eventrouter.Router,
 		) {
@@ -354,13 +357,16 @@ func openLegacyExchangeRuntime(
 			defer runtime.wg.Done()
 			runOutboxConsumer(ctx, string(market), outboxQueue, marketOutbox, true)
 		}(market, outboxQueue, marketOutbox)
-		go func(
-			privateDataQueue *eventstream.Queue[engine.Event],
-			projector *privatedata.Projector,
-		) {
-			defer runtime.wg.Done()
-			runPrivateDataConsumer(ctx, privateDataQueue, projector)
-		}(privateDataQueue, privateProjector)
+		if privateDataQueue != nil {
+			runtime.wg.Add(1)
+			go func(
+				privateDataQueue *eventstream.Queue[engine.Event],
+				projector *privatedata.Projector,
+			) {
+				defer runtime.wg.Done()
+				runPrivateDataConsumer(ctx, privateDataQueue, projector)
+			}(privateDataQueue, privateProjector)
+		}
 		clearingOptions := clearing.Options{
 			AlreadySettled: runtime.settledTrades.contains,
 			OnTradeSettled: runtime.settledTrades.mark,
@@ -710,16 +716,24 @@ func runOutboxConsumer(
 	marketOutbox *outbox.Outbox,
 	persistNonTerminal bool,
 ) {
+	batchSize := 256
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_OUTBOX_WRITE_BATCH_SIZE")); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil && parsed > 0 {
+			batchSize = parsed
+		} else {
+			logrus.WithField("value", value).Error("invalid EXCHANGE_OUTBOX_WRITE_BATCH_SIZE; using 256")
+		}
+	}
 	for {
 		event, ok := queue.Next(ctx)
 		if !ok {
 			return
 		}
-		batch := make([]engine.Event, 0, 64)
+		batch := make([]engine.Event, 0, batchSize)
 		if persistOutboxEvent(event, persistNonTerminal) {
 			batch = append(batch, event)
 		}
-		for len(batch) < 64 {
+		for len(batch) < cap(batch) {
 			next, ok := queue.TryNext()
 			if !ok {
 				break
@@ -975,29 +989,16 @@ func bookMapByName(books map[Market]*engine.Orderbook) map[string]*engine.Orderb
 	return result
 }
 
-func rebuildOrderIndexes(
-	books map[Market]*engine.Orderbook,
-) (
-	map[int64]map[engine.OrderID]Market,
-	map[engine.OrderID]Market,
-	map[engine.OrderID]int64,
-) {
-	orders := make(map[int64]map[engine.OrderID]Market)
-	orderMarkets := make(map[engine.OrderID]Market)
-	orderOwners := make(map[engine.OrderID]int64)
+func rebuildOrderIndexes(books map[Market]*engine.Orderbook) *orderIndex {
+	index := newOrderIndex()
 	for market, book := range books {
 		for _, level := range append(book.Asks(), book.Bids()...) {
 			for _, order := range level.Orders {
-				if orders[order.UserID] == nil {
-					orders[order.UserID] = make(map[engine.OrderID]Market)
-				}
-				orders[order.UserID][order.ID] = market
-				orderMarkets[order.ID] = market
-				orderOwners[order.ID] = order.UserID
+				index.Add(order.ID, order.UserID, market)
 			}
 		}
 	}
-	return orders, orderMarkets, orderOwners
+	return index
 }
 
 func exchangeDataDir() string {
@@ -1196,14 +1197,7 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	}
 	if cmd.Kind == command.KindPlaceLimit {
 		if _, open := book.OpenOrder(cmd.OrderID); open {
-			ex.mu.Lock()
-			if ex.Orders[cmd.UserID] == nil {
-				ex.Orders[cmd.UserID] = make(map[engine.OrderID]Market)
-			}
-			ex.Orders[cmd.UserID][cmd.OrderID] = Market(cmd.Market)
-			ex.orderMarkets[cmd.OrderID] = Market(cmd.Market)
-			ex.orderOwners[cmd.OrderID] = cmd.UserID
-			ex.mu.Unlock()
+			ex.orderIndex.Add(cmd.OrderID, cmd.UserID, Market(cmd.Market))
 		}
 	}
 	if err := ex.handleMatches(ctx, Market(cmd.Market), result.Trades); err != nil {
@@ -1236,15 +1230,6 @@ func (ex *Exchange) appendCancel(ctx context.Context, cmd command.Command) (uint
 		!errors.Is(err, account.ErrReservationNotFound) {
 		return result.Index, err
 	}
-	ex.mu.Lock()
-	delete(ex.orderMarkets, cmd.OrderID)
-	delete(ex.orderOwners, cmd.OrderID)
-	if orders := ex.Orders[ownerID]; orders != nil {
-		delete(orders, cmd.OrderID)
-		if len(orders) == 0 {
-			delete(ex.Orders, ownerID)
-		}
-	}
-	ex.mu.Unlock()
+	ex.orderIndex.Remove(cmd.OrderID, ownerID)
 	return result.Index, nil
 }

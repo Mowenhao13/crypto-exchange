@@ -37,6 +37,7 @@ func TestFollowerReadsDurableRecordsAcrossSegments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer follower.Close()
 	var records []Record
 	applied, err := follower.Poll(
 		context.Background(),
@@ -116,6 +117,7 @@ func TestFollowerWaitsForIncompleteActiveTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer follower.Close()
 	applied, err := follower.Poll(context.Background(), 2, func(record Record) error {
 		return fmt.Errorf("unexpected record %d", record.Index)
 	})
@@ -152,6 +154,7 @@ func TestFollowerSurvivesTruncatedOldSegments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer follower.Close()
 	var indexes []uint64
 	if _, err := follower.Poll(
 		context.Background(),
@@ -165,6 +168,122 @@ func TestFollowerSurvivesTruncatedOldSegments(t *testing.T) {
 	}
 	if len(indexes) == 0 || indexes[0] < 5 {
 		t.Fatalf("follower returned truncated indexes: %v", indexes)
+	}
+}
+
+func TestFollowerObservesRotatedSegmentsAfterTail(t *testing.T) {
+	dir := t.TempDir()
+	log, err := Open(dir, Options{MaxSegmentBytes: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+
+	appendRecord := func(payload string) {
+		t.Helper()
+		future, err := log.AppendBatch(
+			context.Background(),
+			Batch{Payloads: [][]byte{[]byte(payload)}},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := future.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendRecord("one")
+
+	follower, err := NewFollower(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	first, err := follower.Poll(
+		context.Background(),
+		log.DurableIndex(),
+		func(record Record) error {
+			if string(record.Data) != "one" {
+				t.Fatalf("first record=%q", record.Data)
+			}
+			return nil
+		},
+	)
+	if err != nil || first != 1 {
+		t.Fatalf("first applied=%d err=%v", first, err)
+	}
+
+	for i := 0; i < 5; i++ {
+		appendRecord(fmt.Sprintf("later-%d", i))
+	}
+	var indexes []uint64
+	applied, err := follower.Poll(
+		context.Background(),
+		log.DurableIndex(),
+		func(record Record) error {
+			indexes = append(indexes, record.Index)
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied != 5 || len(indexes) != 5 || indexes[0] != 2 || indexes[4] != 6 {
+		t.Fatalf("applied=%d indexes=%v", applied, indexes)
+	}
+}
+
+func TestFollowerObservesAppendAfterActiveTail(t *testing.T) {
+	dir := t.TempDir()
+	log, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+
+	appendRecord := func(payload string) {
+		t.Helper()
+		future, err := log.AppendBatch(
+			context.Background(),
+			Batch{Payloads: [][]byte{[]byte(payload)}},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := future.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendRecord("one")
+
+	follower, err := NewFollower(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	if _, err := follower.Poll(
+		context.Background(),
+		log.DurableIndex(),
+		func(Record) error { return nil },
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	appendRecord("two")
+	var payloads []string
+	applied, err := follower.Poll(
+		context.Background(),
+		log.DurableIndex(),
+		func(record Record) error {
+			payloads = append(payloads, string(record.Data))
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 || len(payloads) != 1 || payloads[0] != "two" {
+		t.Fatalf("applied=%d payloads=%v", applied, payloads)
 	}
 }
 

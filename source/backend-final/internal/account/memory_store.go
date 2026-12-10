@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"math"
+	"sort"
 	"sync"
 	"time"
 )
@@ -51,6 +52,8 @@ type MemoryStore struct {
 	settlements      map[settlementKey]settlementState
 	tradeSettlements map[string]tradeSettlementState
 	operations       map[string]accountOperationState
+	dirtyBalances    map[accountKey]uint64
+	dirtyVersion     uint64
 	ledger           []LedgerEntry
 	nextLedgerID     int64
 
@@ -82,7 +85,60 @@ func NewMemoryStore(options ...MemoryStoreOptions) *MemoryStore {
 		settlements:      make(map[settlementKey]settlementState),
 		tradeSettlements: make(map[string]tradeSettlementState),
 		operations:       make(map[string]accountOperationState),
+		dirtyBalances:    make(map[accountKey]uint64),
 	}
+}
+
+func (s *MemoryStore) markBalanceLocked(key accountKey) {
+	s.dirtyVersion++
+	s.dirtyBalances[key] = s.dirtyVersion
+}
+
+// ChangedBalances returns a deterministic snapshot of balances changed since
+// the last acknowledgement.
+func (s *MemoryStore) ChangedBalances() ([]BalanceSnapshot, uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	version := s.dirtyVersion
+	balances := make([]BalanceSnapshot, 0, len(s.dirtyBalances))
+	for key := range s.dirtyBalances {
+		if balance := s.accounts[key]; balance != nil {
+			balances = append(balances, balance.Snapshot())
+		}
+	}
+	sortBalances(balances)
+	return balances, version
+}
+
+func (s *MemoryStore) AllBalances() ([]BalanceSnapshot, uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	version := s.dirtyVersion
+	balances := make([]BalanceSnapshot, 0, len(s.accounts))
+	for _, balance := range s.accounts {
+		balances = append(balances, balance.Snapshot())
+	}
+	sortBalances(balances)
+	return balances, version
+}
+
+func (s *MemoryStore) AckChangedBalances(version uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, changedAt := range s.dirtyBalances {
+		if changedAt <= version {
+			delete(s.dirtyBalances, key)
+		}
+	}
+}
+
+func sortBalances(balances []BalanceSnapshot) {
+	sort.Slice(balances, func(i, j int) bool {
+		if balances[i].UserID != balances[j].UserID {
+			return balances[i].UserID < balances[j].UserID
+		}
+		return balances[i].Currency < balances[j].Currency
+	})
 }
 
 func (s *MemoryStore) EnsureAccount(ctx context.Context, userID int64, currency string, updatedAt int64) (BalanceSnapshot, error) {
@@ -99,6 +155,7 @@ func (s *MemoryStore) EnsureAccount(ctx context.Context, userID int64, currency 
 	balance := NewBalance(userID, currency)
 	balance.updatedAt = updatedAt
 	s.accounts[key] = balance
+	s.markBalanceLocked(key)
 	return balance.Snapshot(), nil
 }
 
@@ -122,6 +179,7 @@ func (s *MemoryStore) EnsureAccounts(
 			balance = NewBalance(userID, currency)
 			balance.updatedAt = updatedAt
 			s.accounts[key] = balance
+			s.markBalanceLocked(key)
 		}
 		balances = append(balances, balance.Snapshot())
 	}
@@ -158,6 +216,7 @@ func (s *MemoryStore) CreditDeposit(
 	if err := balance.Credit(amount); err != nil {
 		return BalanceSnapshot{}, err
 	}
+	s.markBalanceLocked(accountKey{userID: userID, currency: currency})
 	s.operations[reference] = accountOperationState{
 		kind:     string(EntryDeposit),
 		userID:   userID,
@@ -226,6 +285,7 @@ func (s *MemoryStore) Reserve(ctx context.Context, reservationID string, userID 
 	if err := balance.Freeze(amount); err != nil {
 		return err
 	}
+	s.markBalanceLocked(accountKey{userID: userID, currency: currency})
 	s.reservations[reservationID] = reservationState{
 		userID:    userID,
 		currency:  currency,
@@ -261,6 +321,10 @@ func (s *MemoryStore) ReleaseReservation(ctx context.Context, reservationID stri
 		if err := balance.Unfreeze(released); err != nil {
 			return 0, err
 		}
+		s.markBalanceLocked(accountKey{
+			userID:   reservation.userID,
+			currency: reservation.currency,
+		})
 	}
 	delete(s.reservations, reservationID)
 
@@ -276,6 +340,70 @@ func (s *MemoryStore) ReleaseReservation(ctx context.Context, reservationID stri
 		}, createdAt)
 	}
 	return released, nil
+}
+
+func (s *MemoryStore) ReleaseReservations(
+	ctx context.Context,
+	reservationIDs []string,
+	createdAt int64,
+) ([]Amount, []error) {
+	amounts := make([]Amount, len(reservationIDs))
+	errs := make([]error, len(reservationIDs))
+	if err := contextError(ctx); err != nil {
+		for i := range errs {
+			errs[i] = err
+		}
+		return amounts, errs
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	changed := make(map[accountKey]struct{}, len(reservationIDs))
+	releasedIDs := make(map[string]struct{}, len(reservationIDs))
+	for i, reservationID := range reservationIDs {
+		if _, duplicate := releasedIDs[reservationID]; duplicate {
+			errs[i] = ErrReservationNotFound
+			continue
+		}
+		reservation, ok := s.reservations[reservationID]
+		if !ok {
+			errs[i] = ErrReservationNotFound
+			continue
+		}
+		key := accountKey{
+			userID:   reservation.userID,
+			currency: reservation.currency,
+		}
+		balance := s.accounts[key]
+		if balance == nil {
+			errs[i] = ErrAccountNotFound
+			continue
+		}
+		released := reservation.remaining
+		if released > 0 {
+			if err := balance.Unfreeze(released); err != nil {
+				errs[i] = err
+				continue
+			}
+			changed[key] = struct{}{}
+			s.appendEntry(LedgerEntry{
+				Reference:      reservationID,
+				ReservationID:  reservationID,
+				Kind:           EntryRelease,
+				UserID:         reservation.userID,
+				Currency:       reservation.currency,
+				AvailableDelta: released,
+				FrozenDelta:    -released,
+			}, createdAt)
+		}
+		delete(s.reservations, reservationID)
+		releasedIDs[reservationID] = struct{}{}
+		amounts[i] = released
+	}
+	for key := range changed {
+		s.markBalanceLocked(key)
+	}
+	return amounts, errs
 }
 
 func (s *MemoryStore) SettleWithdrawal(
@@ -322,6 +450,10 @@ func (s *MemoryStore) SettleWithdrawal(
 	if err := balance.DeductFrozen(amount); err != nil {
 		return err
 	}
+	s.markBalanceLocked(accountKey{
+		userID:   reservation.userID,
+		currency: reservation.currency,
+	})
 	reservation.remaining = 0
 	s.reservations[reservationID] = reservation
 	s.operations[reference] = accountOperationState{
@@ -385,6 +517,10 @@ func (s *MemoryStore) ReleaseWithdrawal(
 		if err := balance.Unfreeze(released); err != nil {
 			return err
 		}
+		s.markBalanceLocked(accountKey{
+			userID:   reservation.userID,
+			currency: reservation.currency,
+		})
 	}
 	delete(s.reservations, reservationID)
 	s.operations[reference] = accountOperationState{
@@ -455,6 +591,10 @@ func (s *MemoryStore) SettleReservation(ctx context.Context, reference, reservat
 			fromBalance.restoreFrozen(amount)
 			return err
 		}
+	}
+	s.markBalanceLocked(fromKey)
+	if toKey != fromKey {
+		s.markBalanceLocked(toKey)
 	}
 	reservation.remaining -= amount
 
@@ -571,6 +711,15 @@ func (s *MemoryStore) settleTradeLocked(settlement TradeSettlement, createdAt in
 			buyerQuoteBalance.restoreFrozen(settlement.QuoteAmount)
 			return err
 		}
+	}
+	changed := map[accountKey]struct{}{
+		{userID: settlement.BuyerUserID, currency: settlement.QuoteCurrency}:  {},
+		{userID: settlement.SellerUserID, currency: settlement.QuoteCurrency}: {},
+		{userID: settlement.SellerUserID, currency: settlement.BaseCurrency}:  {},
+		{userID: settlement.BuyerUserID, currency: settlement.BaseCurrency}:   {},
+	}
+	for key := range changed {
+		s.markBalanceLocked(key)
 	}
 
 	buyerQuoteReservation.remaining -= settlement.QuoteAmount
@@ -791,6 +940,7 @@ func (s *MemoryStore) SettleTrades(
 	now := time.Now().UnixMilli()
 	for key, balance := range plannedBalances {
 		s.accounts[key].applySnapshot(balance, now)
+		s.markBalanceLocked(key)
 	}
 	for reservationID, reservation := range plannedReservations {
 		s.reservations[reservationID] = reservation

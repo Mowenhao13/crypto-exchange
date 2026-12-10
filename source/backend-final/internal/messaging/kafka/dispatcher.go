@@ -20,6 +20,7 @@ const (
 	defaultDispatcherPollInterval  = 100 * time.Millisecond
 	defaultDispatcherRetryBackoff  = time.Second
 	defaultDispatcherMaxRecords    = 4_096
+	defaultDispatcherTruncateEvery = time.Second
 )
 
 type DispatcherOptions struct {
@@ -34,6 +35,7 @@ type DispatcherOptions struct {
 	FlushInterval    time.Duration
 	PollInterval     time.Duration
 	RetryBackoff     time.Duration
+	TruncateInterval time.Duration
 }
 
 type DispatcherStats struct {
@@ -155,9 +157,8 @@ func (d *Dispatcher) Stats() DispatcherStats {
 }
 
 func (d *Dispatcher) readLoop(ctx context.Context, queue chan<- outbox.Record) error {
-	readAfter := d.cursor.Index()
 	for {
-		records, err := d.outbox.ReadAfter(readAfter, 256)
+		records, err := d.cursor.ReadNext(ctx, 256)
 		if err != nil {
 			return fmt.Errorf("kafka: dispatcher read outbox: %w", err)
 		}
@@ -176,7 +177,6 @@ func (d *Dispatcher) readLoop(ctx context.Context, queue chan<- outbox.Record) e
 				return nil
 			case queue <- record:
 				atomic.StoreInt64(&d.queueDepth, int64(len(queue)))
-				readAfter = record.Index
 			}
 		}
 	}
@@ -231,15 +231,15 @@ func (d *Dispatcher) flush(ctx context.Context, records []outbox.Record) error {
 	}
 
 	lastIndex := records[len(records)-1].Index
-	if err := d.cursor.AckThrough(lastIndex); err != nil {
+	if err := d.cursor.AckThroughFast(lastIndex); err != nil {
 		return fmt.Errorf("kafka: acknowledge dispatcher cursor: %w", err)
 	}
 	if d.options.AckSourceThrough {
-		if err := d.outbox.AckThrough(lastIndex); err != nil {
+		if err := d.outbox.AckThroughFast(lastIndex); err != nil {
 			return fmt.Errorf("kafka: acknowledge outbox default cursor: %w", err)
 		}
 	}
-	if err := d.outbox.TruncateConsumed(); err != nil {
+	if err := d.outbox.TruncateConsumedThrottled(d.options.TruncateInterval); err != nil {
 		return fmt.Errorf("kafka: truncate consumed outbox: %w", err)
 	}
 	return nil
@@ -269,6 +269,9 @@ func normalizeDispatcherOptions(options DispatcherOptions) DispatcherOptions {
 	}
 	if options.RetryBackoff <= 0 {
 		options.RetryBackoff = defaultDispatcherRetryBackoff
+	}
+	if options.TruncateInterval <= 0 {
+		options.TruncateInterval = defaultDispatcherTruncateEvery
 	}
 	return options
 }

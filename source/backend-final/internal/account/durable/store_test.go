@@ -318,6 +318,69 @@ func TestStoreProjectsMultipleWALRecordsPerMutationBatch(t *testing.T) {
 	}
 }
 
+type blockingBalanceProjector struct {
+	*account.MemoryStore
+	blocked chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingBalanceProjector) ProjectBalances(
+	ctx context.Context,
+	_ []account.BalanceSnapshot,
+) error {
+	p.once.Do(func() { close(p.blocked) })
+	select {
+	case <-p.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestStoreCompactProjectionBypassesProjectionBackpressure(t *testing.T) {
+	projection := &blockingBalanceProjector{
+		MemoryStore: account.NewMemoryStore(),
+		blocked:     make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	config := testConfig(t, projection)
+	config.CompactBalanceProjection = true
+	config.BalanceProjectionInterval = 5 * time.Millisecond
+	config.MaxProjectionLag = 1
+	config.RejectProjectionOverload = true
+	store, err := Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		select {
+		case <-projection.release:
+		default:
+			close(projection.release)
+		}
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close store: %v", closeErr)
+		}
+	}()
+
+	ctx := context.Background()
+	if _, err := store.EnsureAccount(ctx, 7, "USDT", 1); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-projection.blocked:
+	case <-time.After(time.Second):
+		t.Fatal("compact projection did not block")
+	}
+
+	writeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if _, err := store.CreditDeposit(writeCtx, "deposit", 7, "USDT", 10, 2); err != nil {
+		t.Fatalf("hot-path write blocked on compact projection: %v", err)
+	}
+}
+
 type blockingProjection struct {
 	*account.MemoryStore
 	blocked chan struct{}

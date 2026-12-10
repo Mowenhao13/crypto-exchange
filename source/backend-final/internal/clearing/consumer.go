@@ -53,7 +53,7 @@ func NewConsumer(accounts *account.Service, options ...Options) (*Consumer, erro
 		config = options[0]
 	}
 	if config.BatchSize <= 0 {
-		config.BatchSize = 64
+		config.BatchSize = 256
 	}
 	if config.SettlementWaitTimeout <= 0 {
 		config.SettlementWaitTimeout = 30 * time.Second
@@ -90,6 +90,7 @@ func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
 
 func (c *Consumer) HandleBatch(ctx context.Context, records []outbox.Record) error {
 	pendingTrades := make([]outbox.Record, 0, len(records))
+	pendingReleases := make([]outbox.Record, 0, len(records))
 	flushTrades := func() error {
 		if len(pendingTrades) == 0 {
 			return nil
@@ -103,8 +104,28 @@ func (c *Consumer) HandleBatch(ctx context.Context, records []outbox.Record) err
 		pendingTrades = pendingTrades[:0]
 		return nil
 	}
+	flushReleases := func() error {
+		if len(pendingReleases) == 0 {
+			return nil
+		}
+		if err := c.releaseTerminalOrderBatch(ctx, pendingReleases); err != nil {
+			return err
+		}
+		for _, record := range pendingReleases {
+			c.publishOrderBalance(ctx, record.Event)
+		}
+		pendingReleases = pendingReleases[:0]
+		return nil
+	}
 
 	for _, record := range records {
+		batchRelease := record.Event.Kind == engine.EventKindOrderState &&
+			releasesTerminalReservation(record.Event.Order.Order.Status)
+		if !batchRelease {
+			if err := flushReleases(); err != nil {
+				return err
+			}
+		}
 		if c.options.OrderStatesOnly && record.Event.Kind != engine.EventKindOrderState {
 			if record.Event.Kind == engine.EventKindTrade {
 				if c.options.WaitTradeProjection != nil {
@@ -129,11 +150,18 @@ func (c *Consumer) HandleBatch(ctx context.Context, records []outbox.Record) err
 				return err
 			}
 		}
+		if batchRelease {
+			pendingReleases = append(pendingReleases, record)
+			continue
+		}
 		if err := c.Handle(ctx, record); err != nil {
 			return err
 		}
 	}
-	return flushTrades()
+	if err := flushTrades(); err != nil {
+		return err
+	}
+	return flushReleases()
 }
 
 func (c *Consumer) waitSettled(ctx context.Context, event engine.Event) error {
@@ -225,11 +253,34 @@ func buildTradeSettlement(event engine.Event) (account.TradeSettlement, error) {
 
 func (c *Consumer) handleOrderState(ctx context.Context, event engine.Event) error {
 	order := event.Order.Order
-	if terminalOrderStatus(order.Status) {
-		if _, err := c.accounts.ReleaseReservation(ctx, OrderReservationID(order.ID)); err != nil &&
-			!errors.Is(err, account.ErrReservationNotFound) {
-			return fmt.Errorf("clearing: release terminal order reservation for order %d: %w", order.ID, err)
+	if !releasesTerminalReservation(order.Status) {
+		return nil
+	}
+	if _, err := c.accounts.ReleaseReservation(ctx, OrderReservationID(order.ID)); err != nil &&
+		!errors.Is(err, account.ErrReservationNotFound) {
+		return fmt.Errorf("clearing: release terminal order reservation for order %d: %w", order.ID, err)
+	}
+	return nil
+}
+
+func (c *Consumer) releaseTerminalOrderBatch(
+	ctx context.Context,
+	records []outbox.Record,
+) error {
+	reservationIDs := make([]string, len(records))
+	for i, record := range records {
+		reservationIDs[i] = OrderReservationID(record.Event.Order.Order.ID)
+	}
+	_, errs := c.accounts.ReleaseReservations(ctx, reservationIDs)
+	for i, err := range errs {
+		if err == nil || errors.Is(err, account.ErrReservationNotFound) {
+			continue
 		}
+		return fmt.Errorf(
+			"clearing: release terminal order reservation for batch index %d: %w",
+			records[i].Index,
+			err,
+		)
 	}
 	return nil
 }
@@ -299,6 +350,17 @@ func terminalOrderStatus(status engine.OrderStatus) bool {
 	switch status {
 	case engine.OrderStatusFilled,
 		engine.OrderStatusCanceled,
+		engine.OrderStatusExpired,
+		engine.OrderStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+func releasesTerminalReservation(status engine.OrderStatus) bool {
+	switch status {
+	case engine.OrderStatusCanceled,
 		engine.OrderStatusExpired,
 		engine.OrderStatusRejected:
 		return true

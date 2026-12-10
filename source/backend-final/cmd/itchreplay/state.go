@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,8 @@ type runState struct {
 	messages    atomic.Uint64
 	relevant    atomic.Uint64
 	commands    atomic.Uint64
+	attempts    atomic.Uint64
+	overloads   atomic.Uint64
 	batches     atomic.Uint64
 	placements  atomic.Uint64
 	executions  atomic.Uint64
@@ -36,6 +39,11 @@ type runState struct {
 	queueDepth  atomic.Int64
 	lastStock   atomic.Value
 	poolStats   atomic.Value
+	commandRate atomic.Uint64
+
+	errorLogMu   sync.Mutex
+	errorLogSeen map[string]time.Time
+	errorLogs    uint64
 
 	latencyMu sync.Mutex
 	latencies []time.Duration
@@ -58,11 +66,35 @@ func (s *runState) replayPoolStats() replayPoolStats {
 
 func newRunState() *runState {
 	state := &runState{
-		started:   time.Now().UTC(),
-		latencies: make([]time.Duration, 8192),
+		started:      time.Now().UTC(),
+		errorLogSeen: make(map[string]time.Time),
+		latencies:    make([]time.Duration, 8192),
 	}
 	state.lastStock.Store("")
 	return state
+}
+
+func (s *runState) setCommandRate(value float64) {
+	s.commandRate.Store(math.Float64bits(value))
+}
+
+func (s *runState) currentCommandRate() float64 {
+	return math.Float64frombits(s.commandRate.Load())
+}
+
+func (s *runState) shouldLogError(class string, now time.Time) bool {
+	s.errorLogMu.Lock()
+	defer s.errorLogMu.Unlock()
+	if s.errorLogs < 20 {
+		s.errorLogs++
+		return true
+	}
+	if last, ok := s.errorLogSeen[class]; ok && now.Sub(last) < 5*time.Second {
+		return false
+	}
+	s.errorLogSeen[class] = now
+	s.errorLogs++
+	return true
 }
 
 func (s *runState) recordLatency(value time.Duration) {
@@ -97,6 +129,8 @@ type statusSnapshot struct {
 	Messages     uint64  `json:"messages"`
 	Relevant     uint64  `json:"relevant_messages"`
 	Commands     uint64  `json:"commands"`
+	Attempts     uint64  `json:"command_attempts"`
+	Overloads    uint64  `json:"overload_retries"`
 	Batches      uint64  `json:"batches"`
 	Placements   uint64  `json:"placements"`
 	Executions   uint64  `json:"executions"`
@@ -113,6 +147,7 @@ type statusSnapshot struct {
 	PoolPending  int64   `json:"pool_pending_tasks"`
 	PoolCapacity int64   `json:"pool_capacity"`
 	LastStock    string  `json:"last_stock"`
+	CommandRate  float64 `json:"command_rate"`
 	P50MS        float64 `json:"latency_p50_ms"`
 	P99MS        float64 `json:"latency_p99_ms"`
 	MaxMS        float64 `json:"latency_max_ms"`
@@ -128,6 +163,8 @@ func (s *runState) snapshot() statusSnapshot {
 		Messages:     s.messages.Load(),
 		Relevant:     s.relevant.Load(),
 		Commands:     s.commands.Load(),
+		Attempts:     s.attempts.Load(),
+		Overloads:    s.overloads.Load(),
 		Batches:      s.batches.Load(),
 		Placements:   s.placements.Load(),
 		Executions:   s.executions.Load(),
@@ -144,6 +181,7 @@ func (s *runState) snapshot() statusSnapshot {
 		PoolPending:  pool.Pending,
 		PoolCapacity: pool.Capacity,
 		LastStock:    lastStock,
+		CommandRate:  s.currentCommandRate(),
 		P50MS:        float64(p50) / float64(time.Millisecond),
 		P99MS:        float64(p99) / float64(time.Millisecond),
 		MaxMS:        float64(max) / float64(time.Millisecond),
