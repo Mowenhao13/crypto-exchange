@@ -44,6 +44,17 @@ type BatchMutationApplier interface {
 	ApplyMutations(ctx context.Context, mutations []Mutation) []error
 }
 
+// UnifiedTransactionManager applies authoritative command-WAL account effects
+// directly to deterministic in-memory state. Begin/Finish bracket one command
+// so snapshots cannot capture a partially applied transition.
+type UnifiedTransactionManager interface {
+	BeginUnifiedTransaction(commandIndex uint64) error
+	ApplyUnifiedMutations(ctx context.Context, mutations []Mutation) []error
+	FinishUnifiedTransaction(commandIndex uint64) error
+	AbortUnifiedTransaction()
+	UnifiedCommandIndex() uint64
+}
+
 // BalanceProjector persists compact net balance snapshots without replaying
 // every transient reservation and ledger mutation through the relational store.
 type BalanceProjector interface {

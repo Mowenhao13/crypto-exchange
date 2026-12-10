@@ -1,5 +1,12 @@
 # Durable In-Memory Account State
 
+> 撮合热路径已支持统一权威 Command WAL。启用
+> `EXCHANGE_UNIFIED_COMMAND_WAL=true` 后，订单 reservation、撤单释放和成交
+> settlement 不再写 account WAL，而由 Command WAL 驱动的确定性 Account +
+> Orderbook 状态机执行。详见
+> `docs/architecture/storage/unified-command-wal.md` 及物理合并与低速率 `p99` 诊断方案
+> `docs/architecture/storage/unified-wal-merge-and-lowrate-p99-diagnosis.md`。
+
 ## 目标
 
 P2 将资金冻结、释放和成交结算从同步 MySQL 路径移出，同时保留崩溃恢复能力：

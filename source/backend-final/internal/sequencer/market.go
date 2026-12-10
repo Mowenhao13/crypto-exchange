@@ -1,6 +1,7 @@
 package sequencer
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -16,16 +17,18 @@ type Result struct {
 
 type applyRequest struct {
 	index       uint64
-	command     command.Command
+	transaction command.Transaction
 	request     submitRequest
 	advanceOnly bool
 }
 
 // Market is the single-writer execution group for one market.
 type Market struct {
-	name string
-	book *engine.Orderbook
-	gate *sync.Mutex
+	name    string
+	book    *engine.Orderbook
+	gate    *sync.Mutex
+	applier TransactionApplier
+	onFatal func(error)
 
 	applyCh chan applyRequest
 	done    chan struct{}
@@ -34,17 +37,27 @@ type Market struct {
 	lastApplied uint64
 }
 
-func newMarket(name string, book *engine.Orderbook, initialIndex uint64, applyQueueSize int) *Market {
+func newMarket(
+	name string,
+	book *engine.Orderbook,
+	initialIndex uint64,
+	applyQueueSize int,
+	applier TransactionApplier,
+) *Market {
 	market := &Market{
 		name:        name,
 		book:        book,
 		gate:        &sync.Mutex{},
+		applier:     applier,
 		applyCh:     make(chan applyRequest, applyQueueSize),
 		done:        make(chan struct{}),
 		lastApplied: initialIndex,
 	}
-	go market.run()
 	return market
+}
+
+func (m *Market) start() {
+	go m.run()
 }
 
 func (m *Market) Name() string {
@@ -66,9 +79,13 @@ func (m *Market) LastIndex() (uint64, error) {
 
 // begin enqueues one durable command. The market worker owns completion and
 // writes directly to the caller's response channel.
-func (m *Market) begin(index uint64, cmd command.Command, request submitRequest) error {
+func (m *Market) begin(
+	index uint64,
+	tx command.Transaction,
+	request submitRequest,
+) error {
 	select {
-	case m.applyCh <- applyRequest{index: index, command: cmd, request: request}:
+	case m.applyCh <- applyRequest{index: index, transaction: tx, request: request}:
 		return nil
 	case <-m.done:
 		return fmt.Errorf("sequencer: market %s is closed", m.name)
@@ -99,7 +116,33 @@ func (m *Market) run() {
 		}
 
 		result := Result{Index: request.index}
-		trades, err := applyCommand(m.book, request.command)
+		var trades []engine.TradeEvent
+		var err error
+		if m.applier != nil {
+			if prepareErr := m.applier.Prepare(
+				context.Background(),
+				request.index,
+				request.transaction,
+			); prepareErr != nil {
+				err = prepareErr
+			} else {
+				trades, err = applyCommand(m.book, request.transaction.Command)
+				if finalizeErr := m.applier.Finalize(
+					context.Background(),
+					request.index,
+					request.transaction,
+					trades,
+					err,
+				); finalizeErr != nil {
+					err = finalizeErr
+					if m.onFatal != nil {
+						m.onFatal(finalizeErr)
+					}
+				}
+			}
+		} else {
+			trades, err = applyCommand(m.book, request.transaction.Command)
+		}
 		result.Trades = trades
 		atomic.StoreUint64(&m.lastApplied, request.index)
 		m.gate.Unlock()

@@ -52,6 +52,7 @@ type shardedSnapshotter struct {
 	dataDir      string
 	interval     time.Duration
 	orderIDs     *engine.OrderIDSequencer
+	accounts     *account.Service
 	lastTruncate atomic.Uint64
 	lastDuration atomic.Uint64
 	lastWALIndex atomic.Uint64
@@ -181,12 +182,13 @@ func openExchangeRuntime(
 		return nil, nil, err
 	}
 	runtime := &exchangeRuntime{
-		journal:       journal,
-		outboxes:      make(map[string]*outbox.Outbox, routes.Count),
-		snapshots:     make(map[Market]*snapshotstore.Store),
-		marketData:    marketdata.NewAggregator(marketdata.Options{}),
-		settledTrades: newTradeSettlementCache(65_536),
-		asyncClearing: envBoolOrDefault("EXCHANGE_ASYNC_ACCOUNT_CLEARING", false),
+		journal:           journal,
+		outboxes:          make(map[string]*outbox.Outbox, routes.Count),
+		snapshots:         make(map[Market]*snapshotstore.Store),
+		marketData:        marketdata.NewAggregator(marketdata.Options{}),
+		settledTrades:     newTradeSettlementCache(65_536),
+		asyncClearing:     envBoolOrDefault("EXCHANGE_ASYNC_ACCOUNT_CLEARING", false),
+		unifiedCommandWAL: envBoolOrDefault("EXCHANGE_UNIFIED_COMMAND_WAL", false),
 	}
 	cleanup := true
 	defer func() {
@@ -208,10 +210,22 @@ func openExchangeRuntime(
 		}
 		books[market] = book
 	}
+	var unifiedApplier *unifiedAccountApplier
+	if runtime.unifiedCommandWAL {
+		unifiedApplier, err = newUnifiedAccountApplier(accounts, books)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 
 	shadowEnabled, shadowPath, err := shadowSnapshotConfig(dataDir)
 	if err != nil {
 		return nil, nil, err
+	}
+	if runtime.unifiedCommandWAL && shadowEnabled {
+		return nil, nil, errors.New(
+			"gateway: EXCHANGE_UNIFIED_COMMAND_WAL is incompatible with shadow snapshots",
+		)
 	}
 	initialIndexes := make(map[string]uint64, len(markets))
 	recoveredFromShadow := false
@@ -240,6 +254,7 @@ func openExchangeRuntime(
 			markets,
 			books,
 			orderIDs,
+			unifiedApplier,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -249,6 +264,9 @@ func openExchangeRuntime(
 	options, err := sequencerOptionsFromEnv(initialIndexes)
 	if err != nil {
 		return nil, nil, err
+	}
+	if runtime.unifiedCommandWAL {
+		options.TransactionApplier = unifiedApplier
 	}
 	marketSequencer, err := sequencer.New(journal, bookMapByName(books), options)
 	if err != nil {
@@ -327,6 +345,7 @@ func openExchangeRuntime(
 			dataDir:   dataDir,
 			interval:  interval,
 			orderIDs:  orderIDs,
+			accounts:  accounts,
 		}
 		runtime.wg.Add(1)
 		go func() {
@@ -344,6 +363,7 @@ func openExchangeRuntime(
 		"persist_non_terminal": persistNonTerminal,
 		"kafka_enabled":        tradePublisher != nil,
 		"shadow_snapshot":      runtime.shadow != nil,
+		"unified_command_wal":  runtime.unifiedCommandWAL,
 	}).Info("sharded full persistence enabled")
 	return books, runtime, nil
 }
@@ -447,7 +467,14 @@ func startPersistenceShard(
 	}()
 	go func() {
 		defer runtime.wg.Done()
-		runOutboxConsumer(ctx, scope, outboxQueue, shardOutbox, persistNonTerminal)
+		runOutboxConsumer(
+			ctx,
+			scope,
+			outboxQueue,
+			shardOutbox,
+			persistNonTerminal,
+			runtime.unifiedCommandWAL,
+		)
 	}()
 
 	var projector *privatedata.Projector
@@ -460,28 +487,30 @@ func startPersistenceShard(
 		}()
 	}
 
-	clearingOptions := clearing.Options{
-		AlreadySettled:  runtime.settledTrades.contains,
-		OnTradeSettled:  runtime.settledTrades.mark,
-		OrderStatesOnly: !runtime.asyncClearing,
+	if !runtime.unifiedCommandWAL {
+		clearingOptions := clearing.Options{
+			AlreadySettled:  runtime.settledTrades.contains,
+			OnTradeSettled:  runtime.settledTrades.mark,
+			OrderStatesOnly: !runtime.asyncClearing,
+		}
+		clearingOptions.BatchSize, err = clearingBatchSizeFromEnv()
+		if err != nil {
+			return nil, err
+		}
+		if privateData != nil {
+			clearingOptions.OnBalanceChanged = privateData.PublishBalance
+			clearingOptions.WaitTradeProjection = projectionTracker.Wait
+		}
+		consumer, err := clearing.NewConsumer(accounts, clearingOptions)
+		if err != nil {
+			return nil, err
+		}
+		runtime.wg.Add(1)
+		go func() {
+			defer runtime.wg.Done()
+			runClearingConsumer(ctx, Market(scope), consumer, shardOutbox)
+		}()
 	}
-	clearingOptions.BatchSize, err = clearingBatchSizeFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	if privateData != nil {
-		clearingOptions.OnBalanceChanged = privateData.PublishBalance
-		clearingOptions.WaitTradeProjection = projectionTracker.Wait
-	}
-	consumer, err := clearing.NewConsumer(accounts, clearingOptions)
-	if err != nil {
-		return nil, err
-	}
-	runtime.wg.Add(1)
-	go func() {
-		defer runtime.wg.Done()
-		runClearingConsumer(ctx, Market(scope), consumer, shardOutbox)
-	}()
 
 	if publisher != nil {
 		dispatcher, err := kafka.NewDispatcher(
@@ -489,7 +518,8 @@ func startPersistenceShard(
 			shardOutbox,
 			publisher,
 			kafka.DispatcherOptions{
-				CursorName: "kafka-trade-events-" + scope,
+				CursorName:       "kafka-trade-events-" + scope,
+				AckSourceThrough: runtime.unifiedCommandWAL,
 			},
 		)
 		if err != nil {
@@ -526,6 +556,7 @@ func recoverShardedBooks(
 	markets []Market,
 	books map[Market]*engine.Orderbook,
 	orderIDs *engine.OrderIDSequencer,
+	unifiedApplier *unifiedAccountApplier,
 ) (map[string]uint64, error) {
 	expectedByShard := make([]int, routes.Count)
 	for _, market := range markets {
@@ -610,18 +641,48 @@ func recoverShardedBooks(
 	if replayStart == 0 {
 		replayStart = 1
 	}
-	if err := journal.ReplayFrom(replayStart, func(index uint64, cmd command.Command) error {
+	unifiedIndex := uint64(0)
+	if unifiedApplier != nil {
+		manager, ok := unifiedApplier.accounts.UnifiedTransactions()
+		if !ok {
+			return nil, errors.New("gateway: unified account transactions unavailable during recovery")
+		}
+		unifiedIndex = manager.UnifiedCommandIndex()
+		if replayStart > unifiedIndex+1 {
+			return nil, fmt.Errorf(
+				"gateway: command WAL base %d is ahead of unified account snapshot %d",
+				replayStart,
+				unifiedIndex,
+			)
+		}
+	}
+	if err := journal.ReplayTransactionsFrom(replayStart, func(index uint64, tx command.Transaction) error {
+		cmd := tx.Command
 		if err := orderIDs.Observe(cmd.OrderID); err != nil {
 			return err
 		}
-		if snapshotIndex, ok := restored[cmd.Market]; ok && index <= snapshotIndex {
+		snapshotIndex, hasSnapshot := restored[cmd.Market]
+		if hasSnapshot && index <= snapshotIndex {
+			if unifiedApplier != nil && index > unifiedIndex {
+				return fmt.Errorf(
+					"gateway: unified account snapshot %d predates orderbook snapshot %d",
+					unifiedIndex,
+					snapshotIndex,
+				)
+			}
 			return nil
 		}
 		book := books[Market(cmd.Market)]
 		if book == nil {
 			return fmt.Errorf("gateway: no recovered orderbook for %q", cmd.Market)
 		}
-		if applyErr := applyReplayCommand(book, cmd); applyErr != nil {
+		var applyErr error
+		if unifiedApplier != nil && index > unifiedIndex {
+			applyErr = applyUnifiedRecoveryTransaction(ctx, unifiedApplier, index, tx, book)
+		} else {
+			applyErr = applyReplayCommand(book, cmd)
+		}
+		if applyErr != nil {
 			logrus.WithError(applyErr).WithFields(logrus.Fields{
 				"market":   cmd.Market,
 				"walIndex": index,
@@ -644,24 +705,46 @@ func recoverShardedBooks(
 }
 
 func applyReplayCommand(book *engine.Orderbook, cmd command.Command) error {
+	_, err := applyReplayCommandWithTrades(book, cmd)
+	return err
+}
+
+func applyReplayCommandWithTrades(
+	book *engine.Orderbook,
+	cmd command.Command,
+) ([]engine.TradeEvent, error) {
 	if err := cmd.ValidateMarketRules(book.MarketRules()); err != nil {
-		return err
+		return nil, err
 	}
 	switch cmd.Kind {
 	case command.KindPlaceLimit:
-		_, err := book.PlaceLimitOrderSpec(cmd.Price, cmd.OrderSpec())
-		return err
+		return book.PlaceLimitOrderSpec(cmd.Price, cmd.OrderSpec())
 	case command.KindPlaceMarket:
-		_, err := book.PlaceMarketOrderSpec(cmd.OrderSpec())
-		return err
+		return book.PlaceMarketOrderSpec(cmd.OrderSpec())
 	case command.KindCancel:
-		return book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
+		return nil, book.CancelOrderByIDAt(cmd.OrderID, cmd.Timestamp)
 	case command.KindMove:
-		_, err := book.MoveOrderByIDAt(cmd.OrderID, cmd.Price, cmd.Size, cmd.Timestamp)
-		return err
+		return book.MoveOrderByIDAt(cmd.OrderID, cmd.Price, cmd.Size, cmd.Timestamp)
 	default:
-		return fmt.Errorf("gateway: unknown replay command kind %d", cmd.Kind)
+		return nil, fmt.Errorf("gateway: unknown replay command kind %d", cmd.Kind)
 	}
+}
+
+func applyUnifiedRecoveryTransaction(
+	ctx context.Context,
+	applier *unifiedAccountApplier,
+	index uint64,
+	tx command.Transaction,
+	book *engine.Orderbook,
+) error {
+	if err := applier.Prepare(ctx, index, tx); err != nil {
+		return err
+	}
+	trades, applyErr := applyReplayCommandWithTrades(book, tx.Command)
+	if finalizeErr := applier.Finalize(ctx, index, tx, trades, applyErr); finalizeErr != nil {
+		return finalizeErr
+	}
+	return applyErr
 }
 
 func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, error) {
@@ -875,6 +958,20 @@ func (s *shardedSnapshotter) Capture(ctx context.Context) error {
 	}
 	if globalMinimum == 0 || globalMinimum == ^uint64(0) {
 		return nil
+	}
+	if s.accounts != nil {
+		if manager, ok := s.accounts.UnifiedTransactions(); ok {
+			if err := s.accounts.CaptureSnapshot(ctx); err != nil {
+				return fmt.Errorf("gateway: capture unified account snapshot: %w", err)
+			}
+			if manager.UnifiedCommandIndex() < globalMinimum {
+				return fmt.Errorf(
+					"gateway: unified account snapshot %d predates orderbook snapshot %d",
+					manager.UnifiedCommandIndex(),
+					globalMinimum,
+				)
+			}
+		}
 	}
 	s.lastWALIndex.Store(globalMinimum)
 	if globalMinimum <= s.lastTruncate.Load() {

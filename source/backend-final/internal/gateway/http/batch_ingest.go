@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
@@ -106,11 +107,16 @@ func (ex *Exchange) AppendBatch(
 	})
 
 	ex.ensureBatchAccounts(ctx, prepared)
-	ex.reserveBatchFunds(ctx, prepared)
+	unified := ex.runtime != nil && ex.runtime.unifiedCommandWAL
+	if !unified {
+		ex.reserveBatchFunds(ctx, prepared)
+	}
 
 	results := make([]ingest.AppendResult, len(prepared))
 	commands := make([]command.Command, 0, len(prepared))
+	transactions := make([]command.Transaction, 0, len(prepared))
 	submitIndexes := make([]int, 0, len(prepared))
+	createdAt := time.Now().UnixMilli()
 	for i := range prepared {
 		entry := &prepared[i]
 		if entry.preflightErr != nil {
@@ -118,13 +124,30 @@ func (ex *Exchange) AppendBatch(
 			continue
 		}
 		commands = append(commands, entry.command)
+		transaction := command.Transaction{Command: entry.command}
+		if unified && entry.hasPlan && entry.plan.amount > 0 {
+			transaction.Reservation = &command.ReservationEffect{
+				ReservationID: entry.plan.reservationID,
+				UserID:        entry.plan.userID,
+				Currency:      entry.plan.currency,
+				Amount:        int64(entry.plan.amount),
+				CreatedAt:     createdAt,
+			}
+		}
+		transactions = append(transactions, transaction)
 		submitIndexes = append(submitIndexes, i)
 	}
 	if len(commands) == 0 {
 		return results, nil
 	}
 
-	batchResults, submitErr := ex.runtime.sequencer.SubmitBatch(ctx, commands)
+	var batchResults []sequencer.BatchResult
+	var submitErr error
+	if unified {
+		batchResults, submitErr = ex.runtime.sequencer.SubmitTransactions(ctx, transactions)
+	} else {
+		batchResults, submitErr = ex.runtime.sequencer.SubmitBatch(ctx, commands)
+	}
 	if submitErr != nil {
 		for _, index := range submitIndexes {
 			results[index].Err = submitErr
@@ -151,7 +174,7 @@ func (ex *Exchange) AppendBatch(
 		}
 		successful = append(successful, index)
 		sequencerResults[index] = result.Result
-		if ex.runtime != nil && ex.runtime.asyncClearing {
+		if ex.runtime != nil && (ex.runtime.asyncClearing || ex.runtime.unifiedCommandWAL) {
 			continue
 		}
 		switch prepared[index].command.Kind {

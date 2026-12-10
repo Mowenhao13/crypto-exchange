@@ -52,6 +52,7 @@ type Options struct {
 	SkipIdleMarketAdvance bool
 	InitialIndexes        map[string]uint64
 	Now                   func() time.Time // accepted-time source; tests may inject a clock
+	TransactionApplier    TransactionApplier
 }
 
 func (o Options) normalized() Options {
@@ -89,10 +90,11 @@ func (o Options) normalized() Options {
 }
 
 type submitRequest struct {
-	ctx      context.Context
-	command  command.Command
-	response chan submitResponse
-	inFlight *int64
+	ctx         context.Context
+	command     command.Command
+	transaction command.Transaction
+	response    chan submitResponse
+	inFlight    *int64
 }
 
 func (r *submitRequest) finish(result Result, err error) {
@@ -114,6 +116,14 @@ type sequenceRequest struct {
 type BatchResult struct {
 	Result Result
 	Err    error
+}
+
+// TransactionApplier participates in the deterministic market state machine.
+// Prepare runs after the command WAL is durable and before orderbook mutation.
+// Finalize derives settlement/release effects from the matching result.
+type TransactionApplier interface {
+	Prepare(context.Context, uint64, command.Transaction) error
+	Finalize(context.Context, uint64, command.Transaction, []engine.TradeEvent, error) error
 }
 
 // Stats is an inexpensive runtime snapshot intended for admission control,
@@ -200,7 +210,13 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	}
 	markets := make(map[string]*Market, len(books))
 	for name, book := range books {
-		markets[name] = newMarket(name, book, options.InitialIndexes[name], applyQueueSize)
+		markets[name] = newMarket(
+			name,
+			book,
+			options.InitialIndexes[name],
+			applyQueueSize,
+			options.TransactionApplier,
+		)
 	}
 	sequencer := &Sequencer{
 		journal:  journal,
@@ -217,6 +233,10 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	}
 	sequencer.responsePool.New = func() any {
 		return make(chan submitResponse, 1)
+	}
+	for _, market := range sequencer.markets {
+		market.onFatal = sequencer.fail
+		market.start()
 	}
 	go sequencer.runWAL()
 	go sequencer.run()
@@ -239,36 +259,60 @@ func (s *Sequencer) SubmitBatch(
 	ctx context.Context,
 	commands []command.Command,
 ) ([]BatchResult, error) {
+	transactions := make([]command.Transaction, len(commands))
+	for i := range commands {
+		transactions[i].Command = commands[i]
+	}
+	return s.SubmitTransactions(ctx, transactions)
+}
+
+// SubmitTransactions admits commands together with their authoritative account
+// reservation effects. One WAL record is written per transaction.
+func (s *Sequencer) SubmitTransactions(
+	ctx context.Context,
+	transactions []command.Transaction,
+) ([]BatchResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if len(commands) == 0 {
+	if len(transactions) == 0 {
 		return []BatchResult{}, nil
 	}
-	for i := range commands {
-		if err := commands[i].ValidateIngress(); err != nil {
+	for i := range transactions {
+		cmd := transactions[i].Command
+		if err := cmd.ValidateIngress(); err != nil {
 			return nil, fmt.Errorf("sequencer: batch command %d: %w", i, err)
 		}
-		if _, ok := s.markets[commands[i].Market]; !ok {
-			return nil, fmt.Errorf("sequencer: batch command %d: unknown market %q", i, commands[i].Market)
+		if _, ok := s.markets[cmd.Market]; !ok {
+			return nil, fmt.Errorf("sequencer: batch command %d: unknown market %q", i, cmd.Market)
+		}
+		if reservation := transactions[i].Reservation; reservation != nil {
+			if reservation.ReservationID == "" ||
+				reservation.UserID <= 0 ||
+				reservation.Currency == "" ||
+				reservation.Amount <= 0 ||
+				reservation.CreatedAt <= 0 {
+				return nil, fmt.Errorf("sequencer: batch command %d: invalid reservation effect", i)
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !s.tryAcquireInFlightN(len(commands)) {
-		atomic.AddUint64(&s.rejectedOverload, uint64(len(commands)))
-		atomic.AddUint64(&s.rejectedInFlight, uint64(len(commands)))
+	if !s.tryAcquireInFlightN(len(transactions)) {
+		atomic.AddUint64(&s.rejectedOverload, uint64(len(transactions)))
+		atomic.AddUint64(&s.rejectedInFlight, uint64(len(transactions)))
 		return nil, fmt.Errorf("%w: in-flight limit reached", ErrOverloaded)
 	}
 
-	requests := make([]submitRequest, len(commands))
-	for i := range commands {
+	requests := make([]submitRequest, len(transactions))
+	for i := range transactions {
 		requests[i] = submitRequest{
-			ctx:      ctx,
-			command:  commands[i],
-			response: s.acquireResponse(),
-			inFlight: &s.inFlight,
+			ctx:         ctx,
+			command:     transactions[i].Command,
+			transaction: transactions[i],
+			response:    s.acquireResponse(),
+			inFlight:    &s.inFlight,
 		}
 	}
 	s.stateMu.RLock()
@@ -481,6 +525,7 @@ func (s *Sequencer) sequence(request *submitRequest) bool {
 		return false
 	}
 	request.command.Timestamp = timestamp
+	request.transaction.Command = request.command
 	atomic.AddUint64(&s.sequenced, 1)
 	atomic.StoreInt64(&s.lastProgressUnix, time.Now().Unix())
 	return true
@@ -553,7 +598,7 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 	for i := range batch {
 		start := len(s.encodeBuf)
 		var err error
-		s.encodeBuf, err = command.AppendEncode(s.encodeBuf, batch[i].command)
+		s.encodeBuf, err = command.AppendTransactionEncode(s.encodeBuf, batch[i].transaction)
 		if err != nil {
 			finishBatch(batch, err)
 			return err
@@ -586,7 +631,7 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 	for i := range batch {
 		request := &batch[i]
 		market := s.markets[request.command.Market]
-		if err := market.begin(indexes[i], request.command, *request); err != nil {
+		if err := market.begin(indexes[i], request.transaction, *request); err != nil {
 			request.finish(Result{Index: indexes[i]}, err)
 		}
 	}
@@ -738,11 +783,11 @@ func (s *Sequencer) releaseResponse(response chan submitResponse) {
 func encodedBatchSize(batch []submitRequest) int64 {
 	var size int
 	for i := range batch {
-		commandSize, err := command.EncodedSize(batch[i].command)
+		transactionSize, err := command.TransactionEncodedSize(batch[i].transaction)
 		if err != nil {
 			return int64(^uint64(0) >> 1)
 		}
-		size += commandSize
+		size += transactionSize
 	}
 	return int64(size)
 }

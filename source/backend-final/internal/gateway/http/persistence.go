@@ -38,21 +38,22 @@ const (
 )
 
 type exchangeRuntime struct {
-	journal         *command.Journal
-	sequencer       *sequencer.Sequencer
-	ingest          *ingest.Server
-	outboxes        map[string]*outbox.Outbox
-	snapshots       map[Market]*snapshotstore.Store
-	dispatchers     []*kafka.Dispatcher
-	shards          []*shardRuntime
-	shardedSnapshot *shardedSnapshotter
-	marketData      *marketdata.Aggregator
-	shadow          *snapshotstore.ShadowSnapshotter
-	shadowPath      string
-	shadowCh        chan struct{}
-	shadowExternal  bool
-	settledTrades   *tradeSettlementCache
-	asyncClearing   bool
+	journal           *command.Journal
+	sequencer         *sequencer.Sequencer
+	ingest            *ingest.Server
+	outboxes          map[string]*outbox.Outbox
+	snapshots         map[Market]*snapshotstore.Store
+	dispatchers       []*kafka.Dispatcher
+	shards            []*shardRuntime
+	shardedSnapshot   *shardedSnapshotter
+	marketData        *marketdata.Aggregator
+	shadow            *snapshotstore.ShadowSnapshotter
+	shadowPath        string
+	shadowCh          chan struct{}
+	shadowExternal    bool
+	settledTrades     *tradeSettlementCache
+	asyncClearing     bool
+	unifiedCommandWAL bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -136,12 +137,13 @@ func openLegacyExchangeRuntime(
 		return nil, nil, err
 	}
 	runtime := &exchangeRuntime{
-		journal:       journal,
-		outboxes:      make(map[string]*outbox.Outbox),
-		snapshots:     make(map[Market]*snapshotstore.Store),
-		marketData:    marketdata.NewAggregator(marketdata.Options{}),
-		settledTrades: newTradeSettlementCache(65_536),
-		asyncClearing: envBoolOrDefault("EXCHANGE_ASYNC_ACCOUNT_CLEARING", false),
+		journal:           journal,
+		outboxes:          make(map[string]*outbox.Outbox),
+		snapshots:         make(map[Market]*snapshotstore.Store),
+		marketData:        marketdata.NewAggregator(marketdata.Options{}),
+		settledTrades:     newTradeSettlementCache(65_536),
+		asyncClearing:     envBoolOrDefault("EXCHANGE_ASYNC_ACCOUNT_CLEARING", false),
+		unifiedCommandWAL: envBoolOrDefault("EXCHANGE_UNIFIED_COMMAND_WAL", false),
 	}
 	cleanup := true
 	defer func() {
@@ -355,7 +357,7 @@ func openLegacyExchangeRuntime(
 			marketOutbox *outbox.Outbox,
 		) {
 			defer runtime.wg.Done()
-			runOutboxConsumer(ctx, string(market), outboxQueue, marketOutbox, true)
+			runOutboxConsumer(ctx, string(market), outboxQueue, marketOutbox, true, runtime.unifiedCommandWAL)
 		}(market, outboxQueue, marketOutbox)
 		if privateDataQueue != nil {
 			runtime.wg.Add(1)
@@ -715,6 +717,7 @@ func runOutboxConsumer(
 	queue *eventstream.Queue[engine.Event],
 	marketOutbox *outbox.Outbox,
 	persistNonTerminal bool,
+	tradeOnly bool,
 ) {
 	batchSize := 256
 	if value := strings.TrimSpace(os.Getenv("EXCHANGE_OUTBOX_WRITE_BATCH_SIZE")); value != "" {
@@ -724,21 +727,23 @@ func runOutboxConsumer(
 			logrus.WithField("value", value).Error("invalid EXCHANGE_OUTBOX_WRITE_BATCH_SIZE; using 256")
 		}
 	}
+	batch := make([]engine.Event, 0, batchSize)
+	defer clear(batch)
 	for {
 		event, ok := queue.Next(ctx)
 		if !ok {
 			return
 		}
-		batch := make([]engine.Event, 0, batchSize)
-		if persistOutboxEvent(event, persistNonTerminal) {
+		batch = batch[:0]
+		if persistOutboxEvent(event, persistNonTerminal, tradeOnly) {
 			batch = append(batch, event)
 		}
-		for len(batch) < cap(batch) {
+		for len(batch) < batchSize {
 			next, ok := queue.TryNext()
 			if !ok {
 				break
 			}
-			if persistOutboxEvent(next, persistNonTerminal) {
+			if persistOutboxEvent(next, persistNonTerminal, tradeOnly) {
 				batch = append(batch, next)
 			}
 		}
@@ -757,10 +762,14 @@ func runOutboxConsumer(
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
+		clear(batch)
 	}
 }
 
-func persistOutboxEvent(event engine.Event, persistNonTerminal bool) bool {
+func persistOutboxEvent(event engine.Event, persistNonTerminal bool, tradeOnly bool) bool {
+	if tradeOnly {
+		return event.Kind == engine.EventKindTrade
+	}
 	if event.Kind != engine.EventKindOrderState {
 		return true
 	}

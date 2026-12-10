@@ -14,6 +14,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/filelock"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -24,7 +25,11 @@ var (
 )
 
 const defaultPollInterval = 10 * time.Millisecond
-const defaultCursorPersistInterval = 250 * time.Millisecond
+const defaultCursorPersistInterval = time.Second
+const (
+	cursorSlotSize = 32
+	cursorFileSize = 2 * cursorSlotSize
+)
 
 type Options struct {
 	WAL          wal.Options
@@ -54,12 +59,14 @@ type Outbox struct {
 	wake   chan struct{}
 
 	follower *wal.Follower
+	readBuf  []Record
 
 	cursorMu        sync.Mutex
 	cursor          uint64
 	persistedCursor uint64
 	cursorDirty     bool
 	lastCursorWrite time.Time
+	cursorFile      *cursorFile
 
 	namedCursorMu sync.Mutex
 	namedCursors  map[string]*Cursor
@@ -84,6 +91,8 @@ type Cursor struct {
 	indexDirty     bool
 	lastWrite      time.Time
 	follower       *wal.Follower
+	readBuf        []Record
+	cursorFile     *cursorFile
 }
 
 func Open(dir string, options Options) (*Outbox, error) {
@@ -112,19 +121,28 @@ func Open(dir string, options Options) (*Outbox, error) {
 		_ = lock.Close()
 		return nil, err
 	}
-	lastIndex, err := log.LastIndex()
+	cursorFile, err := openCursorFile(cursorPath(dir), cursor)
 	if err != nil {
 		_ = log.Close()
 		_ = lock.Close()
 		return nil, err
 	}
+	lastIndex, err := log.LastIndex()
+	if err != nil {
+		_ = cursorFile.Close()
+		_ = log.Close()
+		_ = lock.Close()
+		return nil, err
+	}
 	if cursor > lastIndex {
+		_ = cursorFile.Close()
 		_ = log.Close()
 		_ = lock.Close()
 		return nil, fmt.Errorf("%w: cursor %d is beyond last index %d", ErrInvalidCursor, cursor, lastIndex)
 	}
 	follower, err := wal.NewFollower(filepath.Join(dir, "events"), cursor+1)
 	if err != nil {
+		_ = cursorFile.Close()
 		_ = log.Close()
 		_ = lock.Close()
 		return nil, fmt.Errorf("outbox: initialize follower: %w", err)
@@ -140,6 +158,7 @@ func Open(dir string, options Options) (*Outbox, error) {
 		namedCursors:    make(map[string]*Cursor),
 		cursor:          cursor,
 		persistedCursor: cursor,
+		cursorFile:      cursorFile,
 	}, nil
 }
 
@@ -235,11 +254,23 @@ func (o *Outbox) OpenCursor(name string, initializeAtLatest bool) (*Cursor, erro
 			if err != nil {
 				return nil, err
 			}
-			if err := writeCursor(path, lastIndex); err != nil {
+			cursorFile, err := openCursorFile(path, 0)
+			if err != nil {
+				return nil, err
+			}
+			if err := cursorFile.Write(lastIndex); err != nil {
+				_ = cursorFile.Close()
+				return nil, err
+			}
+			if err := cursorFile.Close(); err != nil {
 				return nil, err
 			}
 			index = lastIndex
 		}
+	}
+	cursorFile, err := openCursorFile(path, index)
+	if err != nil {
+		return nil, err
 	}
 	cursor := &Cursor{
 		outbox:         o,
@@ -247,9 +278,11 @@ func (o *Outbox) OpenCursor(name string, initializeAtLatest bool) (*Cursor, erro
 		path:           path,
 		index:          index,
 		persistedIndex: index,
+		cursorFile:     cursorFile,
 	}
 	cursor.follower, err = wal.NewFollower(filepath.Join(o.dir, "events"), index+1)
 	if err != nil {
+		_ = cursorFile.Close()
 		return nil, fmt.Errorf("outbox: initialize cursor follower: %w", err)
 	}
 	o.namedCursorMu.Lock()
@@ -291,7 +324,11 @@ func (c *Cursor) ReadNext(ctx context.Context, limit int) ([]Record, error) {
 		}
 		c.follower = follower
 	}
-	return c.outbox.readFollowerBatch(ctx, c.follower, limit)
+	records, err := c.outbox.readFollowerBatch(ctx, c.follower, limit, c.readBuf[:0])
+	if err == nil {
+		c.readBuf = records[:0]
+	}
+	return records, err
 }
 
 func (c *Cursor) AckThrough(index uint64) error {
@@ -331,7 +368,7 @@ func (c *Cursor) persistLocked() error {
 	if !c.indexDirty {
 		return nil
 	}
-	if err := writeCursor(c.path, c.index); err != nil {
+	if err := c.cursorFile.Write(c.index); err != nil {
 		return err
 	}
 	c.persistedIndex = c.index
@@ -366,10 +403,11 @@ func (o *Outbox) Drain(ctx context.Context, handler Handler) (int, error) {
 			return processed, err
 		}
 		o.resetDefaultFollower()
-		records, err := o.readFollowerBatch(ctx, o.follower, 64)
+		records, err := o.readFollowerBatch(ctx, o.follower, 64, o.readBuf[:0])
 		if err != nil {
 			return processed, err
 		}
+		o.readBuf = records[:0]
 		if len(records) == 0 {
 			return processed, nil
 		}
@@ -441,10 +479,11 @@ func (o *Outbox) DrainBatch(ctx context.Context, limit int, handler BatchHandler
 			return processed, err
 		}
 		o.resetDefaultFollower()
-		records, err := o.readFollowerBatch(ctx, o.follower, limit)
+		records, err := o.readFollowerBatch(ctx, o.follower, limit, o.readBuf[:0])
 		if err != nil {
 			return processed, err
 		}
+		o.readBuf = records[:0]
 		if len(records) == 0 {
 			return processed, nil
 		}
@@ -600,6 +639,25 @@ func (o *Outbox) LastIndex() (uint64, error) {
 
 func (o *Outbox) Close() error {
 	cursorErr := o.flushCursors()
+	if o.cursorFile != nil {
+		if err := o.cursorFile.Close(); err != nil && cursorErr == nil {
+			cursorErr = err
+		}
+	}
+	o.namedCursorMu.Lock()
+	cursors := make([]*Cursor, 0, len(o.namedCursors))
+	for _, cursor := range o.namedCursors {
+		cursors = append(cursors, cursor)
+	}
+	o.namedCursorMu.Unlock()
+	for _, cursor := range cursors {
+		if cursor.cursorFile == nil {
+			continue
+		}
+		if err := cursor.cursorFile.Close(); err != nil && cursorErr == nil {
+			cursorErr = err
+		}
+	}
 	followerErr := error(nil)
 	if o.follower != nil {
 		followerErr = o.follower.Close()
@@ -622,6 +680,7 @@ func (o *Outbox) readFollowerBatch(
 	ctx context.Context,
 	follower *wal.Follower,
 	limit int,
+	dst ...[]Record,
 ) ([]Record, error) {
 	if follower == nil {
 		return nil, errors.New("outbox: follower is not initialized")
@@ -636,7 +695,17 @@ func (o *Outbox) readFollowerBatch(
 		maxIndex = start + remaining - 1
 	}
 
-	records := make([]Record, 0, limit)
+	want := int(min(uint64(limit), durable-start+1))
+	var records []Record
+	if len(dst) > 0 {
+		records = dst[0]
+	}
+	if cap(records) < want {
+		records = make([]Record, 0, want)
+	} else {
+		clear(records)
+		records = records[:0]
+	}
 	o.readMu.Lock()
 	defer o.readMu.Unlock()
 	_, err := follower.Poll(ctx, maxIndex, func(record wal.Record) error {
@@ -690,7 +759,7 @@ func (o *Outbox) persistCursorLocked(index uint64) error {
 	if index > lastIndex {
 		return fmt.Errorf("%w: index %d is beyond last index %d", ErrInvalidCursor, index, lastIndex)
 	}
-	if err := writeCursor(cursorPath(o.dir), index); err != nil {
+	if err := o.cursorFile.Write(index); err != nil {
 		return err
 	}
 	o.cursor = index
@@ -759,6 +828,11 @@ func cursorPath(dir string) string {
 	return filepath.Join(dir, "cursor")
 }
 
+type cursorFile struct {
+	file       *os.File
+	generation uint64
+}
+
 func readCursor(path string) (uint64, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -767,73 +841,110 @@ func readCursor(path string) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("outbox: read cursor: %w", err)
 	}
-	if len(data) != 12 {
-		return 0, fmt.Errorf("%w: cursor file length %d", ErrInvalidCursor, len(data))
+	if len(data) == 12 {
+		index := binary.LittleEndian.Uint64(data[:8])
+		if crc32.ChecksumIEEE(data[:8]) != binary.LittleEndian.Uint32(data[8:]) {
+			return 0, fmt.Errorf("%w: cursor checksum mismatch", ErrInvalidCursor)
+		}
+		return index, nil
 	}
-	index := binary.LittleEndian.Uint64(data[:8])
-	if crc32.ChecksumIEEE(data[:8]) != binary.LittleEndian.Uint32(data[8:]) {
-		return 0, fmt.Errorf("%w: cursor checksum mismatch", ErrInvalidCursor)
+	_, index, ok := latestCursorSlot(data)
+	if !ok {
+		return 0, fmt.Errorf("%w: cursor file length %d has no valid slot", ErrInvalidCursor, len(data))
 	}
 	return index, nil
 }
 
-func writeCursor(path string, index uint64) error {
+func latestCursorSlot(data []byte) (generation, index uint64, ok bool) {
+	ok = false
+	for slot := 0; slot < 2; slot++ {
+		offset := slot * cursorSlotSize
+		if len(data)-offset < cursorSlotSize {
+			continue
+		}
+		payload := data[offset : offset+16]
+		if crc32.ChecksumIEEE(payload) != binary.LittleEndian.Uint32(data[offset+16:offset+20]) {
+			continue
+		}
+		slotGeneration := binary.LittleEndian.Uint64(payload[:8])
+		if slotGeneration == 0 {
+			continue
+		}
+		if !ok || slotGeneration > generation {
+			generation = slotGeneration
+			index = binary.LittleEndian.Uint64(payload[8:16])
+			ok = true
+		}
+	}
+	return generation, index, ok
+}
+
+func openCursorFile(path string, initialIndex uint64) (*cursorFile, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("outbox: create cursor directory: %w", err)
+		return nil, fmt.Errorf("outbox: create cursor directory: %w", err)
 	}
-
-	data := make([]byte, 12)
-	binary.LittleEndian.PutUint64(data[:8], index)
-	binary.LittleEndian.PutUint32(data[8:], crc32.ChecksumIEEE(data[:8]))
-
-	tempPath := path + ".tmp"
-	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return fmt.Errorf("outbox: create cursor temp: %w", err)
+		return nil, fmt.Errorf("outbox: open cursor file: %w", err)
 	}
-	if err := writeFull(file, data); err != nil {
+	info, err := file.Stat()
+	if err != nil {
 		_ = file.Close()
-		return fmt.Errorf("outbox: write cursor temp: %w", err)
+		return nil, fmt.Errorf("outbox: stat cursor file: %w", err)
 	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("outbox: sync cursor temp: %w", err)
+	generation := uint64(0)
+	if info.Size() >= cursorFileSize {
+		data := make([]byte, cursorFileSize)
+		if _, err := file.ReadAt(data, 0); err != nil {
+			_ = file.Close()
+			return nil, fmt.Errorf("outbox: read cursor slots: %w", err)
+		}
+		generation, _, _ = latestCursorSlot(data)
 	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("outbox: close cursor temp: %w", err)
+	if info.Size() < cursorFileSize {
+		if err := file.Truncate(cursorFileSize); err != nil {
+			_ = file.Close()
+			return nil, fmt.Errorf("outbox: initialize cursor file: %w", err)
+		}
 	}
-	if err := os.Rename(tempPath, path); err != nil {
-		return fmt.Errorf("outbox: replace cursor: %w", err)
+	cursor := &cursorFile{file: file, generation: generation}
+	if generation == 0 {
+		if err := cursor.Write(initialIndex); err != nil {
+			_ = file.Close()
+			return nil, err
+		}
 	}
-	if err := syncDirectory(dir); err != nil {
-		return err
+	return cursor, nil
+}
+
+func (c *cursorFile) Write(index uint64) error {
+	if c == nil || c.file == nil {
+		return errors.New("outbox: cursor file is closed")
+	}
+	c.generation++
+	slot := int(c.generation % 2)
+	data := make([]byte, cursorSlotSize)
+	binary.LittleEndian.PutUint64(data[:8], c.generation)
+	binary.LittleEndian.PutUint64(data[8:16], index)
+	binary.LittleEndian.PutUint32(data[16:20], crc32.ChecksumIEEE(data[:16]))
+	if _, err := c.file.WriteAt(data, int64(slot*cursorSlotSize)); err != nil {
+		return fmt.Errorf("outbox: write cursor slot: %w", err)
+	}
+	if err := unix.Fdatasync(int(c.file.Fd())); err != nil {
+		return fmt.Errorf("outbox: data-sync cursor slot: %w", err)
 	}
 	return nil
 }
 
-func writeFull(file *os.File, data []byte) error {
-	for len(data) > 0 {
-		n, err := file.Write(data)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return errors.New("short write")
-		}
-		data = data[n:]
+func (c *cursorFile) Close() error {
+	if c == nil || c.file == nil {
+		return nil
 	}
-	return nil
-}
-
-func syncDirectory(dir string) error {
-	file, err := os.Open(dir)
+	err := c.file.Close()
+	c.file = nil
 	if err != nil {
-		return fmt.Errorf("outbox: open directory for sync: %w", err)
-	}
-	defer file.Close()
-	if err := file.Sync(); err != nil {
-		return fmt.Errorf("outbox: sync directory: %w", err)
+		return fmt.Errorf("outbox: close cursor file: %w", err)
 	}
 	return nil
 }

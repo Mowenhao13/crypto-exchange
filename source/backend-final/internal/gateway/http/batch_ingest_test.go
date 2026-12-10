@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	accountdurable "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account/durable"
@@ -68,6 +70,305 @@ func TestAppendBatchPreservesOrderAndSettlesMatchingCommands(t *testing.T) {
 	}
 	if trades := exchange.tradeCount.Load(); trades != 1 {
 		t.Fatalf("trade count=%d want=1", trades)
+	}
+}
+
+func TestAppendBatchUsesOneUnifiedCommandTransactionWAL(t *testing.T) {
+	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
+	projection := account.NewMemoryStore()
+	store, err := accountdurable.Open(accountdurable.Config{
+		Directory:        t.TempDir(),
+		Projection:       projection,
+		SnapshotInterval: time.Hour,
+		MaxBatchSize:     64,
+		MaxBatchDelay:    time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close durable store: %v", err)
+		}
+	})
+	exchange := newBatchIngestTestExchange(t, []int64{7, 8}, store)
+	exchange.rememberEnsuredAssets(7, []string{"ETH", "USDT"})
+	exchange.rememberEnsuredAssets(8, []string{"ETH", "USDT"})
+	accountWALBefore := store.AccountStats().DurableIndex
+
+	commands := []command.Command{
+		{
+			Kind:      command.KindPlaceLimit,
+			Market:    string(MarketETH),
+			OrderID:   1,
+			UserID:    7,
+			Size:      1_000_000,
+			Price:     100_000_000,
+			Bid:       true,
+			Timestamp: 1,
+		},
+		{
+			Kind:      command.KindPlaceLimit,
+			Market:    string(MarketETH),
+			OrderID:   2,
+			UserID:    8,
+			Size:      1_000_000,
+			Price:     100_000_000,
+			Bid:       false,
+			Timestamp: 2,
+		},
+	}
+	payloads := make([][]byte, len(commands))
+	for i := range commands {
+		payloads[i], err = command.Encode(commands[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	results, err := exchange.AppendBatch(context.Background(), payloads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range results {
+		if results[i].Err != nil {
+			t.Fatalf("result %d: %v", i, results[i].Err)
+		}
+	}
+	if got := store.AccountStats().DurableIndex; got != accountWALBefore {
+		t.Fatalf("account WAL advanced from %d to %d for unified commands", accountWALBefore, got)
+	}
+	manager, ok := exchange.accounts.UnifiedTransactions()
+	if !ok {
+		t.Fatal("account manager unavailable")
+	}
+	if got := manager.UnifiedCommandIndex(); got != uint64(len(commands)) {
+		t.Fatalf("unified command index=%d want=%d", got, len(commands))
+	}
+	var transactions int
+	if err := exchange.runtime.journal.ReplayTransactionsFrom(1, func(_ uint64, _ command.Transaction) error {
+		transactions++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if transactions != len(commands) {
+		t.Fatalf("transaction WAL records=%d want=%d", transactions, len(commands))
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var outboxEvents []engine.Event
+		for _, shard := range exchange.runtime.shards {
+			records, readErr := shard.outbox.ReadAfter(0, 100)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			for _, record := range records {
+				outboxEvents = append(outboxEvents, record.Event)
+			}
+		}
+		if len(outboxEvents) > 0 {
+			for _, event := range outboxEvents {
+				if event.Kind != engine.EventKindTrade {
+					t.Fatalf("unified outbox persisted non-trade event: %s", event.Kind)
+				}
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("unified outbox did not persist the trade event")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestUnifiedCommandWALRecoversAccountAndOrderbookTogether(t *testing.T) {
+	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
+	dataDir := t.TempDir()
+	config := accountdurable.Config{
+		Directory:        filepath.Join(dataDir, "account"),
+		Projection:       account.NewMemoryStore(),
+		SnapshotInterval: time.Hour,
+		MaxBatchSize:     64,
+		MaxBatchDelay:    time.Millisecond,
+	}
+	store1, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store1.Close(); err != nil {
+			t.Errorf("close first durable store: %v", err)
+		}
+	})
+	exchange1 := newBatchIngestTestExchangeAt(t, dataDir, []int64{7, 8}, store1)
+	exchange1.rememberEnsuredAssets(7, []string{"ETH", "USDT"})
+	exchange1.rememberEnsuredAssets(8, []string{"ETH", "USDT"})
+	commands := []command.Command{
+		{
+			Kind:      command.KindPlaceLimit,
+			Market:    string(MarketETH),
+			OrderID:   1,
+			UserID:    7,
+			Size:      1_000_000,
+			Price:     100_000_000,
+			Bid:       true,
+			Timestamp: 1,
+		},
+		{
+			Kind:      command.KindPlaceLimit,
+			Market:    string(MarketETH),
+			OrderID:   2,
+			UserID:    8,
+			Size:      1_000_000,
+			Price:     100_000_000,
+			Bid:       false,
+			Timestamp: 2,
+		},
+	}
+	payloads := make([][]byte, len(commands))
+	for i := range commands {
+		payloads[i], err = command.Encode(commands[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if results, err := exchange1.AppendBatch(context.Background(), payloads); err != nil {
+		t.Fatal(err)
+	} else {
+		for i := range results {
+			if results[i].Err != nil {
+				t.Fatalf("first run result %d: %v", i, results[i].Err)
+			}
+		}
+	}
+	if err := exchange1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	config.Projection = account.NewMemoryStore()
+	store2, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store2.Close(); err != nil {
+			t.Errorf("close second durable store: %v", err)
+		}
+	})
+	exchange2 := newBatchIngestTestExchangeAt(t, dataDir, []int64{7, 8}, store2)
+	manager, ok := exchange2.accounts.UnifiedTransactions()
+	if !ok {
+		t.Fatal("recovered account manager unavailable")
+	}
+	if got := manager.UnifiedCommandIndex(); got != uint64(len(commands)) {
+		t.Fatalf("recovered unified command index=%d want=%d", got, len(commands))
+	}
+	if active := exchange2.orderbooks[MarketETH].ActiveOrderCount(); active != 0 {
+		t.Fatalf("recovered active orders=%d want=0", active)
+	}
+	var replayed int
+	if err := exchange2.runtime.journal.ReplayTransactionsFrom(1, func(_ uint64, _ command.Transaction) error {
+		replayed++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if replayed != len(commands) {
+		t.Fatalf("replayed transaction WAL records=%d want=%d", replayed, len(commands))
+	}
+}
+
+func TestUnifiedCommandWALReplaysTailAfterAlignedSnapshot(t *testing.T) {
+	t.Setenv("EXCHANGE_UNIFIED_COMMAND_WAL", "true")
+	t.Setenv("EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE", "false")
+	dataDir := t.TempDir()
+	config := accountdurable.Config{
+		Directory:        filepath.Join(dataDir, "account"),
+		Projection:       account.NewMemoryStore(),
+		SnapshotInterval: time.Hour,
+		MaxBatchSize:     64,
+		MaxBatchDelay:    time.Millisecond,
+	}
+	store1, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store1.Close(); err != nil {
+			t.Errorf("close first durable store: %v", err)
+		}
+	})
+	exchange1 := newBatchIngestTestExchangeAt(t, dataDir, []int64{7, 8}, store1)
+	exchange1.rememberEnsuredAssets(7, []string{"ETH", "USDT"})
+	exchange1.rememberEnsuredAssets(8, []string{"ETH", "USDT"})
+
+	appendOne := func(cmd command.Command) {
+		t.Helper()
+		payload, err := command.Encode(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		results, err := exchange1.AppendBatch(context.Background(), [][]byte{payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Err != nil {
+			t.Fatalf("append result=%+v", results)
+		}
+	}
+	appendOne(command.Command{
+		Kind:      command.KindPlaceLimit,
+		Market:    string(MarketETH),
+		OrderID:   1,
+		UserID:    7,
+		Size:      1_000_000,
+		Price:     100_000_000,
+		Bid:       true,
+		Timestamp: 1,
+	})
+	if exchange1.runtime.shardedSnapshot == nil {
+		t.Fatal("sharded snapshotter is not configured")
+	}
+	if err := exchange1.runtime.shardedSnapshot.Capture(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	appendOne(command.Command{
+		Kind:      command.KindPlaceLimit,
+		Market:    string(MarketETH),
+		OrderID:   2,
+		UserID:    8,
+		Size:      1_000_000,
+		Price:     100_000_000,
+		Bid:       false,
+		Timestamp: 2,
+	})
+	if err := exchange1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	config.Projection = account.NewMemoryStore()
+	store2, err := accountdurable.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store2.Close(); err != nil {
+			t.Errorf("close second durable store: %v", err)
+		}
+	})
+	exchange2 := newBatchIngestTestExchangeAt(t, dataDir, []int64{7, 8}, store2)
+	manager, _ := exchange2.accounts.UnifiedTransactions()
+	if got := manager.UnifiedCommandIndex(); got != 2 {
+		t.Fatalf("recovered unified command index=%d want=2", got)
+	}
+	if active := exchange2.orderbooks[MarketETH].ActiveOrderCount(); active != 0 {
+		t.Fatalf("recovered active orders=%d want=0", active)
 	}
 }
 
@@ -346,7 +647,17 @@ func TestAppendBatchRejectsMixedBatchAtomicallyOnProjectionOverload(t *testing.T
 
 func newBatchIngestTestExchange(t *testing.T, userIDs []int64, stores ...account.Store) *Exchange {
 	t.Helper()
-	t.Setenv("EXCHANGE_DATA_DIR", t.TempDir())
+	return newBatchIngestTestExchangeAt(t, t.TempDir(), userIDs, stores...)
+}
+
+func newBatchIngestTestExchangeAt(
+	t *testing.T,
+	dataDir string,
+	userIDs []int64,
+	stores ...account.Store,
+) *Exchange {
+	t.Helper()
+	t.Setenv("EXCHANGE_DATA_DIR", dataDir)
 	t.Setenv("EXCHANGE_INGEST_SOCKET", "off")
 	t.Setenv("EXCHANGE_SNAPSHOT_INTERVAL", "1h")
 	t.Setenv("SEQUENCER_NODE_ID", "3")

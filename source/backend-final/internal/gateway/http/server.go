@@ -28,6 +28,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -740,20 +741,36 @@ func (ex *Exchange) cancelOrder(c echo.Context) error {
 		return c.JSON(http.StatusForbidden, APIError{Error: "order does not belong to user"})
 	}
 
-	_, err = ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
+	cancelCommand := command.Command{
 		Kind:    command.KindCancel,
 		Market:  string(market),
 		OrderID: id,
 		UserID:  ownerID,
-	})
+	}
+	if ex.runtime.unifiedCommandWAL {
+		batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(
+			c.Request().Context(),
+			[]command.Transaction{{Command: cancelCommand}},
+		)
+		if submitErr == nil && len(batchResults) == 1 {
+			err = batchResults[0].Err
+		} else {
+			err = submitErr
+		}
+	} else {
+		_, err = ex.runtime.sequencer.Submit(c.Request().Context(), cancelCommand)
+	}
 	if err != nil {
 		return c.JSON(sequencerHTTPStatus(err), APIError{Error: err.Error()})
 	}
 
-	released, err := ex.releaseOrderReservation(c.Request().Context(), orderReservationID(id))
-	if err != nil {
-		logrus.WithError(err).WithField("orderID", id).Error("order canceled but reservation release failed")
-		return c.JSON(http.StatusInternalServerError, APIError{Error: "order canceled but reservation release failed"})
+	var released account.Amount
+	if !ex.runtime.unifiedCommandWAL {
+		released, err = ex.releaseOrderReservation(c.Request().Context(), orderReservationID(id))
+		if err != nil {
+			logrus.WithError(err).WithField("orderID", id).Error("order canceled but reservation release failed")
+			return c.JSON(http.StatusInternalServerError, APIError{Error: "order canceled but reservation release failed"})
+		}
 	}
 
 	ex.orderIndex.Remove(id, ownerID)
@@ -896,23 +913,11 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		ScaleVersion:    rules.ScaleVersion,
 	}
 
-	reservationID, err := ex.reserveOrderFunds(
-		c.Request().Context(),
-		market,
-		placeOrderData.Type,
-		priceTicks,
-		orderSpec,
-		orderbook,
-	)
-	if err != nil {
-		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
-	}
-
 	kind := command.KindPlaceMarket
 	if placeOrderData.Type == LimitOrder {
 		kind = command.KindPlaceLimit
 	}
-	result, err := ex.runtime.sequencer.Submit(c.Request().Context(), command.Command{
+	cmd := command.Command{
 		Kind:            kind,
 		Market:          string(market),
 		OrderID:         orderID,
@@ -927,9 +932,60 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		QtyScale:        rules.QtyScale,
 		QuoteScale:      rules.QuoteScale,
 		ScaleVersion:    rules.ScaleVersion,
-	})
+	}
+	unified := ex.runtime != nil && ex.runtime.unifiedCommandWAL
+	reservationID := ""
+	transaction := command.Transaction{Command: cmd}
+	if unified {
+		plan, planErr := prepareOrderReservation(
+			market,
+			placeOrderData.Type,
+			priceTicks,
+			orderSpec,
+			orderbook,
+		)
+		if planErr != nil {
+			return c.JSON(accountHTTPStatus(planErr), APIError{Error: planErr.Error()})
+		}
+		reservationID = plan.reservationID
+		transaction.Reservation = &command.ReservationEffect{
+			ReservationID: plan.reservationID,
+			UserID:        plan.userID,
+			Currency:      plan.currency,
+			Amount:        int64(plan.amount),
+			CreatedAt:     time.Now().UnixMilli(),
+		}
+	} else {
+		reservationID, err = ex.reserveOrderFunds(
+			c.Request().Context(),
+			market,
+			placeOrderData.Type,
+			priceTicks,
+			orderSpec,
+			orderbook,
+		)
+		if err != nil {
+			return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
+		}
+	}
+	var result sequencer.Result
+	if unified {
+		batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(
+			c.Request().Context(),
+			[]command.Transaction{transaction},
+		)
+		if submitErr == nil && len(batchResults) == 1 {
+			result, err = batchResults[0].Result, batchResults[0].Err
+		} else {
+			err = submitErr
+		}
+	} else {
+		result, err = ex.runtime.sequencer.Submit(c.Request().Context(), cmd)
+	}
 	if err != nil {
-		ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
+		if !unified {
+			ex.releaseReservationAfterFailure(c.Request().Context(), reservationID)
+		}
 		return c.JSON(sequencerHTTPStatus(err), APIError{Error: err.Error()})
 	}
 	if kind == command.KindPlaceLimit {
@@ -940,7 +996,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 	if err := ex.handleMatches(c.Request().Context(), market, result.Trades); err != nil {
 		return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
 	}
-	if kind == command.KindPlaceMarket {
+	if kind == command.KindPlaceMarket && !unified {
 		if _, err := ex.releaseOrderReservation(c.Request().Context(), reservationID); err != nil &&
 			!errors.Is(err, account.ErrReservationNotFound) {
 			return c.JSON(http.StatusInternalServerError, APIError{Error: err.Error()})
@@ -987,6 +1043,10 @@ func (ex *Exchange) handleMatchBatch(
 		return nil
 	}
 	ex.recordTrades(allTrades)
+	if ex.runtime != nil && ex.runtime.unifiedCommandWAL {
+		ex.finalizeAsyncMatchedOrders(allTrades)
+		return nil
+	}
 	if ex.runtime != nil && ex.runtime.asyncClearing {
 		ex.finalizeAsyncMatchedOrders(allTrades)
 		return nil

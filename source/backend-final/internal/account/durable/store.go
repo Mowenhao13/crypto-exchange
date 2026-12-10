@@ -79,6 +79,12 @@ type Store struct {
 	stateMu sync.RWMutex
 	closed  bool
 
+	unifiedMu      sync.Mutex
+	unifiedOrderMu sync.Mutex
+	unifiedCond    *sync.Cond
+	unifiedActive  bool
+	unifiedIndex   atomic.Uint64
+
 	cursorMu        sync.Mutex
 	persistedCursor uint64
 	truncateMu      sync.Mutex
@@ -88,6 +94,7 @@ type Store struct {
 
 	projectedIndex  atomic.Uint64
 	snapshotIndex   atomic.Uint64
+	snapshotCommand atomic.Uint64
 	snapshotBarrier atomic.Uint64
 
 	queuedTotal      atomic.Uint64
@@ -323,6 +330,11 @@ func Open(config Config) (*Store, error) {
 		ctx:             ctx,
 		cancel:          cancel,
 		persistedCursor: cursor,
+	}
+	store.unifiedCond = sync.NewCond(&store.unifiedOrderMu)
+	if hasSnapshot {
+		store.unifiedIndex.Store(snapshot.CommandIndex)
+		store.snapshotCommand.Store(snapshot.CommandIndex)
 	}
 	store.projectedIndex.Store(cursor)
 	if hasSnapshot {
@@ -615,24 +627,134 @@ func (s *Store) AccountStats() account.RuntimeStats {
 		lag = durable - projected
 	}
 	return account.RuntimeStats{
-		QueueDepth:         int64(len(s.queue)),
-		QueueCapacity:      int64(cap(s.queue)),
-		QueuedTotal:        s.queuedTotal.Load(),
-		RejectedTotal:      s.rejectedTotal.Load(),
-		Batches:            s.batches.Load(),
-		Commands:           s.requests.Load(),
-		DomainErrors:       s.domainErrors.Load(),
-		FailedBatches:      s.failedBatches.Load(),
-		MaxBatch:           s.maxBatch.Load(),
-		BatchDurationNS:    s.batchDurationNS.Load(),
-		MaxBatchDurationNS: s.maxBatchDuration.Load(),
-		LastBatchUnix:      s.lastBatchUnix.Load(),
-		DurableIndex:       durable,
-		ProjectionIndex:    projected,
-		ProjectionLag:      lag,
-		SnapshotIndex:      s.snapshotIndex.Load(),
-		ProjectionErrors:   s.projectionErrors.Load(),
+		QueueDepth:          int64(len(s.queue)),
+		QueueCapacity:       int64(cap(s.queue)),
+		QueuedTotal:         s.queuedTotal.Load(),
+		RejectedTotal:       s.rejectedTotal.Load(),
+		Batches:             s.batches.Load(),
+		Commands:            s.requests.Load(),
+		DomainErrors:        s.domainErrors.Load(),
+		FailedBatches:       s.failedBatches.Load(),
+		MaxBatch:            s.maxBatch.Load(),
+		BatchDurationNS:     s.batchDurationNS.Load(),
+		MaxBatchDurationNS:  s.maxBatchDuration.Load(),
+		LastBatchUnix:       s.lastBatchUnix.Load(),
+		DurableIndex:        durable,
+		ProjectionIndex:     projected,
+		ProjectionLag:       lag,
+		SnapshotIndex:       s.snapshotIndex.Load(),
+		UnifiedCommandIndex: s.unifiedIndex.Load(),
+		ProjectionErrors:    s.projectionErrors.Load(),
 	}
+}
+
+func (s *Store) CaptureSnapshot(ctx context.Context) error {
+	return s.captureAndPublishSnapshot(ctx)
+}
+
+func (s *Store) BeginUnifiedTransaction(commandIndex uint64) error {
+	if s.unifiedCond == nil {
+		return errors.New("account durable: unified transaction manager unavailable")
+	}
+	s.unifiedOrderMu.Lock()
+	for {
+		s.stateMu.RLock()
+		closed := s.closed
+		s.stateMu.RUnlock()
+		if closed {
+			s.unifiedOrderMu.Unlock()
+			return ErrClosed
+		}
+		current := s.unifiedIndex.Load()
+		if commandIndex == current+1 {
+			break
+		}
+		if commandIndex <= current {
+			s.unifiedOrderMu.Unlock()
+			return fmt.Errorf(
+				"account durable: unified command index %d is not after %d",
+				commandIndex,
+				current,
+			)
+		}
+		s.unifiedCond.Wait()
+	}
+	s.unifiedOrderMu.Unlock()
+
+	s.unifiedMu.Lock()
+	s.stateMu.RLock()
+	closed := s.closed
+	s.stateMu.RUnlock()
+	if closed {
+		s.unifiedMu.Unlock()
+		return ErrClosed
+	}
+	s.unifiedActive = true
+	return nil
+}
+
+func (s *Store) ApplyUnifiedMutations(
+	ctx context.Context,
+	mutations []account.Mutation,
+) []error {
+	results := make([]error, len(mutations))
+	if !s.unifiedActive {
+		err := errors.New("account durable: unified transaction is not active")
+		for i := range results {
+			results[i] = err
+		}
+		return results
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for i, mutation := range mutations {
+		op := operation(mutation)
+		value, err := op.applyMemory(ctx, s.memory)
+		s.recordDomainResult(value, err)
+		results[i] = err
+	}
+	return results
+}
+
+func (s *Store) FinishUnifiedTransaction(commandIndex uint64) error {
+	if !s.unifiedActive {
+		return errors.New("account durable: unified transaction is not active")
+	}
+	s.unifiedOrderMu.Lock()
+	current := s.unifiedIndex.Load()
+	if commandIndex != current+1 {
+		s.unifiedOrderMu.Unlock()
+		s.unifiedActive = false
+		s.unifiedMu.Unlock()
+		s.unifiedCond.Broadcast()
+		return fmt.Errorf(
+			"account durable: finish unified command index %d after %d",
+			commandIndex,
+			current,
+		)
+	}
+	s.unifiedIndex.Store(commandIndex)
+	s.unifiedCond.Broadcast()
+	s.unifiedOrderMu.Unlock()
+	s.unifiedActive = false
+	s.unifiedMu.Unlock()
+	return nil
+}
+
+func (s *Store) AbortUnifiedTransaction() {
+	if !s.unifiedActive {
+		return
+	}
+	s.unifiedActive = false
+	s.unifiedMu.Unlock()
+	s.unifiedOrderMu.Lock()
+	s.unifiedCond.Broadcast()
+	s.unifiedOrderMu.Unlock()
+}
+
+func (s *Store) UnifiedCommandIndex() uint64 {
+	return s.unifiedIndex.Load()
 }
 
 func (s *Store) submit(
@@ -843,14 +965,17 @@ func (s *Store) recordDomainResult(value any, err error) {
 }
 
 func (s *Store) handleSnapshot(request *writerRequest) {
+	s.unifiedMu.Lock()
+	defer s.unifiedMu.Unlock()
 	lastIndex, err := s.journal.LastIndex()
 	if err != nil {
 		request.done <- writerResult{err: err}
 		return
 	}
 	request.done <- writerResult{value: snapshotEnvelope{
-		WALIndex: lastIndex,
-		State:    s.memory.ExportState(),
+		WALIndex:     lastIndex,
+		CommandIndex: s.unifiedIndex.Load(),
+		State:        s.memory.ExportState(),
 	}}
 }
 
@@ -1059,13 +1184,15 @@ func (s *Store) captureAndPublishSnapshot(ctx context.Context) error {
 	if !ok {
 		return errors.New("account durable: invalid snapshot result")
 	}
-	if snapshot.WALIndex == 0 || snapshot.WALIndex <= s.snapshotIndex.Load() {
+	if snapshot.WALIndex <= s.snapshotIndex.Load() &&
+		snapshot.CommandIndex <= s.snapshotCommand.Load() {
 		return nil
 	}
 	if err := writeSnapshot(s.snapshotPath, snapshot); err != nil {
 		return err
 	}
 	s.snapshotIndex.Store(snapshot.WALIndex)
+	s.snapshotCommand.Store(snapshot.CommandIndex)
 	if s.config.CompactBalanceProjection {
 		if err := s.projectCompactBalances(ctx, true); err != nil {
 			return fmt.Errorf("account durable: project snapshot balances: %w", err)
@@ -1082,6 +1209,9 @@ func (s *Store) captureAndPublishSnapshot(ctx context.Context) error {
 				err,
 			)
 		}
+	}
+	if snapshot.WALIndex == 0 {
+		return nil
 	}
 	return s.truncateThrough(snapshot.WALIndex)
 }
@@ -1166,6 +1296,11 @@ func (s *Store) Close() error {
 	close(s.stop)
 	close(s.queue)
 	s.stateMu.Unlock()
+	if s.unifiedCond != nil {
+		s.unifiedOrderMu.Lock()
+		s.unifiedCond.Broadcast()
+		s.unifiedOrderMu.Unlock()
+	}
 
 	<-s.writerDone
 	<-s.snapshotDone
@@ -1177,15 +1312,21 @@ func (s *Store) Close() error {
 		_ = s.journal.Close()
 		return err
 	}
-	if lastIndex > s.snapshotIndex.Load() {
+	s.unifiedMu.Lock()
+	commandIndex := s.unifiedIndex.Load()
+	state := s.memory.ExportState()
+	s.unifiedMu.Unlock()
+	if lastIndex > s.snapshotIndex.Load() || commandIndex > s.snapshotCommand.Load() {
 		snapshot := snapshotEnvelope{
-			WALIndex: lastIndex,
-			State:    s.memory.ExportState(),
+			WALIndex:     lastIndex,
+			CommandIndex: commandIndex,
+			State:        state,
 		}
 		if err := writeSnapshot(s.snapshotPath, snapshot); err != nil {
 			err = fmt.Errorf("account durable: write final snapshot: %w", err)
 		} else {
 			s.snapshotIndex.Store(lastIndex)
+			s.snapshotCommand.Store(commandIndex)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.config.ProjectionDrainTimeout)

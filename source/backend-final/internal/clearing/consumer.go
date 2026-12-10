@@ -35,6 +35,7 @@ type Options struct {
 	OnTradeSettled        func(reference string)
 	BatchSize             int
 	OrderStatesOnly       bool
+	SkipAccountEffects    bool
 	WaitTradeProjection   func(context.Context, engine.Event) error
 	SettlementWaitTimeout time.Duration
 }
@@ -89,6 +90,9 @@ func (c *Consumer) Handle(ctx context.Context, record outbox.Record) error {
 }
 
 func (c *Consumer) HandleBatch(ctx context.Context, records []outbox.Record) error {
+	if c.options.SkipAccountEffects {
+		return nil
+	}
 	pendingTrades := make([]outbox.Record, 0, len(records))
 	pendingReleases := make([]outbox.Record, 0, len(records))
 	flushTrades := func() error {
@@ -226,24 +230,55 @@ func (c *Consumer) handleTradeBatch(ctx context.Context, records []outbox.Record
 }
 
 func buildTradeSettlement(event engine.Event) (account.TradeSettlement, error) {
-	assets, err := assetsForMarket(event.Market)
+	return buildTradeSettlementForTrade(
+		event.Market,
+		event.QtyScale,
+		event.QuoteScale,
+		event.Trade,
+	)
+}
+
+func BuildTradeSettlements(
+	market string,
+	qtyScale uint8,
+	quoteScale uint8,
+	trades []engine.TradeEvent,
+) ([]account.TradeSettlement, error) {
+	settlements := make([]account.TradeSettlement, 0, len(trades))
+	for _, trade := range trades {
+		settlement, err := buildTradeSettlementForTrade(market, qtyScale, quoteScale, trade)
+		if err != nil {
+			return nil, err
+		}
+		settlements = append(settlements, settlement)
+	}
+	return settlements, nil
+}
+
+func buildTradeSettlementForTrade(
+	market string,
+	qtyScale uint8,
+	quoteScale uint8,
+	trade engine.TradeEvent,
+) (account.TradeSettlement, error) {
+	assets, err := assetsForMarket(market)
 	if err != nil {
 		return account.TradeSettlement{}, err
 	}
-	baseAmount, err := scaledAmount(int64(event.Trade.Size), event.QtyScale, assets.baseScale)
+	baseAmount, err := scaledAmount(int64(trade.Size), qtyScale, assets.baseScale)
 	if err != nil {
 		return account.TradeSettlement{}, err
 	}
-	quoteAmount, err := scaledAmount(int64(event.Trade.QuoteUnits), event.QuoteScale, assets.quoteScale)
+	quoteAmount, err := scaledAmount(int64(trade.QuoteUnits), quoteScale, assets.quoteScale)
 	if err != nil {
 		return account.TradeSettlement{}, err
 	}
 	return account.TradeSettlement{
-		Reference:               tradeSettlementReference(event),
-		BuyerUserID:             event.Trade.BidOrder.UserID,
-		SellerUserID:            event.Trade.AskOrder.UserID,
-		BuyerQuoteReservationID: OrderReservationID(event.Trade.BidOrder.ID),
-		SellerBaseReservationID: OrderReservationID(event.Trade.AskOrder.ID),
+		Reference:               tradeSettlementReferenceForTrade(market, trade),
+		BuyerUserID:             trade.BidOrder.UserID,
+		SellerUserID:            trade.AskOrder.UserID,
+		BuyerQuoteReservationID: OrderReservationID(trade.BidOrder.ID),
+		SellerBaseReservationID: OrderReservationID(trade.AskOrder.ID),
 		BaseCurrency:            assets.base,
 		QuoteCurrency:           assets.quote,
 		BaseAmount:              baseAmount,
@@ -374,12 +409,16 @@ func OrderReservationID(id engine.OrderID) string {
 }
 
 func tradeSettlementReference(event engine.Event) string {
+	return tradeSettlementReferenceForTrade(event.Market, event.Trade)
+}
+
+func tradeSettlementReferenceForTrade(market string, trade engine.TradeEvent) string {
 	return fmt.Sprintf(
 		"trade:%s:%d:%s:%s",
-		event.Market,
-		event.Trade.Timestamp,
-		event.Trade.AskOrder.ID,
-		event.Trade.BidOrder.ID,
+		market,
+		trade.Timestamp,
+		trade.AskOrder.ID,
+		trade.BidOrder.ID,
 	)
 }
 

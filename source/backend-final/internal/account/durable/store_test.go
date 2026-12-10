@@ -81,6 +81,68 @@ func TestStoreRecoversFromSnapshotAndWAL(t *testing.T) {
 	}
 }
 
+func TestUnifiedTransactionsBypassAccountWALAndPersistCommandIndex(t *testing.T) {
+	ctx := context.Background()
+	projection := account.NewMemoryStore()
+	config := testConfig(t, projection)
+	store, err := Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := account.NewService(store)
+	ensureDurableAccount(t, service, 7, "USDT")
+	if _, err := service.Deposit(ctx, 7, "USDT", 100); err != nil {
+		t.Fatal(err)
+	}
+	journalBefore := store.journal.DurableIndex()
+
+	manager, ok := service.UnifiedTransactions()
+	if !ok {
+		t.Fatal("durable store does not expose unified transactions")
+	}
+	if err := manager.BeginUnifiedTransaction(1); err != nil {
+		t.Fatal(err)
+	}
+	mutationErrors := manager.ApplyUnifiedMutations(ctx, []account.Mutation{{
+		Kind:          account.MutationReserve,
+		UserID:        7,
+		Currency:      "USDT",
+		ReservationID: "order-1",
+		Amount:        30,
+		CreatedAt:     100,
+	}})
+	if mutationErrors[0] != nil {
+		t.Fatal(mutationErrors[0])
+	}
+	if err := manager.FinishUnifiedTransaction(1); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.journal.DurableIndex(); got != journalBefore {
+		t.Fatalf("account WAL advanced from %d to %d for unified transaction", journalBefore, got)
+	}
+	assertDurableBalance(t, service, 7, "USDT", 70, 30)
+
+	if err := service.CaptureSnapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	reopenedManager, ok := account.NewService(reopened).UnifiedTransactions()
+	if !ok {
+		t.Fatal("reopened store does not expose unified transactions")
+	}
+	if got := reopenedManager.UnifiedCommandIndex(); got != 1 {
+		t.Fatalf("unified command index=%d want=1", got)
+	}
+	assertDurableBalance(t, account.NewService(reopened), 7, "USDT", 70, 30)
+}
+
 func TestStoreCoalescesConcurrentReservations(t *testing.T) {
 	ctx := context.Background()
 	projection := account.NewMemoryStore()

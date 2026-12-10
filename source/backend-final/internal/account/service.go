@@ -27,6 +27,19 @@ func NewService(stores ...Store) *Service {
 	}
 }
 
+func (s *Service) UnifiedTransactions() (UnifiedTransactionManager, bool) {
+	manager, ok := s.store.(UnifiedTransactionManager)
+	return manager, ok
+}
+
+func (s *Service) CaptureSnapshot(ctx context.Context) error {
+	capturer, ok := s.store.(SnapshotCapturer)
+	if !ok {
+		return nil
+	}
+	return capturer.CaptureSnapshot(ctx)
+}
+
 func (s *Service) EnsureAccount(ctx context.Context, userID int64, currency string) (BalanceSnapshot, error) {
 	currency, err := validateAccount(userID, currency)
 	if err != nil {

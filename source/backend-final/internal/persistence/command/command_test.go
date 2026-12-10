@@ -71,6 +71,57 @@ func TestCommandCodecRoundTrip(t *testing.T) {
 	}
 }
 
+func TestTransactionCodecRoundTrip(t *testing.T) {
+	cmd := Command{
+		Kind:         KindPlaceLimit,
+		Market:       "AAPL-USDT",
+		OrderID:      engine.OrderID(42),
+		UserID:       7,
+		Size:         10_000_000_000,
+		Price:        1_000_000,
+		Bid:          true,
+		Timestamp:    123,
+		QuantityUnit: engine.QuantityUnitBase,
+		TimeInForce:  engine.TimeInForceGTC,
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
+	}
+	tx := Transaction{
+		Command: cmd,
+		Reservation: &ReservationEffect{
+			ReservationID: "order:42",
+			UserID:        7,
+			Currency:      "USDT",
+			Amount:        10_000_000,
+			CreatedAt:     456,
+		},
+	}
+	payload, err := EncodeTransaction(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsTransaction(payload) {
+		t.Fatal("transaction envelope was not detected")
+	}
+	decoded, err := DecodeTransaction(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx.Command = cmd.normalizedScaleMetadata()
+	if !reflect.DeepEqual(decoded, tx) {
+		t.Fatalf("decoded %+v, want %+v", decoded, tx)
+	}
+	commandOnly, err := Decode(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(commandOnly, tx.Command) {
+		t.Fatalf("decoded command %+v, want %+v", commandOnly, tx.Command)
+	}
+}
+
 func TestAppendEncodeReusesBufferWithoutChangingPayload(t *testing.T) {
 	first := Command{
 		Kind:      KindPlaceLimit,

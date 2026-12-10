@@ -697,6 +697,87 @@ func TestOutboxRejectsCorruptCursor(t *testing.T) {
 	}
 }
 
+func TestOutboxCursorUsesDualSlotAndFallsBack(t *testing.T) {
+	dir := t.TempDir()
+	outbox, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+	if _, err := outbox.AppendBatch([]engine.Event{
+		limitEvent(1, 1),
+		tradeEvent(2, 1, 2),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.AckThrough(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.AckThrough(2); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(cursorPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != cursorFileSize {
+		t.Fatalf("cursor size=%d want=%d", info.Size(), cursorFileSize)
+	}
+	data, err := os.ReadFile(cursorPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second write occupies slot 1; corrupt it and verify the previous
+	// generation in slot 0 remains recoverable.
+	for i := cursorSlotSize; i < 2*cursorSlotSize; i++ {
+		data[i] = 0
+	}
+	if err := os.WriteFile(cursorPath(dir), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	index, err := readCursor(cursorPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index != 1 {
+		t.Fatalf("fallback cursor=%d want=1", index)
+	}
+}
+
+func TestOutboxReadFollowerBatchReusesBuffer(t *testing.T) {
+	outbox, err := Open(t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outbox.Close()
+	if _, err := outbox.AppendBatch([]engine.Event{
+		limitEvent(1, 1),
+		tradeEvent(2, 1, 2),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	follower, err := wal.NewFollower(filepath.Join(outbox.dir, "events"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	buffer := make([]Record, 0, 1)
+	first, err := outbox.readFollowerBatch(context.Background(), follower, 1, buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := outbox.readFollowerBatch(context.Background(), follower, 1, first[:0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 || len(second) != 1 {
+		t.Fatalf("records first=%d second=%d", len(first), len(second))
+	}
+	if &first[0] != &second[0] {
+		t.Fatal("readFollowerBatch did not reuse the supplied buffer")
+	}
+}
+
 func TestOutboxDirectoryIsExclusive(t *testing.T) {
 	dir := t.TempDir()
 	first, err := Open(dir, Options{})

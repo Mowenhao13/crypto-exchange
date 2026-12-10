@@ -164,11 +164,32 @@ func (j *Journal) ReplayFrom(start uint64, fn func(index uint64, cmd Command) er
 // records that were validated before durable sequencing.
 func (j *Journal) ReplayTrustedFrom(start uint64, fn func(index uint64, cmd Command) error) error {
 	return j.log.IterateFrom(start, func(record wal.Record) error {
-		cmd, err := decode(record.Data, false, false)
+		cmd, err := DecodeTrusted(record.Data)
 		if err != nil {
 			return fmt.Errorf("command: decode WAL index %d: %w", record.Index, err)
 		}
 		return fn(record.Index, cmd)
+	})
+}
+
+func (j *Journal) ReplayTransactionsFrom(
+	start uint64,
+	fn func(index uint64, tx Transaction) error,
+) error {
+	return j.log.IterateFrom(start, func(record wal.Record) error {
+		var tx Transaction
+		var err error
+		if IsTransaction(record.Data) {
+			tx, err = DecodeTransactionTrusted(record.Data)
+		} else {
+			var cmd Command
+			cmd, err = decode(record.Data, false, false)
+			tx = Transaction{Command: cmd}
+		}
+		if err != nil {
+			return fmt.Errorf("command: decode transaction WAL index %d: %w", record.Index, err)
+		}
+		return fn(record.Index, tx)
 	})
 }
 
@@ -365,6 +386,10 @@ func Encode(cmd Command) ([]byte, error) {
 	return encode(cmd.normalizedScaleMetadata())
 }
 
+func IsTransaction(payload []byte) bool {
+	return len(payload) > 0 && payload[0] == transactionVersionV1
+}
+
 // EncodeIngress encodes a command before the sequencer assigns its authoritative
 // timestamp. Stored WAL records must use Encode instead.
 func EncodeIngress(cmd Command) ([]byte, error) {
@@ -546,12 +571,26 @@ func encodedSize(cmd Command) int {
 }
 
 func Decode(payload []byte) (Command, error) {
+	if IsTransaction(payload) {
+		tx, err := DecodeTransaction(payload)
+		if err != nil {
+			return Command{}, err
+		}
+		return tx.Command, nil
+	}
 	return decode(payload, false, true)
 }
 
 // DecodeTrusted skips semantic validation for WAL payloads that were validated
 // before durable sequencing.
 func DecodeTrusted(payload []byte) (Command, error) {
+	if IsTransaction(payload) {
+		tx, err := DecodeTransactionTrusted(payload)
+		if err != nil {
+			return Command{}, err
+		}
+		return tx.Command, nil
+	}
 	return decode(payload, false, false)
 }
 

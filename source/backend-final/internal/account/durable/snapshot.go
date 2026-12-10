@@ -15,9 +15,10 @@ import (
 const snapshotVersion = 1
 
 type snapshotEnvelope struct {
-	Version  int
-	WALIndex uint64
-	State    account.MemoryState
+	Version      int
+	WALIndex     uint64
+	CommandIndex uint64
+	State        account.MemoryState
 }
 
 func loadSnapshot(path string) (snapshotEnvelope, error) {

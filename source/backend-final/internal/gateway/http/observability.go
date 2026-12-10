@@ -134,5 +134,6 @@ func applyAccountStats(snapshot *observability.Snapshot, stats account.RuntimeSt
 	snapshot.AccountProjectionIndex = stats.ProjectionIndex
 	snapshot.AccountProjectionLag = stats.ProjectionLag
 	snapshot.AccountSnapshotIndex = stats.SnapshotIndex
+	snapshot.AccountUnifiedCommandIndex = stats.UnifiedCommandIndex
 	snapshot.AccountProjectionErrors = stats.ProjectionErrors
 }
