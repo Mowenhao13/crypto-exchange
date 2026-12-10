@@ -279,21 +279,16 @@ Exchange 统一使用分片完整持久化，不再支持 lightweight 分支：
 ```text
 EXCHANGE_PERSISTENCE_SHARDS=32
 EXCHANGE_PARTITION_PLAN=/var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
-EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS=false
-EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE=32
-EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD=true
-EXCHANGE_ACCOUNT_COMPACT_BALANCE_PROJECTION=true
 EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL=250ms
-EXCHANGE_CLEARING_BATCH_SIZE=1024
 EXCHANGE_OUTBOX_WRITE_BATCH_SIZE=1024
-EXCHANGE_ASYNC_ACCOUNT_CLEARING=true
 EXCHANGE_PRIVATE_DATA_ENABLED=false
 EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER=true
 ```
 
-完整持久化 soak 使用异步 Clearing：成交结算、终态撤单解冻和私有余额推送由 shard
-Clearing consumer 完成，不进入撮合请求的返回延迟。Kafka Dispatcher 继续按 shard
-的独立 cursor 推进，至少一次投递语义不变。
+Unified Command WAL 是唯一写入路径：成交结算、终态撤单解冻和账户原语都由
+Command WAL 序号推进。独立 Clearing consumer、Account WAL writer 和
+projection cursor 已移除。余额通过脏余额 compact projection 异步 UPSERT 到
+MySQL，Kafka Dispatcher 继续按 shard 独立 cursor 推进。
 
 分区计划由安装脚本生成：
 
@@ -420,13 +415,13 @@ sha256sum \
 | 7 | Durability Progress | durable WAL index 和 latest index |
 | 8 | NASDAQ Market Coverage | 配置市场、活跃市场、总挂单、ITCH logical orders |
 | 9 | Top Active NASDAQ Markets | 已发布市场中的 top 10 挂单数 |
-| 10 | Account Clearing Pressure | account 批次、命令、队列、失败与业务拒绝 |
+| 10 | Unified Account and Projection Pressure | 统一命令吞吐、账户 index、projection lag/error |
 | 11 | NASDAQ Market Depth Coverage | 全市场 bid/ask level 总量 |
 | 12 | Sequencer Admission and Rejections | accepted、sequenced 和三类拒绝 |
 | 13 | Submission Latency Quantiles | 完整提交链路 p50/p95/p99 |
 | 14 | ITCH Command Pipeline | message/s、command/s、ITCH error/s |
 | 15 | WAL Throughput and Durability Lag | WAL batch、record、durability lag |
-| 16 | Account Batch Latency | account 事务平均与最大耗时 |
+| 16 | Unified Account Errors and Lag | 账户 domain error 与 compact projection lag |
 | 17 | Process CPU, Threads and FDs | CPU cores、OS threads、FD |
 | 18 | NASDAQ Market Participation | 活跃覆盖率、已发布市场序列、平均挂单 |
 | 19 | Top Market Order Concentration | top 12 已发布市场挂单数 |

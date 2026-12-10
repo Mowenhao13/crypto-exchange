@@ -1,168 +1,135 @@
-# Durable In-Memory Account State
-
-> 所有撮合与资金原语已支持统一权威 Command WAL。启用
-> `EXCHANGE_UNIFIED_COMMAND_WAL=true` 后，订单 reservation、撤单释放、成交
-> settlement、账户创建、充值和提现都由 Command WAL 驱动的确定性 Account +
-> Orderbook 状态机执行。详见
-> `docs/architecture/storage/unified-command-wal.md` 及物理合并与低速率 `p99` 诊断方案
-> `docs/architecture/storage/unified-wal-merge-and-lowrate-p99-diagnosis.md`。
-
-当前处于阶段 1 兼容迁移：`internal/account/durable` 仍提供 MemoryState、
-snapshot、compact balance projection 和 UnifiedTransactionManager，但独立
-Account WAL 只保留为回退兼容路径。生产统一模式的新账户原语不写 Account WAL。
+# Snapshot-Backed Unified Account State
 
 ## 目标
 
-P2 将资金冻结、释放和成交结算从同步 MySQL 路径移出，同时保留崩溃恢复能力：
+账户状态只保留一个权威写入顺序：
 
 ```text
 Gateway
-  -> durable account writer
-  -> account WAL fdatasync
-  -> MemoryStore apply
-  -> account WAL follower
-  -> batched MySQL projection
+  -> Unified Command WAL
+  -> deterministic Account + Orderbook state machine
+  -> periodic Account snapshot
+  -> compact balance projection to MySQL
 ```
 
-MySQL commit 不再定义 reservation 的线性化点。线性化点移动到 account
-single-writer 对内存状态的成功 apply；account WAL 在 apply 前已经 durable。
+撮合、下单预留、撤单释放、成交结算、建户、充值和提现全部进入同一
+Command WAL。运行时不再存在独立 Account WAL writer、Account WAL follower、
+projection cursor 或 Clearing consumer。
 
-## Account WAL（兼容回退）
+## Store 职责
 
-`internal/account/durable` 将账户 mutation 编码为有序 WAL record：
+`internal/account/durable` 当前名称保留用于兼容 import 路径，但职责已经收敛为：
 
-- EnsureAccount / EnsureAccounts
-- CreditDeposit
-- Reserve / ReserveBatch
-- ReleaseReservation / ReleaseReservations
-- SettleReservation / SettleTrades
-- Withdrawal settle/release
+- `MemoryStore`：确定性账户状态；
+- `UnifiedTransactionManager`：按 Command WAL index 串行推进；
+- Account snapshot：保存余额、reservation、settlement、operation 幂等状态；
+- Compact balance projection：每 `250ms` 批量 UPSERT 脏余额到 MySQL。
 
-多个并发调用先进入有界 writer queue，由单个 writer 合并为一个 WAL batch。
-`AppendBatch` 完成 `fdatasync` 后，writer 才按输入顺序修改 `MemoryStore`。
+Command WAL `fdatasync` 是账户状态变更的持久化点；`ApplyUnifiedMutations` 成功后，
+对应 WAL index 才允许继续推进。
 
-业务错误是确定性的，因此 WAL 同时记录失败 intent；恢复和 projection replay
-会得到相同的业务结果。基础设施错误不会 apply 到内存。
+## Bootstrap 与启动
 
-Unified 模式下上述 mutation 改由 `account.Mutation` JSON 载荷写入
-`command.Transaction.AccountEffects`。Gateway 通过
-`UnifiedMutationSubmitter` 提交到同一个 Sequencer；`durable.Store` 的
-UnifiedTransactionManager 只负责确定性内存应用和 command index 推进。
+`Open` 先加载最新 Account snapshot 及其 `.prev` fallback。为兼容旧安装，如果
+`data/account/wal` 仍存在，会执行一次只读迁移：
+
+1. 从 snapshot 水位之后重放 legacy Account WAL；
+2. 写出 snapshot version 2；
+3. 将旧目录改名为 `wal.migrated[.N]`；
+4. 后续启动不再打开运行时 Account WAL。
+
+Gateway recovery 完成后调用 `SealBootstrap`。此后所有账户写操作必须通过
+`UnifiedMutationSubmitter` 进入 Command WAL；直接调用 Store mutation 会返回
+`ErrUnifiedMutationRequired`。启动期预置账户或测试夹具在 seal 前仍可使用
+bootstrap mutation。
 
 ## Snapshot 与恢复
 
-`MemoryStore` 的热状态 snapshot 包含：
+Account snapshot 保存：
 
-- 余额；
-- 活跃 reservation；
-- settlement 和 operation 幂等状态；
-- 最近成交结算引用；
-- WAL index。
+```text
+MemoryState
+CommandIndex
+ChangeVersion
+LegacyWALIndex
+```
 
-ledger 不保存在内存热状态中，查询由 MySQL projection 提供，避免 8 小时运行中
-ledger 数组无限增长。
+`CommandIndex` 是唯一运行时恢复水位。分片快照器执行：
 
-统一模式启动顺序：
+1. `Sequencer.Barrier`；
+2. 写各 shard orderbook bundles；
+3. 捕获 Account MemoryState 和 Unified Command Index；
+4. 验证 Account index 不低于所有 bundle 的最小 index；
+5. 截断已被统一状态覆盖的 Command WAL。
 
-1. 加载最新 account snapshot 的 `.prev` fallback；
-2. 重放历史 Account WAL tail（如存在）；
-3. 加载 orderbook snapshots 并从唯一 Command WAL 补齐 Account + Orderbook；
-4. 生成 Account MemoryState 与 Unified Command Index 对齐的启动 checkpoint；
-5. 安装 UnifiedMutationSubmitter，之后才启动资金请求重试和 HTTP 写流量；
-6. compact projection 按脏余额异步 UPSERT MySQL。
+崩溃恢复只扫描 Command WAL：
 
-非统一回退路径仍按历史顺序打开 Account WAL、replay mutation、启动 projection
-follower。
-
-默认每 30 分钟生成 snapshot。snapshot 使用临时文件、`fsync`、原子 rename 和
-目录 `fsync` 发布。
+```text
+index <= Account snapshot CommandIndex
+  -> 只补 orderbook
+index > Account snapshot CommandIndex
+  -> 同时应用 Account 与对应 Orderbook
+```
 
 ## Projection
 
-projection follower 一次读取多条 WAL record，默认最多 32 条，然后通过
-`ApplyMutations` 在 MySQL 的单事务中按顺序应用：
+账户状态机成功变更余额后会标记 dirty balance。Projector 获取当前 Unified
+Command Index 与脏余额版本，在独立事务中批量 UPSERT，成功后仅确认该版本。
+更晚 index 产生的余额变化仍保持 dirty，不会因为较早 projection 完成而被误确认。
 
-```text
-WAL records
-  -> decode ordered mutations
-  -> MySQL transaction
-  -> apply each mutation in order
-  -> persist projection cursor
-```
-
-普通 mutation 在任何写操作前完成校验，因此不需要 savepoint。
-`SettleTrades` 可能部分应用后才遇到业务错误，因此单独使用 MySQL savepoint
-回滚整个 mutation。
-
-Unified 模式使用 compact balance projection：账户状态机按 Command WAL index
-应用后标记脏余额，projector 每 250ms 批量 UPSERT，不再逐条重放 Account WAL。
-
-## Backpressure
-
-projection lag 使用容量水位与可选快速拒绝：
-
-```text
-high watermark = 1024 WAL records
-low watermark  = 960 WAL records
-```
-
-达到高水位后，`Reserve` / `ReserveBatch` 默认等待 projection 回落到 high
-watermark 以下。开环 soak 可设置
-`EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD=true`，立即返回可重试 overload；
-replay 在本地按原序退避重试，避免把 Exchange UDS p99 拉到 deadline。完成类
-account mutation 不经过该水位检查，防止撮合后的解冻/结算被二次冻结。
-
-到 snapshot 时间点时，writer 捕获当前 account state，并设置一次性 snapshot
-barrier。新 mutation 等待 projection 追到 snapshot index，随后 cursor 持久化并
-截断已经覆盖的 account WAL。这样 account WAL 不会在整个 8 小时窗口内无界增长。
+Projection 不参与撮合准入，也不会反向阻塞 Command WAL。其失败只增加
+`crypto_exchange_account_projection_errors_total` 并在下一周期重试。
 
 ## 环境变量
 
 ```text
-EXCHANGE_ACCOUNT_DURABLE_ENABLED=true
-EXCHANGE_ACCOUNT_DURABLE_QUEUE_DEPTH=65536
-EXCHANGE_ACCOUNT_DURABLE_BATCH_SIZE=64
-EXCHANGE_ACCOUNT_DURABLE_BATCH_DELAY=250us
 EXCHANGE_ACCOUNT_SNAPSHOT_INTERVAL=30m
-EXCHANGE_ACCOUNT_PROJECTION_CURSOR_INTERVAL=1s
-EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE=32
-EXCHANGE_ACCOUNT_PROJECTION_MAX_LAG=1024
-EXCHANGE_ACCOUNT_PROJECTION_LOW_WATERMARK=960
-EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD=true
+EXCHANGE_ACCOUNT_HISTORY_LIMIT=131072
+EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL=250ms
 EXCHANGE_ACCOUNT_PROJECTION_DRAIN_TIMEOUT=30s
-EXCHANGE_ACCOUNT_SNAPSHOT_PROJECTION_TIMEOUT=30s
-EXCHANGE_ACCOUNT_WAL_APPEND_TIMEOUT=15s
 EXCHANGE_ACCOUNT_WAL_SEGMENT_BYTES=67108864
+```
+
+`EXCHANGE_ACCOUNT_WAL_SEGMENT_BYTES` 仅用于打开并迁移旧 Account WAL。
+
+已移除：
+
+```text
+EXCHANGE_ACCOUNT_DURABLE_ENABLED
+EXCHANGE_UNIFIED_COMMAND_WAL
+EXCHANGE_ACCOUNT_DURABLE_QUEUE_DEPTH
+EXCHANGE_ACCOUNT_DURABLE_BATCH_SIZE
+EXCHANGE_ACCOUNT_DURABLE_BATCH_DELAY
+EXCHANGE_ACCOUNT_PROJECTION_CURSOR_INTERVAL
+EXCHANGE_ACCOUNT_PROJECTION_BATCH_SIZE
+EXCHANGE_ACCOUNT_PROJECTION_MAX_LAG
+EXCHANGE_ACCOUNT_PROJECTION_LOW_WATERMARK
+EXCHANGE_ACCOUNT_PROJECTION_REJECT_OVERLOAD
+EXCHANGE_ACCOUNT_COMPACT_BALANCE_PROJECTION
+EXCHANGE_ACCOUNT_SNAPSHOT_PROJECTION_TIMEOUT
+EXCHANGE_ACCOUNT_WAL_APPEND_TIMEOUT
+EXCHANGE_ASYNC_ACCOUNT_CLEARING
+EXCHANGE_CLEARING_BATCH_SIZE
+EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS
 ```
 
 ## 监控指标
 
 ```text
-crypto_exchange_account_durable_index
+crypto_exchange_account_unified_command_index
 crypto_exchange_account_projection_index
 crypto_exchange_account_projection_lag
 crypto_exchange_account_snapshot_index
 crypto_exchange_account_projection_errors_total
-crypto_exchange_account_queue_depth
 ```
 
-告警：
-
-```text
-CryptoExchangeAccountProjectionLagHigh
-CryptoExchangeAccountProjectionErrors
-```
+`crypto_exchange_account_durable_index` 为兼容别名，当前与
+`account_unified_command_index` 相同。账户 queue、batch 系列指标已不再代表
+Account WAL writer，生产排障应以 Unified command index 和 projection lag 为准。
 
 ## 当前边界
 
-- 单进程仍只有一个 account writer；当前 soak 只有 1 个用户。
-- MySQL projection 容量是持续过载时的最终瓶颈。
-- 更进一步的吞吐需要按 `user_id` 分片 account writer，或将 MySQL 投影继续异步化。
-- account snapshot 和 projection cursor 必须与同一个 MySQL projection 数据库配套使用。
-- 阶段 2 将在崩溃恢复、Porcupine 和 8 小时 soak 验收通过后删除物理 Account
-  WAL、`EXCHANGE_UNIFIED_COMMAND_WAL=false` 分支及其 legacy projection follower。
-- **投影背压修复已完成**（详见 `docs/architecture/market-data/projection-backpressure-p99-diagnosis.md`）：
-  1. 只有 `Reserve` / `ReserveBatch` 准入路径执行 `waitProjectionLag`；解冻、结算和账户初始化直接持久化，不再二次冻结撮合后的完成路径；
-  2. projection 推进改为关闭-重建广播 channel，一次推进唤醒全部等待者；
-  3. projection 默认事务粒度从 128 降到 32，降低单次 MySQL 尾延迟；
-  4. lightweight 模式已移除，统一使用 sharded Router / Outbox / Clearing / Kafka / Snapshot 全链路持久化。
+- 单进程仍只有一个 Account gate；跨市场撮合并行，账户状态全局有序。
+- Compact projection 只维护余额热表，Account ledger 不通过该路径逐笔落 MySQL。
+- 需要分片账户状态时，下一步必须按 User 或 Account partition 重新切分 Command
+  WAL 和 settlement 边界。

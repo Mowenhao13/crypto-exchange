@@ -24,9 +24,17 @@
 - 统一模式下账户原语不推进独立 Account WAL index；
 - account-only infrastructure error 终止 Sequencer，domain error 只拒绝单笔事务。
 
-阶段 2（删除物理 Account WAL 与 legacy 开关）仍需在完整
-`go test -race ./...`、Porcupine 崩溃历史检查和统一 checkpoint 的 8 小时 soak
-通过后执行。
+阶段 2 已完成：
+
+- `internal/account/durable` 改为 snapshot-backed MemoryStore + compact balance
+  projection，不再创建或运行 Account WAL writer/follower；
+- 旧 Account WAL 只在启动时读取一次并归档为 `wal.migrated[.N]`；
+- `EXCHANGE_UNIFIED_COMMAND_WAL`、`EXCHANGE_ACCOUNT_DURABLE_ENABLED`、
+  projection cursor/backpressure、异步 Clearing consumer 和 legacy runtime
+  分支均已删除；
+- Outbox 固定为 Trade-only，Command WAL 是账户与撮合的唯一权威顺序。
+
+以下第二节保留分析时的历史现状，用于解释为什么必须迁移，不代表当前代码。
 
 ---
 

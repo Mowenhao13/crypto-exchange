@@ -331,41 +331,39 @@ topk(10, crypto_exchange_market_active_orders)
 - 本面板的 top 10 是这 256 个市场内部的 top 10，而不是对全部 12,056 个市场
   做精确 topk。
 
-### 10. Account Clearing Pressure
+### 10. Unified Account and Projection Pressure
 
 类型：Time series
 
 查询：
 
 ```promql
-rate(crypto_exchange_account_batches_total[1m])
-rate(crypto_exchange_account_commands_total[1m])
-crypto_exchange_account_queue_depth
-crypto_exchange_account_batch_max_records
-sum(rate(crypto_exchange_account_failed_batches_total[1m])) or vector(0)
+rate(crypto_exchange_sequencer_sequenced_total[1m])
+max(crypto_exchange_account_unified_command_index)
+max(crypto_exchange_account_projection_lag)
+max(crypto_exchange_account_snapshot_index)
+sum(rate(crypto_exchange_account_projection_errors_total[1m])) or vector(0)
 sum(rate(crypto_exchange_account_domain_errors_total[1m])) or vector(0)
 ```
 
 含义：
 
-- batches/s：账户单写器每秒提交的 MySQL 批事务数。
-- commands/s：这些批次每秒处理的账户命令数。
-- account queue：等待账户单写器处理的命令数。
-- max batch records：进程启动以来单批最多包含多少条账户命令。
-- failed batches/s：基础设施错误导致的批次失败速率，例如 MySQL、超时或连接故障。
-- business rejections/s：确定性业务拒绝速率，例如余额不足或账户规则拒绝。
+- unified commands/s：Sequencer 每秒完成排序的撮合与账户事务数。
+- unified command index：Account 状态机已提交的 Command WAL 水位。
+- projection lag：尚未反映到 MySQL 脏余额投影的统一命令 index 差。
+- account snapshot index：最近 Account snapshot 覆盖的统一命令水位。
+- projection errors/s：compact balance UPSERT 失败速率。
+- domain errors/s：余额不足、reservation 冲突等确定性业务拒绝。
 
 判读：
 
-- `commands/s / batches/s` 表示平均每批合并了多少条账户命令。
-- 平均批次过小说明并发不足或请求到达过于分散，MySQL commit 成本无法摊薄。
-- account queue 持续增长表示单写器吞吐不足。
-- failed batches 通常需要立即排查；domain errors 可能是数据模型或余额配置问题，
-  也可能是预期中的业务拒绝。
+- Unified command index 应持续前进。
+- Projection lag 持续增长表示 MySQL 脏余额 UPSERT 落后，但不阻塞撮合。
+- Projection error 增长需要立即检查 MySQL；domain error 需要结合余额模型判断。
 
 注意：
 
-- `max batch records` 是累计 high-water mark，不代表当前批次大小。
+- Compact projection 不写逐笔 ledger，余额热表与历史流水需分别检查。
 
 ### 11. NASDAQ Market Depth Coverage
 
@@ -515,29 +513,27 @@ max(crypto_exchange_wal_durable_index - crypto_exchange_wal_base_index) or vecto
 - 当前 lightweight 全市场模式关闭了逐市场 snapshot，因此 base index 可能长期不变，
   需要同时监控磁盘剩余空间。
 
-### 16. Account Batch Latency
+### 16. Unified Account Errors and Lag
 
 类型：Time series
 
 查询：
 
 ```promql
-1000 * crypto_exchange_account_batch_duration_seconds_total
-     / crypto_exchange_account_batches_total
-1000 * max(crypto_exchange_account_batch_max_duration_seconds) or vector(0)
+sum(rate(crypto_exchange_account_domain_errors_total[1m])) or vector(0)
+max(crypto_exchange_account_projection_lag) or vector(0)
 ```
 
 含义：
 
-- average batch latency：进程启动以来账户批事务的平均耗时，单位为毫秒。
-- maximum batch latency：进程启动以来单批事务的最大耗时。
+- domain errors/s：统一账户状态机返回的确定性业务拒绝。
+- projection lag：MySQL compact balance projection 尚未覆盖的命令水位。
 
 判读：
 
-- 平均延迟持续上升表示 MySQL 事务变慢或批次变大导致处理时间增加。
-- 平均值与批大小应联动观察。批次增大时平均延迟适度增加可能仍然更高效。
-- 最大延迟是 high-water mark，不会下降。判断当前长尾应结合 p95/p99 提交延迟。
-- 该指标覆盖整个账户 batch transaction，不只包含单条 SQL。
+- Domain error 突增通常来自余额、reservation 幂等或资金配置变化。
+- Projection lag 突增应先检查 MySQL commit 延迟和投影错误日志。
+- 该面板不参与 submission latency 的准入判断。
 
 ### 17. Process CPU, Threads and FDs
 

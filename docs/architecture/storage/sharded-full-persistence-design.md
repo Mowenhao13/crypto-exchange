@@ -187,12 +187,12 @@ data/outbox/
    - `TruncateConsumed()` 不再每次 flush 都调用 `os.ReadDir` 并逐个从磁盘重读 cursor 文件，而是直接取内存中所有已注册 cursor 与默认 cursor 的最小值，并按时间/条数节流（例如每 `1s` 或每前进 `4,096` 条记录才尝试截断旧 WAL segment）。
 3. **Outbox 写入批量化与过滤优化**：
    - `runOutboxConsumer`（共 $S$ 协程）从 `outboxQueue[s]` 批量攒取最多 `256` 条事件（或 `1 ms`）执行单次 `AppendBatch`，复用 WAL group commit，大幅降低 `fdatasync` 频率；
-   - **事件过滤边界**：
-     - `EventKindTrade`：必须落盘（Kafka 成交投递与异步清算共同依赖）；
-     - 终态 `EventKindOrderState`（`Filled/Canceled/Expired/Rejected`）：当 `EXCHANGE_ASYNC_ACCOUNT_CLEARING=true` 时必须落盘（供 `clearing.Consumer` 释放终态残余冻结）；
-     - 非终态 `EventKindOrderState`（`Accepted` / `PartiallyFilled`）：Kafka Dispatcher 会直接忽略，`clearing.Consumer` 在 `privateData == nil` 或同步余额推送下也不做资金变更。可在 `OutboxOptions` 中提供 `PersistNonTerminalOrderStates bool`（默认对有需要时开启，高吞吐回放可关闭，能直接削减 **50% ~ 80%** 的 Outbox WAL 写入量！）。
-   - **同步清算与默认 Cursor 协调**：
-     - 当 `EXCHANGE_ASYNC_ACCOUNT_CLEARING=false`（当前默认在 Gateway 同步调用 `Reserve/Release/SettleTrades`）且启用 Kafka Dispatcher 时，如果不再启动冗余的 `clearing.Consumer` 重复回放，应开启 `DispatcherOptions.AckSourceThrough = true`（代码已有该字段，见 [dispatcher.go](file:///home/halllo-max/.codex/worktrees/multi-symbol-nasdaq/crypto-exchange/source/backend-final/internal/messaging/kafka/dispatcher.go#L30)），确保默认游标同步推进、Outbox WAL 段能正常被 `TruncateConsumed()` 回收。
+   - **事件过滤边界**：Unified WAL 模式下 Outbox 只持久化 `EventKindTrade`。
+     所有终态 `OrderState` 和账户余额变化已由 Command WAL 状态机完成，不再需要
+     Clearing consumer 回放。
+   - **Cursor 协调**：Kafka Dispatcher 使用
+     `DispatcherOptions.AckSourceThrough=true`，确保默认游标同步推进、Outbox WAL
+     段能正常被 `TruncateConsumed()` 回收。
 
 ### 4.3 分片 Kafka Dispatcher（替代 12,056 个 Dispatcher）
 
@@ -263,7 +263,10 @@ data/outbox/
    - 统一入口 `openExchangeRuntime(orderIDs, accounts, tradePublisher, privateData)` 始终接入分片 Outbox、Kafka Dispatcher 与分片 Bundle Snapshot；
    - 若外部环境变量仍传入已废弃的 `EXCHANGE_LIGHTWEIGHT_MARKETS=true`，启动时打印明确的 `WARN` 提示已统一迁移至分片完整持久化模式（或报错提示移除）。
 2. **部署与脚本清理**：
-   - `deploy/soak/soak.env.example`、`deploy/soak/install.sh`：移除 `EXCHANGE_LIGHTWEIGHT_MARKETS` 与 `EXCHANGE_LIGHTWEIGHT_EVENT_QUEUE`，新增 `EXCHANGE_PERSISTENCE_SHARDS=32` 与 `EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS=false`。
+   - `deploy/soak/soak.env.example`、`deploy/soak/install.sh`：移除
+     `EXCHANGE_LIGHTWEIGHT_MARKETS`、`EXCHANGE_LIGHTWEIGHT_EVENT_QUEUE` 和
+     `EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS`，新增
+     `EXCHANGE_PERSISTENCE_SHARDS=32`。
 3. **监控补充**：
    - 新增 Grafana 面板/指标：
      - `crypto_exchange_outbox_backlog_records`（按 shard 聚合总未消费记录）

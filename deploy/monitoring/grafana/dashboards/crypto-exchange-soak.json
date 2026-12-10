@@ -307,8 +307,8 @@
         },
         {
           "editorMode": "code",
-          "expr": "crypto_exchange_account_queue_depth",
-          "legendFormat": "account queue",
+          "expr": "max(crypto_exchange_account_projection_lag)",
+          "legendFormat": "account projection lag",
           "range": true,
           "refId": "G"
         }
@@ -602,36 +602,36 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "rate(crypto_exchange_account_batches_total[1m])",
-          "legendFormat": "batches/s",
+          "expr": "rate(crypto_exchange_sequencer_sequenced_total[1m])",
+          "legendFormat": "unified commands/s",
           "range": true,
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "rate(crypto_exchange_account_commands_total[1m])",
-          "legendFormat": "commands/s",
+          "expr": "max(crypto_exchange_account_unified_command_index)",
+          "legendFormat": "unified command index",
           "range": true,
           "refId": "B"
         },
         {
           "editorMode": "code",
-          "expr": "crypto_exchange_account_queue_depth",
-          "legendFormat": "account queue",
+          "expr": "max(crypto_exchange_account_projection_lag)",
+          "legendFormat": "projection lag",
           "range": true,
           "refId": "C"
         },
         {
           "editorMode": "code",
-          "expr": "crypto_exchange_account_batch_max_records",
-          "legendFormat": "max batch records",
+          "expr": "max(crypto_exchange_account_snapshot_index)",
+          "legendFormat": "account snapshot index",
           "range": true,
           "refId": "D"
         },
         {
           "editorMode": "code",
-          "expr": "sum(rate(crypto_exchange_account_failed_batches_total[1m])) or vector(0)",
-          "legendFormat": "failed batches/s",
+          "expr": "sum(rate(crypto_exchange_account_projection_errors_total[1m])) or vector(0)",
+          "legendFormat": "projection errors/s",
           "range": true,
           "refId": "E"
         },
@@ -643,7 +643,7 @@
           "refId": "F"
         }
       ],
-      "title": "Account Clearing Pressure",
+      "title": "Unified Account and Projection Pressure",
       "type": "timeseries"
     },
     {
@@ -1012,20 +1012,20 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "1000 * crypto_exchange_account_batch_duration_seconds_total / crypto_exchange_account_batches_total",
-          "legendFormat": "average batch latency",
+          "expr": "sum(rate(crypto_exchange_account_domain_errors_total[1m])) or vector(0)",
+          "legendFormat": "domain errors/s",
           "range": true,
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "1000 * max(crypto_exchange_account_batch_max_duration_seconds) or vector(0)",
-          "legendFormat": "maximum batch latency",
+          "expr": "max(crypto_exchange_account_projection_lag) or vector(0)",
+          "legendFormat": "projection lag",
           "range": true,
           "refId": "B"
         }
       ],
-      "title": "Account Batch Latency",
+      "title": "Unified Account Errors and Lag",
       "type": "timeseries"
     },
     {
@@ -1321,8 +1321,8 @@
         },
         {
           "editorMode": "code",
-          "expr": "crypto_exchange_account_queue_depth",
-          "legendFormat": "account queue",
+          "expr": "max(crypto_exchange_account_projection_lag)",
+          "legendFormat": "account projection lag",
           "range": true,
           "refId": "E"
         }
@@ -1389,8 +1389,8 @@
         },
         {
           "editorMode": "code",
-          "expr": "sum(rate(crypto_exchange_account_failed_batches_total[1m])) or vector(0)",
-          "legendFormat": "account failed batches/s",
+          "expr": "sum(rate(crypto_exchange_account_projection_errors_total[1m])) or vector(0)",
+          "legendFormat": "account projection errors/s",
           "range": true,
           "refId": "E"
         },
@@ -1545,21 +1545,21 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_durable_index)",
-          "legendFormat": "durable operation index",
+          "legendFormat": "unified command index",
           "range": true,
           "refId": "A"
         },
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_index)",
-          "legendFormat": "MySQL projection index",
+          "legendFormat": "compact projection index",
           "range": true,
           "refId": "B"
         },
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag)",
-          "legendFormat": "projection lag records",
+          "legendFormat": "projection lag commands",
           "range": true,
           "refId": "C"
         },
@@ -1578,7 +1578,7 @@
           "refId": "E"
         }
       ],
-      "title": "P2 Account WAL, Snapshot and Projection",
+      "title": "Unified Account Snapshot and Projection",
       "type": "timeseries"
     },
     {

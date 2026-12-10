@@ -2,20 +2,20 @@
 
 ## 当前实现状态
 
-截至 2026-12-11，阶段 1 兼容迁移已完成：
+截至 2026-12-11，阶段 2 物理合并已完成：
 
 - `EnsureAccount` / `EnsureAccounts` / `CreditDeposit` /
   `ReserveWithdrawal` / `SettleWithdrawal` / `ReleaseWithdrawal` 均以
   account-only transaction 写入 Command WAL；
 - account-only transaction 与撮合 transaction 共用唯一单调递增 WAL index；
 - 启动恢复按同一 WAL 顺序先应用资金原语、再应用依赖这些资金的撮合命令；
-- 启动完成后生成一次对齐 Account snapshot，使历史 Account WAL 水位与
-  Command WAL 水位显式绑定；
+- 启动完成后生成一次对齐 Account snapshot；
 - 资金重试协程只在 Unified Account submitter 安装完成后启动。
 
-为支持滚动迁移，本阶段暂时保留独立 Account WAL 文件与
-`EXCHANGE_UNIFIED_COMMAND_WAL` 开关作为兼容回退。完成全链路崩溃恢复和
-Porcupine 验证后，阶段 2 再删除物理 Account WAL 与回退分支。
+独立 Account WAL writer、WAL follower、projection cursor、
+`EXCHANGE_UNIFIED_COMMAND_WAL` 和 `EXCHANGE_ACCOUNT_DURABLE_ENABLED` 已删除。
+旧安装中的 `data/account/wal` 只在启动时执行一次只读迁移，随后改名为
+`wal.migrated[.N]`。
 
 ## 目标
 
@@ -94,8 +94,8 @@ Account snapshot 增加 `CommandIndex`：
 
 ```text
 Account MemoryState
-  + account WAL index
-  + unified command index
+  + unified CommandIndex
+  + ChangeVersion
 ```
 
 分片快照器捕获顺序：
@@ -117,44 +117,37 @@ orderbook snapshot index <= account snapshot command index
 这允许 account snapshot 比各 market snapshot 更新，同时保证不会重复应用
 reservation 或 settlement。
 
-启动时若检测到历史 Account WAL，统一恢复完成后的对齐 snapshot 会把当前
-MemoryState、历史 Account WAL tail 和 Unified Command Index 一起固化。后续
-重启以该 snapshot 为基线，只扫描唯一 Command WAL。
+启动时若检测到历史 Account WAL，先将其 tail 迁入 snapshot version 2，再以
+Unified Command Index 为基线恢复唯一 Command WAL。
 
 ## Clearing
 
-Unified 模式仍消费 outbox，但不重复执行账户结算：
+Outbox 仅保存成交事件，用于 Kafka / ClickHouse 历史流水：
 
 ```text
 matching state machine: authoritative Account settlement
-outbox router -> Clearing consumer: cursor/ACK only
 outbox router -> Kafka -> ClickHouse: trade history
 ```
 
-`SkipAccountEffects=true` 防止 Clearing 重复扣减余额或释放 reservation。
+运行时不再启动独立 Clearing consumer，也不持久化终态 OrderState 事件。
 
 ## 配置
 
-```text
-EXCHANGE_UNIFIED_COMMAND_WAL=true
-EXCHANGE_ACCOUNT_DURABLE_ENABLED=true
-EXCHANGE_ACCOUNT_COMPACT_BALANCE_PROJECTION=true
-```
+Unified 模式没有关闭开关。账户快照和余额投影配置见
+`docs/architecture/storage/account-durable-memory.md`。
 
-上述开关当前用于兼容迁移；生产 soak 必须保持 `true`。
-
-`EXCHANGE_SHADOW_SNAPSHOT=true` 与 unified 模式不兼容；启动会直接拒绝。
+`EXCHANGE_SHADOW_SNAPSHOT=true` 已退役；启动会直接拒绝。
 
 ## 监控
 
-新增：
+核心指标：
 
 ```text
 crypto_exchange_account_unified_command_index
 ```
 
-原有 Account WAL 指标在兼容阶段仍可采集，但 unified 模式下的账户原语不会
-再推进 `crypto_exchange_account_durable_index`。持续吞吐应对照：
+`crypto_exchange_account_durable_index` 保留为兼容别名，值等于 Unified
+Command Index。持续吞吐应对照：
 
 ```text
 crypto_exchange_wal_durable_index
@@ -162,6 +155,5 @@ crypto_exchange_account_unified_command_index
 crypto_exchange_outbox_backlog_records
 ```
 
-Command WAL、Unified Account index 与 Outbox 应持续前进；Account durable
-index 保持历史水位是预期行为。若 unified index 停滞，优先检查 Account
-mutation 域错误或 snapshot/WAL base 对齐。
+Command WAL、Unified Account index 与 Outbox 应持续前进。若 unified index
+停滞，优先检查 Account mutation 域错误或 snapshot/WAL base 对齐。
