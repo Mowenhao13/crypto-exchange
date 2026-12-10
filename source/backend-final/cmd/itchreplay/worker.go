@@ -57,6 +57,13 @@ type replayWorker struct {
 	liveRefs     []uint64
 	evictAt      int
 	marketCounts map[string]int
+
+	messageBuf  []itchreplay.Message
+	planner     *batchPlanner
+	encodeBuf   []byte
+	payloads    [][]byte
+	payloadCuts []int
+	resultBuf   []ingest.AppendResult
 }
 
 func newReplayWorker(
@@ -89,9 +96,13 @@ func newReplayWorker(
 	} else {
 		queue = make(chan replayJob, queueSize)
 	}
-	orderCapacity := min(cfg.maxOutstandingPerWorker*2, 256)
+	orderCapacity := min(cfg.maxOutstandingPerWorker*2, 4_096)
 	if orderCapacity < 1 {
 		orderCapacity = 1
+	}
+	commandCapacity := cfg.maxBatchCommands
+	if commandCapacity < 1 {
+		commandCapacity = 1
 	}
 	return &replayWorker{
 		id:             id,
@@ -104,7 +115,13 @@ func newReplayWorker(
 		orderIDs:       orderIDs,
 		cpu:            cpu,
 		orders:         make(map[uint64]liveOrder, orderCapacity),
+		liveRefs:       make([]uint64, 0, orderCapacity),
 		marketCounts:   make(map[string]int),
+		messageBuf:     make([]itchreplay.Message, 0, cfg.batchSize),
+		encodeBuf:      make([]byte, 0, commandCapacity*96),
+		payloads:       make([][]byte, 0, commandCapacity),
+		payloadCuts:    make([]int, 0, commandCapacity+1),
+		resultBuf:      make([]ingest.AppendResult, 0, commandCapacity),
 	}, nil
 }
 
@@ -197,7 +214,13 @@ func (w *replayWorker) processBatch(
 	if first.reset {
 		return first.done, nil
 	}
-	messages := make([]itchreplay.Message, 0, min(w.cfg.batchSize, 64))
+	if cap(w.messageBuf) < w.cfg.batchSize {
+		w.messageBuf = make([]itchreplay.Message, 0, w.cfg.batchSize)
+	}
+	messages := w.messageBuf[:0]
+	defer func() {
+		w.messageBuf = messages[:0]
+	}()
 	messages = append(messages, first.message)
 	var resetDone chan error
 	deadline := time.Now().Add(w.cfg.batchDelay)
@@ -597,7 +620,14 @@ func (w *replayWorker) removeOrder(ref uint64) {
 }
 
 func (w *replayWorker) compactLiveRefs() {
-	if len(w.liveRefs) <= w.cfg.maxOutstandingPerWorker*4 {
+	// Keep the append-only reference index proportional to the current live
+	// set. The previous fixed 4x cap allowed high-churn partitions to retain
+	// hundreds of thousands of dead refs before compacting.
+	limit := len(w.orders)*2 + 1_024
+	if limit < 4_096 {
+		limit = 4_096
+	}
+	if len(w.liveRefs) <= limit {
 		return
 	}
 	active := w.liveRefs[:0]

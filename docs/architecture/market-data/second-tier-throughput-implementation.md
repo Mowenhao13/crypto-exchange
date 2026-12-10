@@ -64,6 +64,9 @@ compact 模式下不再逐 mutation 写 MySQL `account_reservations` 和
 - 错误日志改为前 20 条必打 + 分类限频。
 - Batch planner 改为 overlay + worker 基础状态懒读取，初始化从
   `O(live_orders)` 降为 `O(batch)`。
+- Worker 复用 planner、message、command encode、UDS request 和 batch response
+  buffer；空 response item 不再逐条分配。
+- `liveRefs` 按当前 live order 集合压缩，避免高频撤单长期保留大量已删除引用。
 - ITCH 消息/相关/跳过计数改为每 4096 条批量刷新，不再逐消息写 OTel。
 - 新增 `cmd/itchsplit` 与 `-prepartition-dir`：
 
@@ -90,6 +93,17 @@ single ITCH file
 
 prepartition + `max-batch-commands=1024` 的短测在 90 秒时达到
 `96.9K cmd/s`，2 分钟平均受起步 ramp 影响为 `83.9K cmd/s`。
+
+Replay 热路径优化后的干净测试：
+
+```text
+2m: 12,283,062 commands, 102.4K cmd/s, p99 2.19s
+5m: 25,871,833 commands, 86.2K cmd/s, p99 2.74s
+```
+
+Replay `alloc_space` 从约 `33.20 GB / 25.48M commands` 降至约
+`137.63 MB / 12.28M commands`。短窗口已经达到 `100K+`，但持续运行仍受
+Exchange 侧 Account/Command WAL 同步和 Clearing 追赶能力限制。
 
 ### 最终干净 5 分钟运行
 

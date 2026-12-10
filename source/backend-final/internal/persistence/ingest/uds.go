@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -188,8 +189,9 @@ func (s *Server) appendBatch(ctx context.Context, payloads [][]byte) ([]AppendRe
 type Client struct {
 	Path string
 
-	mu   sync.Mutex
-	conn net.Conn
+	mu       sync.Mutex
+	conn     net.Conn
+	writeBuf []byte
 }
 
 func (c *Client) Append(ctx context.Context, payload []byte) (uint64, error) {
@@ -248,6 +250,17 @@ func (c *Client) AppendBatch(
 	ctx context.Context,
 	payloads [][]byte,
 ) ([]AppendResult, error) {
+	return c.AppendBatchInto(ctx, payloads, nil)
+}
+
+// AppendBatchInto is the allocation-conscious form of AppendBatch. The caller
+// may pass a reusable results buffer; the returned slice aliases that buffer
+// until the next call on this client.
+func (c *Client) AppendBatchInto(
+	ctx context.Context,
+	payloads [][]byte,
+	resultsBuf []AppendResult,
+) ([]AppendResult, error) {
 	if c.Path == "" {
 		return nil, fmt.Errorf("ingest: socket path must not be empty")
 	}
@@ -256,13 +269,6 @@ func (c *Client) AppendBatch(
 	}
 	if len(payloads) > maxBatchItems {
 		return nil, fmt.Errorf("%w: too many batch items", ErrInvalidFrame)
-	}
-	payload, err := encodeBatchPayload(payloads)
-	if err != nil {
-		return nil, err
-	}
-	if len(payload) > maxPayloadSize {
-		return nil, fmt.Errorf("%w: batch payload too large", ErrInvalidFrame)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -290,15 +296,20 @@ func (c *Client) AppendBatch(
 		c.closeLocked()
 		return nil, fmt.Errorf("ingest: clear deadline: %w", err)
 	}
-	if err := writeBatchRequestContext(
-		c.conn,
+	var err error
+	c.writeBuf, err = appendBatchRequestV3(
+		c.writeBuf[:0],
 		payloads,
 		contextRemainingTimeout(ctx),
-	); err != nil {
+	)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeFull(c.conn, c.writeBuf); err != nil {
 		c.closeLocked()
 		return nil, err
 	}
-	results, err := readBatchResponse(c.conn)
+	results, err := readBatchResponseInto(c.conn, resultsBuf)
 	if err != nil {
 		c.closeLocked()
 		return nil, err
@@ -349,14 +360,57 @@ func writeBatchRequestContext(
 	payloads [][]byte,
 	timeout time.Duration,
 ) error {
-	if len(payloads) == 0 || len(payloads) > maxBatchItems {
-		return fmt.Errorf("%w: invalid batch item count", ErrInvalidFrame)
-	}
-	payload, err := encodeBatchPayloadV3(payloads, timeout)
+	frame, err := appendBatchRequestV3(nil, payloads, timeout)
 	if err != nil {
 		return err
 	}
-	return writeRequestVersion(w, requestVersionV3, payload)
+	return writeFull(w, frame)
+}
+
+func appendBatchRequestV3(
+	dst []byte,
+	payloads [][]byte,
+	timeout time.Duration,
+) ([]byte, error) {
+	if len(payloads) == 0 || len(payloads) > maxBatchItems {
+		return dst, fmt.Errorf("%w: invalid batch item count", ErrInvalidFrame)
+	}
+	payloadSize := 8
+	for i := range payloads {
+		if len(payloads[i]) > maxPayloadSize {
+			return dst, fmt.Errorf("%w: batch item too large", ErrInvalidFrame)
+		}
+		payloadSize += 4 + len(payloads[i])
+	}
+	if payloadSize > maxPayloadSize {
+		return dst, fmt.Errorf("%w: batch payload too large", ErrInvalidFrame)
+	}
+	timeoutMillis := uint32(0)
+	if timeout > 0 {
+		timeoutMillis = uint32((timeout + time.Millisecond - 1) / time.Millisecond)
+	}
+
+	start := len(dst)
+	dst = slices.Grow(dst, int(requestHeaderSize)+payloadSize)
+	dst = dst[:start+int(requestHeaderSize)+payloadSize]
+	frame := dst[start:]
+	header := frame[:requestHeaderSize]
+	payload := frame[requestHeaderSize:]
+	binary.LittleEndian.PutUint32(payload[:4], uint32(len(payloads)))
+	binary.LittleEndian.PutUint32(payload[4:8], timeoutMillis)
+	offset := 8
+	for i := range payloads {
+		binary.LittleEndian.PutUint32(payload[offset:offset+4], uint32(len(payloads[i])))
+		offset += 4
+		copy(payload[offset:], payloads[i])
+		offset += len(payloads[i])
+	}
+	binary.LittleEndian.PutUint32(header[0:4], requestMagic)
+	binary.LittleEndian.PutUint16(header[4:6], requestVersionV3)
+	binary.LittleEndian.PutUint16(header[6:8], requestHeaderSize)
+	binary.LittleEndian.PutUint32(header[8:12], uint32(payloadSize))
+	binary.LittleEndian.PutUint32(header[12:16], crc32.ChecksumIEEE(payload))
+	return dst, nil
 }
 
 func writeRequestVersion(w io.Writer, version uint16, payload []byte) error {
@@ -587,6 +641,10 @@ func writeBatchResponse(w io.Writer, results []AppendResult, appendErr error) er
 }
 
 func readBatchResponse(r io.Reader) ([]AppendResult, error) {
+	return readBatchResponseInto(r, nil)
+}
+
+func readBatchResponseInto(r io.Reader, dst []AppendResult) ([]AppendResult, error) {
 	var header [9]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return nil, fmt.Errorf("ingest: read batch response header: %w", err)
@@ -599,16 +657,21 @@ func readBatchResponse(r io.Reader) ([]AppendResult, error) {
 	if count > maxBatchItems || messageSize > maxPayloadSize {
 		return nil, fmt.Errorf("%w: invalid batch response size", ErrInvalidFrame)
 	}
-	message := make([]byte, messageSize)
-	if _, err := io.ReadFull(r, message); err != nil {
-		return nil, fmt.Errorf("ingest: read batch response message: %w", err)
-	}
 	if messageSize > 0 {
+		message := make([]byte, messageSize)
+		if _, err := io.ReadFull(r, message); err != nil {
+			return nil, fmt.Errorf("ingest: read batch response message: %w", err)
+		}
 		return nil, fmt.Errorf("%w: %s", ErrRemote, string(message))
 	}
-	results := make([]AppendResult, count)
+	results := dst
+	if cap(results) < count {
+		results = make([]AppendResult, count)
+	} else {
+		results = results[:count]
+	}
+	var itemHeader [13]byte
 	for i := 0; i < count; i++ {
-		var itemHeader [13]byte
 		if _, err := io.ReadFull(r, itemHeader[:]); err != nil {
 			return nil, fmt.Errorf("ingest: read batch item header: %w", err)
 		}
@@ -621,13 +684,18 @@ func readBatchResponse(r io.Reader) ([]AppendResult, error) {
 		if itemSize < 0 || itemSize > maxPayloadSize {
 			return nil, fmt.Errorf("%w: invalid batch item message size", ErrInvalidFrame)
 		}
-		itemMessage := make([]byte, itemSize)
-		if _, err := io.ReadFull(r, itemMessage); err != nil {
-			return nil, fmt.Errorf("ingest: read batch item message: %w", err)
-		}
 		results[i] = AppendResult{Index: index}
 		if status == 1 {
+			itemMessage := make([]byte, itemSize)
+			if _, err := io.ReadFull(r, itemMessage); err != nil {
+				return nil, fmt.Errorf("ingest: read batch item message: %w", err)
+			}
 			results[i].Err = fmt.Errorf("%w: %s", ErrRemote, string(itemMessage))
+		} else if itemSize > 0 {
+			itemMessage := make([]byte, itemSize)
+			if _, err := io.ReadFull(r, itemMessage); err != nil {
+				return nil, fmt.Errorf("ingest: read batch item message: %w", err)
+			}
 		}
 	}
 	return results, nil

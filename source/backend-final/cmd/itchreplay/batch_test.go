@@ -258,3 +258,95 @@ func TestBatchPlannerBoundsGlobalEvictionCommands(t *testing.T) {
 		t.Fatal("new order bypassed bounded eviction limit")
 	}
 }
+
+func TestBatchPlannerResetClearsReusableOverlay(t *testing.T) {
+	worker, err := newReplayWorker(0, config{
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.addOrder(1, liveOrder{
+		exchangeID: engine.OrderID(1),
+		userID:     7,
+		market:     "AAPL-USDT",
+		price:      1_000_000,
+		remaining:  10,
+		bid:        true,
+		stock:      "AAPL",
+	})
+	planner := newBatchPlanner(worker)
+	planner.planAdd(itchreplay.Message{
+		Type:        itchreplay.MessageAddNoMPID,
+		StockLocate: 1,
+		Stock:       "AAPL",
+		OrderRef:    2,
+		Side:        'B',
+		Shares:      10,
+		Price:       1_000_000,
+	})
+	if len(planner.commands) == 0 || len(planner.actions) == 0 {
+		t.Fatal("planner did not record pending state")
+	}
+
+	planner.reset()
+	if len(planner.overlay) != 0 ||
+		len(planner.pendingRefs) != 0 ||
+		len(planner.pendingRefSet) != 0 ||
+		len(planner.marketDelta) != 0 ||
+		len(planner.marketEvictAt) != 0 ||
+		len(planner.commands) != 0 ||
+		len(planner.actions) != 0 {
+		t.Fatalf("planner retained stale state after reset: %+v", planner)
+	}
+	if planner.live != len(worker.orders) {
+		t.Fatalf("planned live=%d want=%d", planner.live, len(worker.orders))
+	}
+	if _, ok := planner.lookup(2); ok {
+		t.Fatal("pending order leaked into reset planner")
+	}
+	if _, ok := planner.lookup(1); !ok {
+		t.Fatal("worker order disappeared after planner reset")
+	}
+}
+
+func TestCompactLiveRefsDropsDeadReferences(t *testing.T) {
+	worker, err := newReplayWorker(0, config{
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.liveRefs = make([]uint64, 4_097)
+	for i := range worker.liveRefs {
+		worker.liveRefs[i] = uint64(i + 1)
+	}
+	worker.compactLiveRefs()
+	if len(worker.liveRefs) != 0 {
+		t.Fatalf("liveRefs=%d want=0", len(worker.liveRefs))
+	}
+}

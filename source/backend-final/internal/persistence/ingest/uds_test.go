@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -13,6 +14,29 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 )
+
+func TestReadBatchResponseDoesNotAllocatePerSuccessfulItem(t *testing.T) {
+	const count = 1_024
+	results := make([]AppendResult, count)
+	for i := range results {
+		results[i].Index = uint64(i + 1)
+	}
+	var encoded bytes.Buffer
+	if err := writeBatchResponse(&encoded, results, nil); err != nil {
+		t.Fatal(err)
+	}
+	frame := append([]byte(nil), encoded.Bytes()...)
+	var readErr error
+	allocations := testing.AllocsPerRun(20, func() {
+		_, readErr = readBatchResponse(bytes.NewReader(frame))
+	})
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if allocations > 8 {
+		t.Fatalf("readBatchResponse allocated %.1f objects for %d successful results", allocations, count)
+	}
+}
 
 type orderedBatchAppender struct {
 	mu       sync.Mutex

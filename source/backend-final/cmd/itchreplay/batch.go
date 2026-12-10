@@ -56,15 +56,33 @@ type batchPlanner struct {
 }
 
 func newBatchPlanner(worker *replayWorker) *batchPlanner {
+	commandCapacity := min(worker.cfg.maxBatchCommands, 1_024)
+	if commandCapacity < 1 {
+		commandCapacity = 1
+	}
 	planner := &batchPlanner{
 		worker:        worker,
-		overlay:       make(map[uint64]pendingOrder),
+		overlay:       make(map[uint64]pendingOrder, commandCapacity),
 		pendingRefSet: make(map[uint64]struct{}),
 		live:          len(worker.orders),
 		marketDelta:   make(map[string]int, min(len(worker.marketCounts), 32)),
 		marketEvictAt: make(map[string]int),
+		commands:      make([]command.Command, 0, commandCapacity),
+		actions:       make([]batchAction, 0, commandCapacity),
 	}
 	return planner
+}
+
+func (p *batchPlanner) reset() {
+	clear(p.overlay)
+	p.pendingRefs = p.pendingRefs[:0]
+	clear(p.pendingRefSet)
+	p.evictAt = 0
+	p.live = len(p.worker.orders)
+	clear(p.marketDelta)
+	clear(p.marketEvictAt)
+	p.commands = p.commands[:0]
+	p.actions = p.actions[:0]
 }
 
 func (p *batchPlanner) lookup(ref uint64) (liveOrder, bool) {
@@ -395,13 +413,19 @@ func (w *replayWorker) handleBatch(
 	if len(messages) == 0 {
 		return nil
 	}
-	planner := newBatchPlanner(w)
+	planner := w.planner
+	if planner == nil {
+		planner = newBatchPlanner(w)
+		w.planner = planner
+	} else {
+		planner.reset()
+	}
 	for i := range messages {
 		if len(planner.commands) >= w.cfg.maxBatchCommands-2 {
 			if err := w.flushPlanner(ctx, planner); err != nil {
 				return err
 			}
-			planner = newBatchPlanner(w)
+			planner.reset()
 		}
 		message := messages[i]
 		switch message.Type {
@@ -462,18 +486,30 @@ func (w *replayWorker) submitBatchWithOptions(
 	if len(commands) == 0 {
 		return []ingest.AppendResult{}, nil
 	}
-	payloads := make([][]byte, len(commands))
+	w.payloads = w.payloads[:0]
+	w.payloadCuts = w.payloadCuts[:0]
+	w.encodeBuf = w.encodeBuf[:0]
 	for i := range commands {
 		if commands[i].Timestamp == 0 {
 			commands[i].Timestamp = time.Now().UnixNano()
 		}
-		payload, err := command.Encode(commands[i])
+		start := len(w.encodeBuf)
+		var err error
+		w.encodeBuf, err = command.AppendEncode(w.encodeBuf, commands[i])
 		if err != nil {
 			w.state.skipped.Add(1)
 			return nil, err
 		}
-		payloads[i] = payload
+		w.payloadCuts = append(w.payloadCuts, start)
 	}
+	w.payloadCuts = append(w.payloadCuts, len(w.encodeBuf))
+	for i := 0; i < len(commands); i++ {
+		w.payloads = append(
+			w.payloads,
+			w.encodeBuf[w.payloadCuts[i]:w.payloadCuts[i+1]],
+		)
+	}
+	payloads := w.payloads
 	started := time.Now()
 	retry := 0
 	for {
@@ -549,7 +585,7 @@ func (w *replayWorker) submitBatchAttempt(
 	started := time.Now()
 	requestCtx, cancel := context.WithTimeout(ctx, w.cfg.requestTimeout)
 	defer cancel()
-	results, err := w.client.AppendBatch(requestCtx, payloads)
+	results, err := w.client.AppendBatchInto(requestCtx, payloads, w.resultBuf[:0])
 	elapsed := time.Since(started)
 	w.state.attempts.Add(uint64(commands))
 	if w.metrics != nil {
@@ -568,6 +604,7 @@ func (w *replayWorker) submitBatchAttempt(
 		w.recordError(err, itchreplay.Message{})
 		return nil, err
 	}
+	w.resultBuf = results[:0]
 	if resultsOverloaded(results) {
 		return nil, errReplayOverload
 	}
