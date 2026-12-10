@@ -1,6 +1,6 @@
 # NASDAQ 多标的 Grafana Dashboard 面板说明
 
-本文说明 `Crypto Exchange Soak` dashboard 中 30 个数据面板的指标含义、
+本文说明 `Crypto Exchange Soak` dashboard 中 34 个数据面板的指标含义、
 查询口径和判读方法。Dashboard 源文件为：
 
 ```text
@@ -774,6 +774,27 @@ Kafka trade 发布速率和活跃 shard 数。正常稳态下 backlog 与 cursor
 展示最近一次 shard snapshot 的耗时、已捕获最小 WAL index 和 account projection
 lag。snapshot 时长应显著低于快照周期；WAL index 应随命令推进；account projection
 在快速拒绝模式下可短时高于 1024，但不应伴随 failed account batches。
+
+### 31. Replay Control Row
+
+将控制入口与业务指标分组。Dashboard 顶部的 `Replay Control`、`Start Replay`、
+`Stop Replay` 链接打开本地 replay control 服务。
+
+### 32. Replay Controller
+
+展示 `crypto-exchange-replayctl` 的 Prometheus target 状态。点击面板可打开控制
+页面。`DOWN` 表示 Prometheus 无法访问控制服务。
+
+### 33. Replay Runtime Units
+
+展示 `crypto-exchange-itchreplay.service` 和
+`crypto-exchange-itch-observer.service` 的 active 状态，数据来自
+`crypto_exchange_replay_control_unit_active`。
+
+### 34. Replay Actions
+
+提供打开控制页、启动完整 replay、停止 replay 的快捷链接。启动动作会先归档旧
+Exchange state，避免在既有订单簿上从头重放。
 
 ## 快速诊断顺序
 

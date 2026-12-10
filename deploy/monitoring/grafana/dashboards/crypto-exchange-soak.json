@@ -6,7 +6,44 @@
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
   "id": null,
-  "links": [],
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Replay Control",
+      "tooltip": "Open replay status and controls",
+      "type": "link",
+      "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Start Replay",
+      "tooltip": "Rotate state and start one full NASDAQ ITCH replay",
+      "type": "link",
+      "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/start"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Stop Replay",
+      "tooltip": "Stop replay and observer services",
+      "type": "link",
+      "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/stop"
+    }
+  ],
   "panels": [
     {
       "datasource": {
@@ -1744,6 +1781,191 @@
       ],
       "title": "Sharded Snapshot and Projection Watermarks",
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 83
+      },
+      "id": 31,
+      "panels": [],
+      "title": "Replay Control",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "targetBlank": true,
+              "title": "Open Replay Control",
+              "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/"
+            }
+          ],
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "text": "DOWN"
+                },
+                "1": {
+                  "color": "green",
+                  "text": "UP"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 84
+      },
+      "id": 32,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "up{job=\"crypto-exchange-replayctl\"}",
+          "instant": true,
+          "legendFormat": "controller",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Replay Controller",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "text": "STOPPED"
+                },
+                "1": {
+                  "color": "green",
+                  "text": "RUNNING"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 84
+      },
+      "id": 33,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "crypto_exchange_replay_control_unit_active{unit=~\"crypto-exchange-itch.*\"}",
+          "instant": true,
+          "legendFormat": "{{unit}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Replay Runtime Units",
+      "type": "stat"
+    },
+    {
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 84
+      },
+      "id": 34,
+      "options": {
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "[Open control](http://halllo-max-studio.tailb3fb0f.ts.net:39092/)\n\n[Start full replay](http://halllo-max-studio.tailb3fb0f.ts.net:39092/start)\n\n[Stop replay](http://halllo-max-studio.tailb3fb0f.ts.net:39092/stop)",
+        "mode": "markdown"
+      },
+      "pluginVersion": "11.6.0",
+      "title": "Replay Actions",
+      "type": "text"
     }
   ],
   "refresh": "30s",

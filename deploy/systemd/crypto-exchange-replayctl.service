@@ -1,0 +1,25 @@
+[Unit]
+Description=NASDAQ replay control HTTP service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+Environment=REPLAYCTL_ADDR=0.0.0.0:39092
+Environment=REPLAYCTL_STATE_ROOT=/var/lib/crypto-exchange/nasdaq-multisymbol-soak
+Environment=REPLAYCTL_START_SCRIPT=/usr/local/libexec/crypto-exchange-replay-safe-start
+Environment=REPLAYCTL_STOP_SCRIPT=/usr/local/libexec/crypto-exchange-replay-stop
+ExecStart=/usr/local/bin/crypto-exchange-replayctl
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+IPAddressAllow=127.0.0.0/8 100.64.0.0/10
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

@@ -13,6 +13,7 @@ docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md
 docs/architecture/market-data/projection-backpressure-p99-diagnosis.md
 docs/architecture/storage/sharded-full-persistence-design.md
 docs/architecture/market-data/sharded-soak-8h-diagnosis-and-speedup.md
+docs/architecture/storage/unified-wal-merge-and-lowrate-p99-diagnosis.md
 ```
 
 ## Quick Facts
@@ -24,6 +25,7 @@ docs/architecture/market-data/sharded-soak-8h-diagnosis-and-speedup.md
 | Market list | `/var/lib/crypto-exchange/nasdaq-multisymbol-soak/markets.list` |
 | Exchange metrics | `http://127.0.0.1:39090/metrics` |
 | Replay metrics | `http://127.0.0.1:39091/metrics` |
+| Replay control | `http://halllo-max-studio.tailb3fb0f.ts.net:39092/` |
 | Prometheus | `http://127.0.0.1:9090` |
 | Grafana | `http://127.0.0.1:3001` |
 | Dashboard | `http://127.0.0.1:3001/d/crypto-exchange-soak` |
@@ -79,7 +81,7 @@ http://127.0.0.1:3001/d/crypto-exchange-soak
 
 默认首页是 Kafka dashboard，因此应使用上面的 direct URL，而不是只打开 Grafana 根地址。
 
-检查 Prometheus 是否成功抓取两个业务目标：
+检查 Prometheus 是否成功抓取 Exchange、replay 和 replayctl：
 
 ```bash
 curl -fsSG http://127.0.0.1:9090/api/v1/query \
@@ -91,6 +93,7 @@ curl -fsSG http://127.0.0.1:9090/api/v1/query \
 ```text
 crypto-exchange       1
 crypto-exchange-soak  1
+crypto-exchange-replayctl 1
 ```
 
 ## Start NASDAQ Replay
@@ -130,6 +133,37 @@ systemctl is-active \
   crypto-exchange-itch-observer.service \
   crypto-exchange-monitoring.service
 ```
+
+## Run Replay From Grafana
+
+`Crypto Exchange Soak` dashboard 顶部提供：
+
+```text
+Replay Control
+Start Replay
+Stop Replay
+```
+
+控制服务：
+
+```text
+http://halllo-max-studio.tailb3fb0f.ts.net:39092/
+systemd: crypto-exchange-replayctl.service
+source: cmd/replayctl
+```
+
+启动操作不会直接在旧订单簿上重放，而是执行：
+
+1. 停止 observer 和 replay；
+2. 停止 Exchange；
+3. 将旧 `nasdaq-multisymbol-soak/exchange` 归档；
+4. 创建空 Exchange state；
+5. 启动 Exchange 并等待 `39090/readyz`；
+6. 启动一轮完整 ITCH replay 并等待 `39091/readyz`；
+7. 启动 observer。
+
+默认保留最近 3 个 Exchange 归档。控制服务只接受 POST 确认操作，并限制在本机
+与 Tailscale `100.64.0.0/10` 网段访问。
 
 ## Current Replay Run
 
