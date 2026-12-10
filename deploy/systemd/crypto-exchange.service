@@ -22,6 +22,7 @@ RestartSec=5s
 TimeoutStopSec=30s
 KillSignal=SIGTERM
 LimitNOFILE=200000
+MemorySwapMax=0
 NoNewPrivileges=true
 PrivateTmp=true
 
