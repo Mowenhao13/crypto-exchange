@@ -54,6 +54,7 @@ upsert_env EXCHANGE_ACCOUNT_BATCH_SIZE "512"
 upsert_env EXCHANGE_ACCOUNT_BATCH_DELAY "250us"
 upsert_env EXCHANGE_ACCOUNT_BATCH_TIMEOUT "30s"
 upsert_env EXCHANGE_ACCOUNT_DURABLE_ENABLED "true"
+upsert_env EXCHANGE_UNIFIED_COMMAND_WAL "true"
 upsert_env EXCHANGE_ACCOUNT_DURABLE_QUEUE_DEPTH "131072"
 upsert_env EXCHANGE_ACCOUNT_DURABLE_BATCH_SIZE "2048"
 upsert_env EXCHANGE_ACCOUNT_DURABLE_BATCH_DELAY "2ms"
@@ -91,6 +92,8 @@ upsert_env EXCHANGE_SEQUENCER_MAX_IN_FLIGHT "131072"
 upsert_env EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH "16"
 upsert_env EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE "true"
 upsert_env EXCHANGE_ORDER_POOL_CAPACITY "0"
+upsert_env GOGC "200"
+upsert_env GOMEMLIMIT "4GiB"
 sed -i '/^EXCHANGE_LIGHTWEIGHT_MARKETS=/d' /etc/crypto-exchange/soak.env
 sed -i '/^EXCHANGE_LIGHTWEIGHT_EVENT_QUEUE=/d' /etc/crypto-exchange/soak.env
 sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
@@ -103,6 +106,7 @@ sed -i '/^EXCHANGE_SOAK_BYPASS_ACCOUNTS=/d' /etc/crypto-exchange/soak.env
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchmarkets ./cmd/itchmarkets
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchpartitions ./cmd/itchpartitions
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchsplit ./cmd/itchsplit
+  go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-replayctl ./cmd/replayctl
 )
 
 if [[ ! -s "$ITCH_STATE_ROOT/markets.list" ]]; then
@@ -129,11 +133,14 @@ fi
 chown -R crypto-exchange:crypto-exchange "$ITCH_PREPARTITIONED"
 
 install -m 0755 "$ROOT/deploy/soak/observe.sh" /usr/local/libexec/crypto-exchange-soak-observe
+install -m 0755 "$ROOT/deploy/soak/replay-safe-start.sh" /usr/local/libexec/crypto-exchange-replay-safe-start
+install -m 0755 "$ROOT/deploy/soak/replay-stop.sh" /usr/local/libexec/crypto-exchange-replay-stop
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange.service" "$SYSTEMD_ROOT/crypto-exchange.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-soakload.service" "$SYSTEMD_ROOT/crypto-exchange-soakload.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-soak-observer.service" "$SYSTEMD_ROOT/crypto-exchange-soak-observer.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-itchreplay.service" "$SYSTEMD_ROOT/crypto-exchange-itchreplay.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-itch-observer.service" "$SYSTEMD_ROOT/crypto-exchange-itch-observer.service"
+install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-replayctl.service" "$SYSTEMD_ROOT/crypto-exchange-replayctl.service"
 
 install -d "$MONITORING_ROOT/prometheus/rules"
 install -d "$MONITORING_ROOT/grafana/dashboards"
@@ -147,6 +154,8 @@ systemctl enable crypto-exchange.service
 systemctl disable --now crypto-exchange-soakload.service crypto-exchange-soak-observer.service 2>/dev/null || true
 systemctl enable crypto-exchange-itchreplay.service
 systemctl enable crypto-exchange-itch-observer.service
+systemctl enable crypto-exchange-replayctl.service
+systemctl restart crypto-exchange-replayctl.service
 systemctl restart crypto-exchange-monitoring.service
 
 echo "installed crypto-exchange observability and soak units"
