@@ -143,7 +143,6 @@ func main() {
 
 	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go retryFundingRequests(appCtx, fundingService)
 	var consumers sync.WaitGroup
 	consumers.Add(1)
 	go func() {
@@ -162,7 +161,17 @@ func main() {
 		}()
 	}
 
-	go httpapi.StartServer(users, accounts, authService, fundingService, publisher)
+	accountSequencerReady := make(chan struct{})
+	go httpapi.StartServer(
+		users,
+		accounts,
+		authService,
+		fundingService,
+		accountSequencerReady,
+		publisher,
+	)
+	<-accountSequencerReady
+	go retryFundingRequests(appCtx, fundingService)
 	time.Sleep(1 * time.Second)
 
 	c := simulator.NewClient()

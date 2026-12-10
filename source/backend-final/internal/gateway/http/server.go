@@ -127,6 +127,7 @@ func StartServer(
 	accounts *account.Service,
 	authService *auth.Service,
 	fundingService *funding.Service,
+	accountSequencerReady chan<- struct{},
 	publishers ...kafka.EventPublisher,
 ) {
 	telemetry, err := observability.Setup(context.Background(), observability.Config{
@@ -175,6 +176,9 @@ func StartServer(
 	}
 	if fundingService != nil {
 		ex.setFundingService(fundingService)
+	}
+	if accountSequencerReady != nil {
+		accountSequencerReady <- struct{}{}
 	}
 
 	ex.registerUser("829e924fdf021ba3dbbc4225edfece9aca04b929d6e75613329ca6f1d31c0bb4", 8)
