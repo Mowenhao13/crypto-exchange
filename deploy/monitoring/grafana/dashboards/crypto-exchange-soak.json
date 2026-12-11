@@ -322,7 +322,7 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag)",
-          "legendFormat": "account projection lag",
+          "legendFormat": "projection watermark gap (cmd idx)",
           "range": true,
           "refId": "G"
         }
@@ -594,8 +594,59 @@
         "uid": "prometheus"
       },
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "G"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 7,
@@ -631,7 +682,7 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag)",
-          "legendFormat": "projection lag",
+          "legendFormat": "projection watermark gap (cmd idx)",
           "range": true,
           "refId": "C"
         },
@@ -659,13 +710,14 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
-          "legendFormat": "projection lag seconds",
+          "legendFormat": "projection lag (s)",
           "range": true,
           "refId": "G"
         }
       ],
       "title": "Unified Account and Projection Pressure",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Mixed units are shown together: commands/s, command indexes, command-index watermark gap, and seconds. The projection gap is not a record count."
     },
     {
       "datasource": {
@@ -1031,9 +1083,46 @@
       "fieldConfig": {
         "defaults": {
           "min": 0,
-          "unit": "ms"
+          "unit": "short"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 7,
@@ -1062,20 +1151,21 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag) or vector(0)",
-          "legendFormat": "projection lag commands",
+          "legendFormat": "projection watermark gap (cmd idx)",
           "range": true,
           "refId": "B"
         },
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
-          "legendFormat": "projection lag seconds",
+          "legendFormat": "projection lag (s)",
           "range": true,
           "refId": "C"
         }
       ],
       "title": "Unified Account Errors and Lag",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Domain errors are a rate; projection watermark gap is unifiedIndex - projectedIndex in command-index positions, not pending balance records; projection lag seconds is the age of the oldest unprojected command. The 100ms projection cycle makes the index gap naturally sawtooth. Use lag seconds and projection errors for health decisions."
     },
     {
       "datasource": {
@@ -1321,7 +1411,20 @@
           "min": 0,
           "unit": "short"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 6,
@@ -1371,20 +1474,21 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag)",
-          "legendFormat": "account projection lag commands",
+          "legendFormat": "projection watermark gap (cmd idx)",
           "range": true,
           "refId": "E"
         },
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag_seconds)",
-          "legendFormat": "projection lag seconds",
+          "legendFormat": "projection lag (s)",
           "range": true,
           "refId": "F"
         }
       ],
       "title": "Queue Saturation and Backpressure",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Queue depths use elements; projection watermark gap uses command-index positions; projection lag seconds uses seconds. A nonzero command-index gap can be normal with a 100ms projection cycle."
     },
     {
       "datasource": {
@@ -1576,7 +1680,32 @@
           },
           "unit": "short"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -1615,7 +1744,7 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag)",
-          "legendFormat": "projection lag commands",
+          "legendFormat": "projection watermark gap (cmd idx)",
           "range": true,
           "refId": "C"
         },
@@ -1636,13 +1765,14 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
-          "legendFormat": "projection lag seconds",
+          "legendFormat": "projection lag (s)",
           "range": true,
           "refId": "F"
         }
       ],
       "title": "Unified Account Snapshot and Projection",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Command indexes and the projection watermark gap are index positions, not record counts. Projection errors are a rate. Projection lag seconds is the operational age signal."
     },
     {
       "datasource": {
@@ -1798,7 +1928,32 @@
           },
           "unit": "short"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -1837,20 +1992,21 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag) or vector(0)",
-          "legendFormat": "account projection lag commands",
+          "legendFormat": "projection watermark gap (cmd idx)",
           "range": true,
           "refId": "C"
         },
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
-          "legendFormat": "account projection lag seconds",
+          "legendFormat": "projection lag (s)",
           "range": true,
           "refId": "D"
         }
       ],
       "title": "Sharded Snapshot and Projection Watermarks",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Snapshot duration and projection age use seconds; WAL indexes and projection watermark gap use command-index positions."
     },
     {
       "collapsed": false,

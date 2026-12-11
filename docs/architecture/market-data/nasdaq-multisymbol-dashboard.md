@@ -362,7 +362,7 @@ sum(rate(crypto_exchange_account_domain_errors_total[1m])) or vector(0)
 
 - unified commands/s：Sequencer 每秒完成排序的撮合与账户事务数。
 - unified command index：Account 状态机已提交的 Command WAL 水位。
-- projection lag：尚未反映到 MySQL 脏余额投影的统一命令 index 差，用于确认积压规模。
+- projection watermark gap (cmd idx)：unified command index 与成功 projection 的 command index 水位差；它是 command-index 差，不是 dirty balance 记录数。
 - projection lag seconds：最老未投影命令的年龄；Prometheus 告警以该时间指标为准。
 - account snapshot index：最近 Account snapshot 覆盖的统一命令水位。
 - projection errors/s：compact balance UPSERT 失败速率。
@@ -548,7 +548,7 @@ max(crypto_exchange_account_projection_lag_seconds) or vector(0)
 含义：
 
 - domain errors/s：统一账户状态机返回的确定性业务拒绝。
-- projection lag：MySQL compact balance projection 尚未覆盖的命令水位。
+- projection watermark gap (cmd idx)：MySQL compact balance projection 尚未覆盖的 command-index 水位差，不是记录数。
 - projection lag seconds：积压持续时长；超过 1 秒并持续 30 秒触发 warning。
 
 判读：

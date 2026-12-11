@@ -54,7 +54,31 @@ crypto.exchange.itch.commands
 - `topk(n, metric)`：每次采样只显示当前排名最高的 n 条序列，排名变化会导致图例变化。
 - 计数器总量是进程生命周期累计值；进程重启后会从 0 重新开始。
 
-### 1.3 两个容易混淆的概念
+### 1.3 projection watermark gap 的单位和抖动
+
+面板中的 `projection watermark gap (cmd idx)` 对应：
+
+```text
+crypto_exchange_account_projection_lag
+= unifiedIndex - projectedIndex
+```
+
+它的单位是 **command-index positions**，不是 pending account operations、dirty balance 记录数，
+也不是 MySQL 待写入行数。命令索引会持续前进，而 projectedIndex 只在本轮 compact
+projection 成功后推进，所以面板会出现自然锯齿。
+
+当前 projection 周期是 100ms。在 350K commands/s 下，单周期约产生 35K 的
+command-index gap；因此 `40K-100K` 的短时峰值不一定异常。应优先看
+`projection lag (s)`：
+
+- `projection lag (s) < 1s` 且 `projection errors/s = 0`：通常正常；
+- `projection lag (s)` 连续 30 秒大于 1s：projection/MySQL 可能落后；
+- gap 持续单调增长，同时 lag seconds 上升：说明投影水位没有追上，而不是单纯的采样锯齿。
+
+尖峰通常来自 100ms projection 周期、MySQL commit 延迟、dirty balance 批量大小、
+GC/调度停顿以及 15s Prometheus 采样与 projection 周期不同步。
+
+### 1.4 两个容易混淆的概念
 
 **Submission latency p99** 是稳定性预警指标，不是“订单错误的证明”。它反映
 完整提交链路的排队和完成时间。
@@ -229,7 +253,7 @@ max(crypto_exchange_account_projection_lag)
 | ingress queue | 等待 admission 的 command 数 | 应快速回落 |
 | ordering queue | 等待 WAL durability 的 batch 数 | 持续增长表示 WAL 慢于排序 |
 | ITCH replay queue | replay worker 等待处理的消息数 | 高负载下可暂存；持续增长表示下游反压 |
-| account projection lag | 尚未投影到 compact balance 的命令数 | 应短时可回落；持续增长表示投影落后 |
+| account projection watermark gap (cmd idx) | unifiedIndex - projectedIndex 的 command-index 差；不是记录数 | 短时波动正常；持续增长需结合 lag seconds |
 
 `total active orders` 与 `ITCH live orders` 的长期偏差需要排查：
 可能的来源包括 replay skipped 消息、订单被 eviction、cancel 失败、输入源不完整
@@ -361,7 +385,7 @@ max(crypto_exchange_account_projection_lag_seconds) or vector(0)
 | --- | --- | --- |
 | unified commands/s | 获得全局顺序的账户命令速率 | 应与 throughput commands/s 接近 |
 | unified command index | 账户统一状态机最新命令 index | 应单调增长 |
-| projection lag | 投影尚未覆盖的命令数 | 绝对积压规模 |
+| projection watermark gap (cmd idx) | 投影 watermark 的命令索引差，不是记录数 | 只能看规模趋势，不能单独判定故障 |
 | account snapshot index | snapshot 已覆盖的账户 index | 不应长期落后 unified index |
 | projection errors/s | MySQL compact balance projection 错误 | 任意持续增长都应处理 |
 | business rejections/s | 账户确定性业务拒绝 | 突增可能是余额或 replay 映射问题 |
@@ -521,7 +545,7 @@ max(crypto_exchange_account_projection_lag_seconds) or vector(0)
 | 图例 | 含义 | 判读 |
 | --- | --- | --- |
 | domain errors/s | 账户业务拒绝速率 | 突增说明余额、reservation 或输入映射问题 |
-| projection lag commands | compact projection 未覆盖命令数 | 看积压规模 |
+| projection watermark gap (cmd idx) | compact projection 的命令索引 watermark 差 | 不是 dirty balance/未写入记录数 |
 | projection lag seconds | 最老未投影命令年龄 | 超过 1s 持续 30s 应告警 |
 
 domain error 不一定是代码缺陷，可能是余额不足、重复操作或外部数据不一致；
@@ -632,7 +656,7 @@ max(crypto_exchange_account_projection_lag_seconds)
 | ingress queue | 等待 admission | 请求到达速率过高 |
 | ordering queue | 等待 WAL durability | WAL/fsync 慢 |
 | ITCH replay queue | 等待 worker 的 ITCH 消息 | replay 消费/提交能力不足 |
-| projection lag commands | 未投影命令总量 | MySQL/compact projection 落后 |
+| projection watermark gap (cmd idx) | 命令索引 watermark 差 | 短时锯齿正常；持续增长才表示落后 |
 | projection lag seconds | 最老积压年龄 | projection 等待时间长 |
 
 健康运行应让这些队列围绕低水位波动，并在 replay 停止后回落到 0。
@@ -772,7 +796,7 @@ max(crypto_exchange_account_projection_lag_seconds) or vector(0)
 
 - `snapshot duration s`：最近一次 shard snapshot 耗时。
 - `snapshot WAL index`：snapshot 捕获的 WAL index 水位。
-- `projection lag commands`：账户投影未覆盖命令行数。
+- `projection watermark gap (cmd idx)`：账户投影的命令索引 watermark 差，不是未写入记录数。
 - `projection lag seconds`：最老未投影命令的年龄。
 
 判读：
