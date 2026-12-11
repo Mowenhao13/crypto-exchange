@@ -21,7 +21,7 @@ install -d -m 0755 /usr/local/bin /usr/local/libexec
 install -d -m 0755 "$MONITORING_ROOT/prometheus/rules" "$MONITORING_ROOT/grafana/dashboards" \
   "$MONITORING_ROOT/grafana/provisioning/datasources" \
   "$MONITORING_ROOT/grafana/provisioning/dashboards"
-install -d -m 0755 /etc/grafana
+install -d -m 0755 /etc/grafana /etc/prometheus/rules
 install -d -o root -g root -m 0755 "$DATA_ROOT" "$DATA_ROOT/logs" "$DATA_ROOT/monitoring"
 install -d -o crypto-exchange -g crypto-exchange -m 0750 \
   "$DATA_ROOT/monitoring/prometheus" \
@@ -31,6 +31,7 @@ install -d -o crypto-exchange -g crypto-exchange -m 0750 \
 
 install -m 0644 "$ROOT/deploy/monitoring/prometheus/prometheus.yml" "$MONITORING_ROOT/prometheus/prometheus.yml"
 install -m 0644 "$ROOT/deploy/monitoring/prometheus/rules/crypto-exchange.yml" "$MONITORING_ROOT/prometheus/rules/crypto-exchange.yml"
+install -m 0644 "$ROOT/deploy/monitoring/prometheus/rules/crypto-exchange.yml" /etc/prometheus/rules/crypto-exchange.yml
 install -m 0644 "$ROOT/deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json" "$MONITORING_ROOT/grafana/dashboards/crypto-exchange-soak.json"
 install -m 0644 "$ROOT/deploy/monitoring/grafana/grafana.ini" /etc/grafana/grafana.ini
 install -m 0644 "$ROOT/deploy/monitoring/grafana/provisioning/datasources/prometheus.yml" "$MONITORING_ROOT/grafana/provisioning/datasources/prometheus.yml"
