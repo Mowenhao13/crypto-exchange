@@ -701,9 +701,11 @@ func appendBatchResponse(dst []byte, results []AppendResult, appendErr error) []
 	copy(frame[offset:], message)
 	offset += len(message)
 	for i := range results {
+		status := byte(0)
 		if results[i].Err != nil {
-			frame[offset] = 1
+			status = 1
 		}
+		frame[offset] = status
 		binary.LittleEndian.PutUint64(frame[offset+1:offset+9], results[i].Index)
 		itemMessage := ""
 		if results[i].Err != nil {

@@ -43,6 +43,42 @@ type orderedBatchAppender struct {
 	payloads [][]byte
 }
 
+type bufferedBatchAppender struct{}
+
+func (a *bufferedBatchAppender) Append(ctx context.Context, payload []byte) (uint64, error) {
+	results, err := a.AppendBatch(ctx, [][]byte{payload})
+	if err != nil {
+		return 0, err
+	}
+	return results[0].Index, results[0].Err
+}
+
+func (a *bufferedBatchAppender) AppendBatch(
+	ctx context.Context,
+	payloads [][]byte,
+) ([]AppendResult, error) {
+	return a.AppendBatchInto(ctx, payloads, nil)
+}
+
+func (a *bufferedBatchAppender) AppendBatchInto(
+	_ context.Context,
+	payloads [][]byte,
+	results []AppendResult,
+) ([]AppendResult, error) {
+	if cap(results) < len(payloads) {
+		results = make([]AppendResult, len(payloads))
+	} else {
+		results = results[:len(payloads)]
+	}
+	for i := range results {
+		results[i] = AppendResult{Index: uint64(i + 1)}
+		if (i+len(payloads))%7 == 0 {
+			results[i].Err = fmt.Errorf("item %d rejected with a variable-length message", i)
+		}
+	}
+	return results, nil
+}
+
 type deadlineBatchAppender struct {
 	deadlines chan time.Time
 }
@@ -138,6 +174,47 @@ func TestUnixSocketOrderedBatchPreservesPayloadOrder(t *testing.T) {
 	}
 	if err := <-serveDone; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUnixSocketReusesBatchRequestAndResponseBuffers(t *testing.T) {
+	socketPath := filepath.Join(t.TempDir(), "ingest.sock")
+	server, err := NewServer(socketPath, &bufferedBatchAppender{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve() }()
+	defer func() {
+		if err := server.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-serveDone; err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	client := &Client{Path: socketPath}
+	defer client.Close()
+	var results []AppendResult
+	for iteration := 0; iteration < 200; iteration++ {
+		count := 1 + (iteration*37)%257
+		payloads := make([][]byte, count)
+		for i := range payloads {
+			payloads[i] = []byte("payload")
+		}
+		results, err = client.AppendBatchInto(context.Background(), payloads, results)
+		if err != nil {
+			t.Fatalf("iteration %d count %d: %v", iteration, count, err)
+		}
+		if len(results) != count {
+			t.Fatalf("iteration %d results=%d want=%d", iteration, len(results), count)
+		}
+		for i := range results {
+			if results[i].Index != uint64(i+1) {
+				t.Fatalf("iteration %d result[%d] index=%d want=%d", iteration, i, results[i].Index, i+1)
+			}
+		}
 	}
 }
 
