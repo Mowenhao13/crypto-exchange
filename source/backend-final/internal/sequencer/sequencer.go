@@ -159,7 +159,7 @@ type BatchResult struct {
 
 type shardedCommandState struct {
 	prepared   bool
-	done       bool
+	done       atomic.Bool
 	completion applyMatchCompletion
 }
 
@@ -960,7 +960,7 @@ func (s *Sequencer) applySharded(
 		}
 		states[i].prepared = true
 		if command.IsAccountOnlyTransaction(batch[i].transaction) {
-			states[i].done = true
+			states[i].done.Store(true)
 			continue
 		}
 		addMarketPosition(i)
@@ -1008,9 +1008,9 @@ func (s *Sequencer) applySharded(
 					err:             matchErr,
 				}
 			}
-			states[i].done = true
+			states[i].done.Store(true)
 		}
-		for !states[i].done {
+		for !states[i].done.Load() {
 			<-doneCh
 		}
 		completion := states[i].completion
@@ -1061,7 +1061,7 @@ func (s *Sequencer) applyShardedBatch(
 			states[i].prepared = true
 			preparedCount = i + 1
 			if command.IsAccountOnlyTransaction(txs[i]) {
-				states[i].done = true
+				states[i].done.Store(true)
 			}
 			continue
 		}
@@ -1100,7 +1100,7 @@ func (s *Sequencer) applyShardedBatch(
 	}
 	if preparedCount > 0 {
 		for i := 0; i < preparedCount; i++ {
-			for !states[i].done {
+			for !states[i].done.Load() {
 				<-doneCh
 			}
 			completion := states[i].completion

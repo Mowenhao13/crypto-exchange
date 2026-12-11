@@ -53,7 +53,7 @@ func (w *marketApplyWorker) run() {
 					position: position,
 					err:      fmt.Errorf("sequencer: no market worker for %q", request.transaction.Command.Market),
 				}
-				task.states[position].done = true
+				task.states[position].done.Store(true)
 				continue
 			}
 			outcome, err := market.executeMatch(&applyRequest{
@@ -68,7 +68,7 @@ func (w *marketApplyWorker) run() {
 				orderStateKnown: outcome.orderStateKnown,
 				err:             err,
 			}
-			task.states[position].done = true
+			task.states[position].done.Store(true)
 		}
 		task.done <- struct{}{}
 	}
