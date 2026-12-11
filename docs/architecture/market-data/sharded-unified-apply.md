@@ -74,3 +74,55 @@ plateau is therefore around **200K-210K run-average commands/s**. Reaching
 
 These are separate correctness-sensitive changes; the current phase is the
 safe, testable step that removes matching from the global account lock.
+
+
+## Stage 1 Follow-up: WAL/Apply Pipeline and Batch I/O
+
+The sequencer now commits WAL batches and applies them in separate goroutines:
+
+- `runWAL` encodes/fsyncs the next WAL batch while `runApplyCoordinator` applies
+  the previous committed batch;
+- `committed` is bounded to four outstanding batches;
+- market match work is dispatched once per worker per batch, workers write
+  disjoint state positions, and one WaitGroup wait replaces per-command
+  channel traffic;
+- UDS submissions use one batch completion object and one wait per UDS batch,
+  rather than one response channel per command;
+- replay `max-inflight-commands` is 16384 and batch delay is 1ms in the high-rate
+  soak profile.
+
+Current A/B measurements for a 350K target, 16 apply shards, one user:
+
+| Replay batch | Actual commands/s | Run-average commands/s | RSS | CPU | Batch p99 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2048/2048 | 301.5K | 304.5K | 2.32 GiB | 5.06 cores | ~198 ms |
+| 3072/3072 | 306.8K | 306.8K | 2.47 GiB | 5.25 cores | ~243 ms |
+| 4096/4096 | 304.3K | 306.5K | 2.48 GiB | 5.23 cores | ~244 ms |
+
+The measured current ceiling is therefore about **300K-310K run-average**
+with one user and the existing 16 prepartitioned ITCH lanes. The next supply
+increase requires true per-partition in-flight batch pipelining; simply raising
+the in-flight counter is not sufficient because each partition currently waits
+for its UDS response.
+
+## Account Batch A/B
+
+The optional `EXCHANGE_SEQUENCER_ACCOUNT_BATCH` path batches reservation
+mutations and uses a numeric `order:<uint64>` reservation index. The numeric
+index is safe to keep enabled and has a scalar fallback for arbitrary string IDs.
+
+The batch account path was A/B tested but is **disabled by default**:
+
+```text
+EXCHANGE_SEQUENCER_ACCOUNT_BATCH=false
+```
+
+With the 512-command profile, enabling batch Prepare/Finalize reduced throughput
+to roughly 224K, because holding the account memory lock across a large batch
+increased pipeline stalls. The scalar staged path remains the safe default;
+the batch APIs and tests are retained for the next account-store iteration.
+
+The user-count comparison is intentionally deferred while the environment
+remains `EXCHANGE_SOAK_USER_COUNT=1`. Once multiuser account sharding is
+enabled, the required comparison points are 64 and 256 users, preferably at a
+multiple of the 16 available CPUs.

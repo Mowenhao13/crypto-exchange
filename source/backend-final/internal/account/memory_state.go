@@ -2,6 +2,7 @@ package account
 
 import (
 	"fmt"
+	"strconv"
 )
 
 const (
@@ -60,7 +61,7 @@ func (s *MemoryStore) ExportState() MemoryState {
 	state := MemoryState{
 		Version:          memoryStateVersion,
 		Accounts:         make([]BalanceSnapshot, 0, len(s.accounts)),
-		Reservations:     make([]ReservationSnapshot, 0, len(s.reservations)),
+		Reservations:     make([]ReservationSnapshot, 0, len(s.reservations)+len(s.orderReservations)),
 		Settlements:      make([]SettlementSnapshot, 0, len(s.settlements)),
 		TradeSettlements: make([]TradeSettlement, 0, len(s.tradeSettlements)),
 		Operations:       make([]AccountOperationSnapshot, 0, len(s.operations)),
@@ -73,6 +74,15 @@ func (s *MemoryStore) ExportState() MemoryState {
 	for reservationID, reservation := range s.reservations {
 		state.Reservations = append(state.Reservations, ReservationSnapshot{
 			ReservationID: reservationID,
+			UserID:        reservation.userID,
+			Currency:      reservation.currency,
+			Amount:        reservation.amount,
+			Remaining:     reservation.remaining,
+		})
+	}
+	for orderID, reservation := range s.orderReservations {
+		state.Reservations = append(state.Reservations, ReservationSnapshot{
+			ReservationID: "order:" + strconv.FormatUint(orderID, 10),
 			UserID:        reservation.userID,
 			Currency:      reservation.currency,
 			Amount:        reservation.amount,
@@ -138,12 +148,18 @@ func (s *MemoryStore) RestoreState(state MemoryState) error {
 		accounts[accountKey{userID: snapshot.UserID, currency: snapshot.Currency}] = balance
 	}
 	reservations := make(map[string]reservationState, len(state.Reservations))
+	orderReservations := make(map[uint64]reservationState, len(state.Reservations))
 	for _, snapshot := range state.Reservations {
-		reservations[snapshot.ReservationID] = reservationState{
+		reservation := reservationState{
 			userID:    snapshot.UserID,
 			currency:  snapshot.Currency,
 			amount:    snapshot.Amount,
 			remaining: snapshot.Remaining,
+		}
+		if orderID, ok := parseOrderReservationID(snapshot.ReservationID); ok {
+			orderReservations[orderID] = reservation
+		} else {
+			reservations[snapshot.ReservationID] = reservation
 		}
 	}
 	settlements := make(map[settlementKey]settlementState, len(state.Settlements))
@@ -174,6 +190,7 @@ func (s *MemoryStore) RestoreState(state MemoryState) error {
 
 	s.accounts = accounts
 	s.reservations = reservations
+	s.orderReservations = orderReservations
 	s.settlements = settlements
 	s.tradeSettlements = tradeSettlements
 	s.operations = operations

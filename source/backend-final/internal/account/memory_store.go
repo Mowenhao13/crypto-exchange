@@ -2,8 +2,11 @@ package account
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,19 +49,20 @@ type accountOperationState struct {
 
 // MemoryStore is the deterministic baseline used by unit tests and local demos.
 type MemoryStore struct {
-	mu               sync.RWMutex
-	keepLedger       bool
-	accounts         map[accountKey]*Balance
-	reservations     map[string]reservationState
-	settlements      map[settlementKey]settlementState
-	tradeSettlements map[string]tradeSettlementState
-	operations       map[string]accountOperationState
-	dirtyBalances    map[accountKey]uint64
-	spareBalances    map[accountKey]uint64
-	inflightChanges  *BalanceChangeBatch
-	dirtyVersion     uint64
-	ledger           []LedgerEntry
-	nextLedgerID     int64
+	mu                sync.RWMutex
+	keepLedger        bool
+	accounts          map[accountKey]*Balance
+	reservations      map[string]reservationState
+	orderReservations map[uint64]reservationState
+	settlements       map[settlementKey]settlementState
+	tradeSettlements  map[string]tradeSettlementState
+	operations        map[string]accountOperationState
+	dirtyBalances     map[accountKey]uint64
+	spareBalances     map[accountKey]uint64
+	inflightChanges   *BalanceChangeBatch
+	dirtyVersion      uint64
+	ledger            []LedgerEntry
+	nextLedgerID      int64
 
 	historyLimit         int
 	settlementOrder      boundedKeyQueue[settlementKey]
@@ -87,18 +91,56 @@ func NewMemoryStore(options ...MemoryStoreOptions) *MemoryStore {
 		}
 	}
 	store := &MemoryStore{
-		keepLedger:       keepLedger,
-		historyLimit:     historyLimit,
-		accounts:         make(map[accountKey]*Balance),
-		reservations:     make(map[string]reservationState),
-		settlements:      make(map[settlementKey]settlementState),
-		tradeSettlements: make(map[string]tradeSettlementState),
-		operations:       make(map[string]accountOperationState),
-		dirtyBalances:    make(map[accountKey]uint64),
-		spareBalances:    make(map[accountKey]uint64),
+		keepLedger:        keepLedger,
+		historyLimit:      historyLimit,
+		accounts:          make(map[accountKey]*Balance),
+		reservations:      make(map[string]reservationState),
+		orderReservations: make(map[uint64]reservationState),
+		settlements:       make(map[settlementKey]settlementState),
+		tradeSettlements:  make(map[string]tradeSettlementState),
+		operations:        make(map[string]accountOperationState),
+		dirtyBalances:     make(map[accountKey]uint64),
+		spareBalances:     make(map[accountKey]uint64),
 	}
 	store.unifiedCond = sync.NewCond(&store.unifiedOrderMu)
 	return store
+}
+
+func parseOrderReservationID(reservationID string) (uint64, bool) {
+	const prefix = "order:"
+	if !strings.HasPrefix(reservationID, prefix) {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(reservationID[len(prefix):], 10, 64)
+	if err != nil || value == 0 {
+		return 0, false
+	}
+	return value, true
+}
+
+func (s *MemoryStore) reservationLocked(id string) (reservationState, bool) {
+	if orderID, ok := parseOrderReservationID(id); ok {
+		reservation, found := s.orderReservations[orderID]
+		return reservation, found
+	}
+	reservation, found := s.reservations[id]
+	return reservation, found
+}
+
+func (s *MemoryStore) setReservationLocked(id string, reservation reservationState) {
+	if orderID, ok := parseOrderReservationID(id); ok {
+		s.orderReservations[orderID] = reservation
+		return
+	}
+	s.reservations[id] = reservation
+}
+
+func (s *MemoryStore) deleteReservationLocked(id string) {
+	if orderID, ok := parseOrderReservationID(id); ok {
+		delete(s.orderReservations, orderID)
+		return
+	}
+	delete(s.reservations, id)
 }
 
 func (s *MemoryStore) markBalanceLocked(key accountKey) {
@@ -383,8 +425,11 @@ func (s *MemoryStore) Reserve(ctx context.Context, reservationID string, userID 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.reserveLocked(reservationID, userID, currency, amount, createdAt)
+}
 
-	if existing, ok := s.reservations[reservationID]; ok {
+func (s *MemoryStore) reserveLocked(reservationID string, userID int64, currency string, amount Amount, createdAt int64) error {
+	if existing, ok := s.reservationLocked(reservationID); ok {
 		if existing.userID == userID && existing.currency == currency && existing.amount == amount {
 			return nil
 		}
@@ -399,12 +444,12 @@ func (s *MemoryStore) Reserve(ctx context.Context, reservationID string, userID 
 		return err
 	}
 	s.markBalanceLocked(accountKey{userID: userID, currency: currency})
-	s.reservations[reservationID] = reservationState{
+	s.setReservationLocked(reservationID, reservationState{
 		userID:    userID,
 		currency:  currency,
 		amount:    amount,
 		remaining: amount,
-	}
+	})
 	s.appendEntry(LedgerEntry{
 		Reference:      reservationID,
 		ReservationID:  reservationID,
@@ -423,8 +468,11 @@ func (s *MemoryStore) ReleaseReservation(ctx context.Context, reservationID stri
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.releaseReservationLocked(reservationID, createdAt)
+}
 
-	reservation, ok := s.reservations[reservationID]
+func (s *MemoryStore) releaseReservationLocked(reservationID string, createdAt int64) (Amount, error) {
+	reservation, ok := s.reservationLocked(reservationID)
 	if !ok {
 		return 0, ErrReservationNotFound
 	}
@@ -439,7 +487,7 @@ func (s *MemoryStore) ReleaseReservation(ctx context.Context, reservationID stri
 			currency: reservation.currency,
 		})
 	}
-	delete(s.reservations, reservationID)
+	s.deleteReservationLocked(reservationID)
 
 	if released > 0 {
 		s.appendEntry(LedgerEntry{
@@ -470,7 +518,12 @@ func (s *MemoryStore) ReleaseReservations(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.releaseReservationsLocked(reservationIDs, createdAt)
+}
 
+func (s *MemoryStore) releaseReservationsLocked(reservationIDs []string, createdAt int64) ([]Amount, []error) {
+	amounts := make([]Amount, len(reservationIDs))
+	errs := make([]error, len(reservationIDs))
 	changed := make(map[accountKey]struct{}, len(reservationIDs))
 	releasedIDs := make(map[string]struct{}, len(reservationIDs))
 	for i, reservationID := range reservationIDs {
@@ -478,7 +531,7 @@ func (s *MemoryStore) ReleaseReservations(
 			errs[i] = ErrReservationNotFound
 			continue
 		}
-		reservation, ok := s.reservations[reservationID]
+		reservation, ok := s.reservationLocked(reservationID)
 		if !ok {
 			errs[i] = ErrReservationNotFound
 			continue
@@ -509,7 +562,7 @@ func (s *MemoryStore) ReleaseReservations(
 				FrozenDelta:    -released,
 			}, createdAt)
 		}
-		delete(s.reservations, reservationID)
+		s.deleteReservationLocked(reservationID)
 		releasedIDs[reservationID] = struct{}{}
 		amounts[i] = released
 	}
@@ -531,7 +584,7 @@ func (s *MemoryStore) SettleWithdrawal(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	reservation, ok := s.reservations[reservationID]
+	reservation, ok := s.reservationLocked(reservationID)
 	if !ok {
 		if existing, found := s.operations[reference]; found {
 			if existing.kind == string(EntryWithdrawal) && existing.reservationID == reservationID {
@@ -568,7 +621,7 @@ func (s *MemoryStore) SettleWithdrawal(
 		currency: reservation.currency,
 	})
 	reservation.remaining = 0
-	s.reservations[reservationID] = reservation
+	s.setReservationLocked(reservationID, reservation)
 	s.operations[reference] = accountOperationState{
 		kind:          string(EntryWithdrawal),
 		reservationID: reservationID,
@@ -600,7 +653,7 @@ func (s *MemoryStore) ReleaseWithdrawal(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	reservation, ok := s.reservations[reservationID]
+	reservation, ok := s.reservationLocked(reservationID)
 	if !ok {
 		if existing, found := s.operations[reference]; found {
 			if existing.kind == string(EntryRelease) && existing.reservationID == reservationID {
@@ -635,7 +688,7 @@ func (s *MemoryStore) ReleaseWithdrawal(
 			currency: reservation.currency,
 		})
 	}
-	delete(s.reservations, reservationID)
+	s.deleteReservationLocked(reservationID)
 	s.operations[reference] = accountOperationState{
 		kind:          string(EntryRelease),
 		reservationID: reservationID,
@@ -673,7 +726,7 @@ func (s *MemoryStore) SettleReservation(ctx context.Context, reference, reservat
 		return ErrSettlementConflict
 	}
 
-	reservation, ok := s.reservations[reservationID]
+	reservation, ok := s.reservationLocked(reservationID)
 	if !ok {
 		return ErrReservationNotFound
 	}
@@ -711,7 +764,7 @@ func (s *MemoryStore) SettleReservation(ctx context.Context, reference, reservat
 	}
 	reservation.remaining -= amount
 
-	s.reservations[reservationID] = reservation
+	s.setReservationLocked(reservationID, reservation)
 	s.settlements[key] = settlementState{
 		toUserID: toUserID,
 		currency: reservation.currency,
@@ -754,11 +807,11 @@ func (s *MemoryStore) settleTradeLocked(settlement TradeSettlement, createdAt in
 		return ErrSettlementConflict
 	}
 
-	buyerQuoteReservation, ok := s.reservations[settlement.BuyerQuoteReservationID]
+	buyerQuoteReservation, ok := s.reservationLocked(settlement.BuyerQuoteReservationID)
 	if !ok {
 		return ErrReservationNotFound
 	}
-	sellerBaseReservation, ok := s.reservations[settlement.SellerBaseReservationID]
+	sellerBaseReservation, ok := s.reservationLocked(settlement.SellerBaseReservationID)
 	if !ok {
 		return ErrReservationNotFound
 	}
@@ -838,14 +891,14 @@ func (s *MemoryStore) settleTradeLocked(settlement TradeSettlement, createdAt in
 	buyerQuoteReservation.remaining -= settlement.QuoteAmount
 	sellerBaseReservation.remaining -= settlement.BaseAmount
 	if buyerQuoteReservation.remaining == 0 {
-		delete(s.reservations, settlement.BuyerQuoteReservationID)
+		s.deleteReservationLocked(settlement.BuyerQuoteReservationID)
 	} else {
-		s.reservations[settlement.BuyerQuoteReservationID] = buyerQuoteReservation
+		s.setReservationLocked(settlement.BuyerQuoteReservationID, buyerQuoteReservation)
 	}
 	if sellerBaseReservation.remaining == 0 {
-		delete(s.reservations, settlement.SellerBaseReservationID)
+		s.deleteReservationLocked(settlement.SellerBaseReservationID)
 	} else {
-		s.reservations[settlement.SellerBaseReservationID] = sellerBaseReservation
+		s.setReservationLocked(settlement.SellerBaseReservationID, sellerBaseReservation)
 	}
 	s.tradeSettlements[settlement.Reference] = tradeSettlementState{settlement: settlement}
 	s.rememberTradeSettlement(settlement.Reference)
@@ -897,7 +950,10 @@ func (s *MemoryStore) SettleTrades(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.settleTradesLocked(settlements, createdAt)
+}
 
+func (s *MemoryStore) settleTradesLocked(settlements []TradeSettlement, createdAt int64) error {
 	maxEntries := 4 * len(settlements)
 	plannedReservations := make(map[string]reservationState, maxEntries)
 	removedReservations := make(map[string]struct{}, maxEntries)
@@ -912,7 +968,7 @@ func (s *MemoryStore) SettleTrades(
 		if reservation, ok := plannedReservations[reservationID]; ok {
 			return reservation, true
 		}
-		reservation, ok := s.reservations[reservationID]
+		reservation, ok := s.reservationLocked(reservationID)
 		return reservation, ok
 	}
 	balanceForPlan := func(key accountKey) (BalanceSnapshot, bool) {
@@ -1056,10 +1112,10 @@ func (s *MemoryStore) SettleTrades(
 		s.markBalanceLocked(key)
 	}
 	for reservationID, reservation := range plannedReservations {
-		s.reservations[reservationID] = reservation
+		s.setReservationLocked(reservationID, reservation)
 	}
 	for reservationID := range removedReservations {
-		delete(s.reservations, reservationID)
+		s.deleteReservationLocked(reservationID)
 	}
 	for _, settlement := range newTrades {
 		s.tradeSettlements[settlement.Reference] = tradeSettlementState{settlement: settlement}
@@ -1162,4 +1218,64 @@ func contextError(ctx context.Context) error {
 	default:
 		return nil
 	}
+}
+
+// ApplyMutationBatch applies a contiguous ordered batch while holding the
+// memory lock once. It is used by the pipelined command coordinator, where the
+// coordinator already guarantees command order. Unsupported mutation kinds are
+// left to the caller's scalar fallback.
+func (s *MemoryStore) ApplyMutationBatch(
+	ctx context.Context,
+	mutations []Mutation,
+) []error {
+	results := make([]error, len(mutations))
+	if err := contextError(ctx); err != nil {
+		for i := range results {
+			results[i] = err
+		}
+		return results
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stopped := false
+	for i, mutation := range mutations {
+		if stopped {
+			results[i] = ErrMutationBatchStopped
+			continue
+		}
+		var err error
+		switch mutation.Kind {
+		case MutationReserve:
+			err = s.reserveLocked(
+				mutation.ReservationID,
+				mutation.UserID,
+				mutation.Currency,
+				mutation.Amount,
+				mutation.CreatedAt,
+			)
+		case MutationReleaseReservation:
+			_, err = s.releaseReservationLocked(mutation.ReservationID, mutation.CreatedAt)
+		case MutationSettleTrade:
+			err = s.settleTradeLocked(mutation.Settlement, mutation.CreatedAt)
+		case MutationSettleTrades:
+			err = s.settleTradesLocked(mutation.Settlements, mutation.CreatedAt)
+		case MutationReleaseReservations:
+			_, errs := s.releaseReservationsLocked(mutation.ReleaseReservationIDs, mutation.CreatedAt)
+			for _, candidate := range errs {
+				if candidate != nil {
+					err = candidate
+					break
+				}
+			}
+		default:
+			err = ErrMutationBatchUnsupported
+		}
+		results[i] = err
+		if err != nil &&
+			!errors.Is(err, ErrReservationNotFound) &&
+			!errors.Is(err, ErrOperationNotFound) {
+			stopped = true
+		}
+	}
+	return results
 }

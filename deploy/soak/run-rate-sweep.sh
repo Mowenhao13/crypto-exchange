@@ -7,6 +7,8 @@ STAGE_SECONDS="${STAGE_SECONDS:-180}"
 SAMPLE_SECONDS="${SAMPLE_SECONDS:-15}"
 BATCH_SIZE="${BATCH_SIZE:-128}"
 MAX_BATCH_COMMANDS="${MAX_BATCH_COMMANDS:-64}"
+MAX_INFLIGHT_COMMANDS="${MAX_INFLIGHT_COMMANDS:-16384}"
+BATCH_DELAY="${BATCH_DELAY:-1ms}"
 PROFILE_SECONDS="${PROFILE_SECONDS:-5}"
 STATE_ROOT="${REPLAY_STATE_ROOT:-/data/crypto-exchange-data/nasdaq-multisymbol-soak}"
 OUTPUT_ROOT="${RATE_SWEEP_OUTPUT_ROOT:-/data/crypto-exchange-data/benchmarks/nasdaq-rate-sweep}"
@@ -125,8 +127,8 @@ printf '%s\n' "rates=$RATES warmup=$WARMUP_SECONDS stage=$STAGE_SECONDS sample=$
 for rate in $RATES; do
   stage_dir="$OUTPUT_DIR/$rate"
   mkdir -p "$stage_dir"
-  printf 'REPLAY_RATE=%s\nREPLAY_BATCH_SIZE=%s\nREPLAY_MAX_BATCH_COMMANDS=%s\n' \
-    "$rate" "$BATCH_SIZE" "$MAX_BATCH_COMMANDS" >"$stage_dir/replay-rate.env"
+  printf 'REPLAY_RATE=%s\nREPLAY_BATCH_SIZE=%s\nREPLAY_MAX_BATCH_COMMANDS=%s\nREPLAY_MAX_INFLIGHT_COMMANDS=%s\nREPLAY_BATCH_DELAY=%s\n' \
+    "$rate" "$BATCH_SIZE" "$MAX_BATCH_COMMANDS" "$MAX_INFLIGHT_COMMANDS" "$BATCH_DELAY" >"$stage_dir/replay-rate.env"
   install -o root -g crypto-exchange -m 0640 "$stage_dir/replay-rate.env" "$RATE_ENV"
 
   printf 'starting rate=%s\n' "$rate" | tee -a "$OUTPUT_DIR/run.txt"

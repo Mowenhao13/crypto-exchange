@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
@@ -54,6 +55,7 @@ type Options struct {
 	SequentialApply       bool
 	ShardedApply          bool
 	ApplyShards           int
+	AccountBatch          bool
 	SkipIdleMarketAdvance bool
 	InitialIndexes        map[string]uint64
 	Now                   func() time.Time // accepted-time source; tests may inject a clock
@@ -97,26 +99,55 @@ func (o Options) normalized() Options {
 	return o
 }
 
+type batchCompletion struct {
+	results   []BatchResult
+	remaining atomic.Int32
+	done      chan struct{}
+}
+
+func newBatchCompletion(results []BatchResult) *batchCompletion {
+	completion := &batchCompletion{
+		results: results,
+		done:    make(chan struct{}),
+	}
+	completion.remaining.Store(int32(len(results)))
+	if len(results) == 0 {
+		close(completion.done)
+	}
+	return completion
+}
+
+func (c *batchCompletion) finish(position int, result Result, err error) {
+	c.results[position] = BatchResult{Result: result, Err: err}
+	if c.remaining.Add(-1) == 0 {
+		close(c.done)
+	}
+}
+
 type submitRequest struct {
 	ctx         context.Context
 	command     command.Command
 	transaction command.Transaction
-	response    chan submitResponse
+	completion  *batchCompletion
+	position    int
 	inFlight    *int64
 }
 
 func (r *submitRequest) finish(result Result, err error) {
-	r.response <- submitResponse{result: result, err: err}
+	if r.completion != nil {
+		r.completion.finish(r.position, result, err)
+	}
 	atomic.AddInt64(r.inFlight, -1)
-}
-
-type submitResponse struct {
-	result Result
-	err    error
 }
 
 type sequenceRequest struct {
 	submits []submitRequest
+}
+
+type committedBatch struct {
+	batch    []submitRequest
+	indexes  []uint64
+	maxIndex uint64
 }
 
 // BatchResult is the terminal result for one command submitted through
@@ -156,6 +187,22 @@ type StagedTransactionApplier interface {
 	) error
 	RejectStage(context.Context, uint64, command.Transaction, error) error
 	AbortStage(uint64)
+}
+
+type StagedMatchResult struct {
+	Trades          []engine.TradeEvent
+	Err             error
+	OrderOpen       bool
+	OrderStateKnown bool
+}
+
+// StagedBatchTransactionApplier is an optional fast path for the sharded
+// executor. It batches account Prepare/Finalize work for a whole committed
+// batch while preserving command order.
+type StagedBatchTransactionApplier interface {
+	StagedTransactionApplier
+	PrepareStages(context.Context, []uint64, []command.Transaction) []error
+	FinalizeStages(context.Context, []uint64, []command.Transaction, []StagedMatchResult) []error
 }
 
 type transactionDomainError struct {
@@ -214,11 +261,13 @@ type Sequencer struct {
 	closed   bool
 	closeErr error
 
-	requests *mpsc.Queue[sequenceRequest]
-	ordered  chan []submitRequest
-	failed   chan struct{}
-	walDone  chan struct{}
-	done     chan struct{}
+	requests  *mpsc.Queue[sequenceRequest]
+	ordered   chan []submitRequest
+	committed chan committedBatch
+	failed    chan struct{}
+	walDone   chan struct{}
+	applyDone chan struct{}
+	done      chan struct{}
 
 	lastAcceptedTimestamp int64
 	inFlight              int64
@@ -239,15 +288,13 @@ type Sequencer struct {
 	errMu    sync.Mutex
 	runErr   error
 
-	batchPool         sync.Pool
-	requestPool       sync.Pool
-	responsePool      sync.Pool
-	shardedStatePool  sync.Pool
-	shardedResultPool sync.Pool
-	applyWorkers      []*marketApplyWorker
-	applyWorkersDone  sync.WaitGroup
-	encodeBuf         []byte
-	payloads          [][]byte
+	batchPool        sync.Pool
+	requestPool      sync.Pool
+	shardedStatePool sync.Pool
+	applyWorkers     []*marketApplyWorker
+	applyWorkersDone sync.WaitGroup
+	encodeBuf        []byte
+	payloads         [][]byte
 }
 
 func New(journal *command.Journal, books map[string]*engine.Orderbook, options Options) (*Sequencer, error) {
@@ -289,14 +336,16 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 		)
 	}
 	sequencer := &Sequencer{
-		journal:  journal,
-		options:  options,
-		markets:  markets,
-		requests: mpsc.New[sequenceRequest](uint64(options.RequestQueueDepth)),
-		ordered:  make(chan []submitRequest, options.QueueDepth),
-		failed:   make(chan struct{}),
-		walDone:  make(chan struct{}),
-		done:     make(chan struct{}),
+		journal:   journal,
+		options:   options,
+		markets:   markets,
+		requests:  mpsc.New[sequenceRequest](uint64(options.RequestQueueDepth)),
+		ordered:   make(chan []submitRequest, options.QueueDepth),
+		committed: make(chan committedBatch, 4),
+		failed:    make(chan struct{}),
+		walDone:   make(chan struct{}),
+		applyDone: make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 	sequencer.batchPool.New = func() any {
 		return make([]submitRequest, 0, options.MaxBatch)
@@ -304,14 +353,8 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	sequencer.requestPool.New = func() any {
 		return make([]submitRequest, 0, 512)
 	}
-	sequencer.responsePool.New = func() any {
-		return make(chan submitResponse, 1)
-	}
 	sequencer.shardedStatePool.New = func() any {
 		return make([]shardedCommandState, 0, options.MaxBatch)
-	}
-	sequencer.shardedResultPool.New = func() any {
-		return make(chan applyMatchCompletion, options.MaxBatch)
 	}
 	if options.ShardedApply {
 		workerQueueDepth := options.MaxBatch/options.ApplyShards + 64
@@ -331,6 +374,7 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 		market.start()
 	}
 	go sequencer.runWAL()
+	go sequencer.runApplyCoordinator()
 	go sequencer.run()
 	return sequencer, nil
 }
@@ -446,12 +490,14 @@ func (s *Sequencer) submitTransactions(
 
 	requests := s.acquireSubmitRequests(len(transactions))
 	defer s.releaseSubmitRequests(requests)
+	completion := newBatchCompletion(results)
 	for i := range transactions {
 		requests[i] = submitRequest{
 			ctx:         ctx,
 			command:     transactions[i].Command,
 			transaction: transactions[i],
-			response:    s.acquireResponse(),
+			completion:  completion,
+			position:    i,
 			inFlight:    &s.inFlight,
 		}
 	}
@@ -488,11 +534,7 @@ func (s *Sequencer) submitTransactions(
 	s.stateMu.RUnlock()
 	atomic.AddUint64(&s.accepted, uint64(len(requests)))
 
-	for i := range requests {
-		response := <-requests[i].response
-		results[i] = BatchResult{Result: response.result, Err: response.err}
-		s.releaseResponse(requests[i].response)
-	}
+	<-completion.done
 	return results, nil
 }
 
@@ -699,79 +741,50 @@ func (s *Sequencer) runWAL() {
 		}
 
 		merged := s.coalesce(batch)
-		if err := s.commitBatch(merged); err != nil {
+		committed, err := s.commitBatch(merged)
+		if err != nil {
 			s.fail(err)
-		}
-		s.releaseBatch(merged)
-	}
-}
-
-func (s *Sequencer) coalesce(first []submitRequest) []submitRequest {
-	merged := first
-	batchBytes := encodedBatchSize(merged)
-	if len(merged) >= s.options.MaxBatch || batchBytes >= s.options.MaxBatchBytes {
-		return merged
-	}
-	timer := time.NewTimer(s.options.CommitDelay)
-	defer timer.Stop()
-	for len(merged) < s.options.MaxBatch {
-		if batchBytes >= s.options.MaxBatchBytes {
-			return merged
+			s.releaseBatch(merged)
+			continue
 		}
 		select {
-		case next, ok := <-s.ordered:
-			if !ok {
-				return merged
+		case s.committed <- committed:
+		case <-s.failed:
+			err := s.failure()
+			if err == nil {
+				err = ErrUnavailable
 			}
-			batchBytes += encodedBatchSize(next)
-			merged = append(merged, next...)
-			s.releaseBatch(next)
-		case <-timer.C:
-			return merged
+			finishBatch(merged, err)
+			s.releaseBatch(merged)
 		}
 	}
-	return merged
+	close(s.committed)
+	<-s.applyDone
 }
 
-func (s *Sequencer) commitBatch(batch []submitRequest) error {
-	s.encodeBuf = s.encodeBuf[:0]
-	s.payloads = s.payloads[:0]
-	defer func() {
-		s.payloads = s.payloads[:0]
-	}()
-	for i := range batch {
-		start := len(s.encodeBuf)
-		var err error
-		s.encodeBuf, err = command.AppendTransactionEncode(s.encodeBuf, batch[i].transaction)
-		if err != nil {
-			finishBatch(batch, err)
-			return err
+// runApplyCoordinator consumes committed WAL batches in order. It is the only
+// goroutine that advances account state and market apply indexes, which lets
+// the WAL writer encode and fsync the next batch concurrently.
+func (s *Sequencer) runApplyCoordinator() {
+	defer close(s.applyDone)
+	for committed := range s.committed {
+		if err := s.failure(); err != nil {
+			finishBatch(committed.batch, err)
+			s.releaseBatch(committed.batch)
+			continue
 		}
-		s.payloads = append(s.payloads, s.encodeBuf[start:])
+		err := s.applyCommitted(committed)
+		if err != nil {
+			s.fail(err)
+		}
+		s.releaseBatch(committed.batch)
 	}
+}
 
-	future, err := s.journal.AppendEncodedBatch(context.Background(), s.payloads)
-	if err != nil {
-		finishBatch(batch, err)
-		return err
-	}
-	indexes, err := future.Wait(context.Background())
-	if err != nil {
-		finishBatch(batch, err)
-		return err
-	}
-	if len(indexes) != len(batch) {
-		err := errors.New("sequencer: WAL index count mismatch")
-		finishBatch(batch, err)
-		return err
-	}
-
-	atomic.AddUint64(&s.walBatches, 1)
-	atomic.AddUint64(&s.walRecords, uint64(len(batch)))
-	updateMaxUint64(&s.maxObservedBatch, uint64(len(batch)))
-	updateMaxUint64(&s.maxObservedBatchBytes, uint64(len(s.encodeBuf)))
-
-	maxIndex := indexes[len(indexes)-1]
+func (s *Sequencer) applyCommitted(committed committedBatch) error {
+	batch := committed.batch
+	indexes := committed.indexes
+	maxIndex := committed.maxIndex
 	if s.options.ShardedApply {
 		return s.applySharded(batch, indexes, maxIndex)
 	}
@@ -809,11 +822,82 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 	return nil
 }
 
+func (s *Sequencer) coalesce(first []submitRequest) []submitRequest {
+	merged := first
+	batchBytes := encodedBatchSize(merged)
+	if len(merged) >= s.options.MaxBatch || batchBytes >= s.options.MaxBatchBytes {
+		return merged
+	}
+	timer := time.NewTimer(s.options.CommitDelay)
+	defer timer.Stop()
+	for len(merged) < s.options.MaxBatch {
+		if batchBytes >= s.options.MaxBatchBytes {
+			return merged
+		}
+		select {
+		case next, ok := <-s.ordered:
+			if !ok {
+				return merged
+			}
+			batchBytes += encodedBatchSize(next)
+			merged = append(merged, next...)
+			s.releaseBatch(next)
+		case <-timer.C:
+			return merged
+		}
+	}
+	return merged
+}
+
+func (s *Sequencer) commitBatch(batch []submitRequest) (committedBatch, error) {
+	s.encodeBuf = s.encodeBuf[:0]
+	s.payloads = s.payloads[:0]
+	defer func() {
+		s.payloads = s.payloads[:0]
+	}()
+	for i := range batch {
+		start := len(s.encodeBuf)
+		var err error
+		s.encodeBuf, err = command.AppendTransactionEncode(s.encodeBuf, batch[i].transaction)
+		if err != nil {
+			finishBatch(batch, err)
+			return committedBatch{}, err
+		}
+		s.payloads = append(s.payloads, s.encodeBuf[start:])
+	}
+
+	future, err := s.journal.AppendEncodedBatch(context.Background(), s.payloads)
+	if err != nil {
+		finishBatch(batch, err)
+		return committedBatch{}, err
+	}
+	indexes, err := future.Wait(context.Background())
+	if err != nil {
+		finishBatch(batch, err)
+		return committedBatch{}, err
+	}
+	if len(indexes) != len(batch) {
+		err := errors.New("sequencer: WAL index count mismatch")
+		finishBatch(batch, err)
+		return committedBatch{}, err
+	}
+
+	atomic.AddUint64(&s.walBatches, 1)
+	atomic.AddUint64(&s.walRecords, uint64(len(batch)))
+	updateMaxUint64(&s.maxObservedBatch, uint64(len(batch)))
+	updateMaxUint64(&s.maxObservedBatchBytes, uint64(len(s.encodeBuf)))
+
+	maxIndex := indexes[len(indexes)-1]
+	return committedBatch{
+		batch:    batch,
+		indexes:  indexes,
+		maxIndex: maxIndex,
+	}, nil
+}
+
 // applySharded keeps account preparation and finalization in WAL order while
-// dispatching independent market matches to a fixed worker pool. Market match
-// results capture whether the command's own order remained open immediately
-// after that command, so account finalization never has to inspect a book that
-// may already have advanced to a later command.
+// dispatching one batched match job per market worker. Worker writes go to
+// disjoint state positions; one WaitGroup wait replaces per-command channels.
 func (s *Sequencer) applySharded(
 	batch []submitRequest,
 	indexes []uint64,
@@ -823,30 +907,29 @@ func (s *Sequencer) applySharded(
 	if !ok {
 		return errors.New("sequencer: sharded apply requires a staged transaction applier")
 	}
+	if s.options.AccountBatch {
+		if batchApplier, ok := staged.(StagedBatchTransactionApplier); ok {
+			return s.applyShardedBatch(batchApplier, batch, indexes, maxIndex)
+		}
+	}
 	states := s.acquireShardedStates(len(batch))
 	defer s.releaseShardedStates(states)
-	resultCh := s.acquireShardedResults(len(batch))
-	resultsPooled := false
-	defer func() {
-		if resultsPooled {
-			s.releaseShardedResults(resultCh)
+	var matchWG sync.WaitGroup
+	positionsByWorker := make([][]int, len(s.applyWorkers))
+	dispatchBatch := func() {
+		for workerID, positions := range positionsByWorker {
+			if len(positions) == 0 {
+				continue
+			}
+			matchWG.Add(1)
+			s.applyWorkers[workerID].tasks <- applyMatchBatch{
+				positions: positions,
+				requests:  batch,
+				indexes:   indexes,
+				states:    states,
+				done:      &matchWG,
+			}
 		}
-	}()
-	dispatch := func(position int) error {
-		request := &batch[position]
-		if command.IsAccountOnlyTransaction(request.transaction) {
-			states[position].done = true
-			return nil
-		}
-		market := request.transaction.Command.Market
-		workerID := marketApplyWorkerID(market, len(s.applyWorkers))
-		s.applyWorkers[workerID].tasks <- applyMatchTask{
-			position: position,
-			index:    indexes[position],
-			request:  *request,
-			resultCh: resultCh,
-		}
-		return nil
 	}
 	abortRemaining := func(from int) {
 		for i := from; i < len(batch); i++ {
@@ -855,11 +938,15 @@ func (s *Sequencer) applySharded(
 			}
 		}
 	}
+	addMarketPosition := func(position int) {
+		market := batch[position].transaction.Command.Market
+		workerID := marketApplyWorkerID(market, len(s.applyWorkers))
+		positionsByWorker[workerID] = append(positionsByWorker[workerID], position)
+	}
 
 	// Prepare reservations in global order. Successful reservations may be
 	// prepared ahead of matching because finalization only releases/credits
-	// balances for the current command. If a reservation is temporarily
-	// underfunded, stop speculative work and retry it at its finalization turn.
+	// balances for the current command.
 	for i := range batch {
 		err := staged.PrepareStage(context.Background(), indexes[i], batch[i].transaction)
 		if err != nil {
@@ -873,20 +960,18 @@ func (s *Sequencer) applySharded(
 			return err
 		}
 		states[i].prepared = true
-		if err := dispatch(i); err != nil {
-			abortRemaining(0)
-			batch[i].finish(Result{Index: indexes[i]}, err)
-			finishBatch(batch[i+1:], err)
-			return err
+		if command.IsAccountOnlyTransaction(batch[i].transaction) {
+			states[i].done = true
+			continue
 		}
+		addMarketPosition(i)
 	}
+	dispatchBatch()
+	matchWG.Wait()
 
 	for i := range batch {
 		request := &batch[i]
 		if !states[i].prepared {
-			// The speculative prepare pass stopped here. Process commands in
-			// global order so temporary account rejections cannot be hidden by
-			// a later command in the same batch.
 			err := staged.PrepareStage(context.Background(), indexes[i], request.transaction)
 			if err != nil {
 				if !IsTransactionDomainError(err) {
@@ -911,24 +996,22 @@ func (s *Sequencer) applySharded(
 				continue
 			}
 			states[i].prepared = true
-			if err := dispatch(i); err != nil {
-				abortRemaining(0)
-				request.finish(Result{Index: indexes[i]}, err)
-				finishBatch(batch[i+1:], err)
-				return err
+			if !command.IsAccountOnlyTransaction(request.transaction) {
+				market := s.markets[request.transaction.Command.Market]
+				outcome, matchErr := market.executeMatch(&applyRequest{
+					index:       indexes[i],
+					transaction: request.transaction,
+					request:     *request,
+				})
+				states[i].completion = applyMatchCompletion{
+					position:        i,
+					trades:          outcome.trades,
+					orderOpen:       outcome.orderOpen,
+					orderStateKnown: outcome.orderStateKnown,
+					err:             matchErr,
+				}
 			}
-		}
-
-		for !states[i].done {
-			completion := <-resultCh
-			if completion.position < 0 || completion.position >= len(states) {
-				err := errors.New("sequencer: invalid apply completion position")
-				abortRemaining(i)
-				finishBatch(batch[i:], err)
-				return err
-			}
-			states[completion.position].completion = completion
-			states[completion.position].done = true
+			states[i].done = true
 		}
 		completion := states[i].completion
 		if err := staged.FinalizeStage(
@@ -956,7 +1039,156 @@ func (s *Sequencer) applySharded(
 		}
 	}
 	s.dispatchedIndex.Store(maxIndex)
-	resultsPooled = true
+	return nil
+}
+
+func (s *Sequencer) applyShardedBatch(
+	applier StagedBatchTransactionApplier,
+	batch []submitRequest,
+	indexes []uint64,
+	maxIndex uint64,
+) error {
+	states := s.acquireShardedStates(len(batch))
+	defer s.releaseShardedStates(states)
+	txs := make([]command.Transaction, len(batch))
+	for i := range batch {
+		txs[i] = batch[i].transaction
+	}
+	prepareErrors := applier.PrepareStages(context.Background(), indexes, txs)
+	preparedCount := 0
+	for i, err := range prepareErrors {
+		if err == nil {
+			states[i].prepared = true
+			preparedCount = i + 1
+			if command.IsAccountOnlyTransaction(txs[i]) {
+				states[i].done = true
+			}
+			continue
+		}
+		if IsTransactionDomainError(err) ||
+			errors.Is(err, account.ErrMutationBatchStopped) {
+			break
+		}
+		for j := 0; j < preparedCount; j++ {
+			applier.AbortStage(indexes[j])
+		}
+		batch[i].finish(Result{Index: indexes[i]}, err)
+		finishBatch(batch[i+1:], err)
+		return err
+	}
+	var matchWG sync.WaitGroup
+	positionsByWorker := make([][]int, len(s.applyWorkers))
+	for i := 0; i < preparedCount; i++ {
+		if command.IsAccountOnlyTransaction(txs[i]) {
+			continue
+		}
+		market := txs[i].Command.Market
+		workerID := marketApplyWorkerID(market, len(s.applyWorkers))
+		positionsByWorker[workerID] = append(positionsByWorker[workerID], i)
+	}
+	for workerID, positions := range positionsByWorker {
+		if len(positions) == 0 {
+			continue
+		}
+		matchWG.Add(1)
+		s.applyWorkers[workerID].tasks <- applyMatchBatch{
+			positions: positions,
+			requests:  batch,
+			indexes:   indexes,
+			states:    states,
+			done:      &matchWG,
+		}
+	}
+	matchWG.Wait()
+
+	if preparedCount > 0 {
+		for i := 0; i < preparedCount; i++ {
+			completion := states[i].completion
+			if err := applier.FinalizeStage(
+				context.Background(),
+				indexes[i],
+				txs[i],
+				completion.trades,
+				completion.err,
+				completion.orderOpen,
+				completion.orderStateKnown,
+			); err != nil {
+				applier.AbortStage(indexes[i])
+				for j := i + 1; j < len(batch); j++ {
+					applier.AbortStage(indexes[j])
+				}
+				batch[i].finish(Result{Index: indexes[i], Trades: completion.trades}, err)
+				finishBatch(batch[i+1:], err)
+				return err
+			}
+			batch[i].finish(Result{Index: indexes[i], Trades: completion.trades}, completion.err)
+		}
+	}
+
+	// A domain rejection stops speculative preparation. Resume in WAL order
+	// with scalar stages; this path is rare and does not affect the hot path.
+	for i := preparedCount; i < len(batch); i++ {
+		err := applier.PrepareStage(context.Background(), indexes[i], txs[i])
+		if err != nil {
+			if !IsTransactionDomainError(err) {
+				applier.AbortStage(indexes[i])
+				batch[i].finish(Result{Index: indexes[i]}, err)
+				finishBatch(batch[i+1:], err)
+				return err
+			}
+			if rejectErr := applier.RejectStage(
+				context.Background(),
+				indexes[i],
+				txs[i],
+				err,
+			); rejectErr != nil {
+				batch[i].finish(Result{Index: indexes[i]}, rejectErr)
+				finishBatch(batch[i+1:], rejectErr)
+				return rejectErr
+			}
+			batch[i].finish(Result{Index: indexes[i]}, err)
+			continue
+		}
+		var completion applyMatchCompletion
+		if !command.IsAccountOnlyTransaction(txs[i]) {
+			market := s.markets[txs[i].Command.Market]
+			outcome, matchErr := market.executeMatch(&applyRequest{
+				index:       indexes[i],
+				transaction: txs[i],
+				request:     batch[i],
+			})
+			completion = applyMatchCompletion{
+				position:        i,
+				trades:          outcome.trades,
+				orderOpen:       outcome.orderOpen,
+				orderStateKnown: outcome.orderStateKnown,
+				err:             matchErr,
+			}
+		}
+		if err := applier.FinalizeStage(
+			context.Background(),
+			indexes[i],
+			txs[i],
+			completion.trades,
+			completion.err,
+			completion.orderOpen,
+			completion.orderStateKnown,
+		); err != nil {
+			applier.AbortStage(indexes[i])
+			batch[i].finish(Result{Index: indexes[i], Trades: completion.trades}, err)
+			finishBatch(batch[i+1:], err)
+			return err
+		}
+		batch[i].finish(Result{Index: indexes[i], Trades: completion.trades}, completion.err)
+	}
+	if !s.options.SkipIdleMarketAdvance {
+		for _, market := range s.markets {
+			if err := market.advance(maxIndex); err != nil {
+				return err
+			}
+		}
+	}
+	s.dispatchedIndex.Store(maxIndex)
 	return nil
 }
 
@@ -1088,9 +1320,8 @@ func (s *Sequencer) releaseInFlight() {
 }
 
 func (s *Sequencer) releasePreAdmission(requests []submitRequest) {
-	for i := range requests {
+	for range requests {
 		s.releaseInFlight()
-		s.releaseResponse(requests[i].response)
 	}
 }
 
@@ -1166,33 +1397,6 @@ func (s *Sequencer) releaseShardedStates(states []shardedCommandState) {
 	s.shardedStatePool.Put(states[:0])
 }
 
-func (s *Sequencer) acquireShardedResults(size int) chan applyMatchCompletion {
-	resultCh := s.shardedResultPool.Get().(chan applyMatchCompletion)
-	if cap(resultCh) < size {
-		resultCh = make(chan applyMatchCompletion, size)
-	} else {
-		for {
-			select {
-			case <-resultCh:
-			default:
-				return resultCh
-			}
-		}
-	}
-	return resultCh
-}
-
-func (s *Sequencer) releaseShardedResults(resultCh chan applyMatchCompletion) {
-	for {
-		select {
-		case <-resultCh:
-		default:
-			s.shardedResultPool.Put(resultCh)
-			return
-		}
-	}
-}
-
 func (s *Sequencer) acquireSubmitRequests(size int) []submitRequest {
 	if value := s.requestPool.Get(); value != nil {
 		requests := value.([]submitRequest)
@@ -1217,14 +1421,6 @@ func (s *Sequencer) releaseBatch(batch []submitRequest) {
 		batch[i] = submitRequest{}
 	}
 	s.batchPool.Put(batch[:0])
-}
-
-func (s *Sequencer) acquireResponse() chan submitResponse {
-	return s.responsePool.Get().(chan submitResponse)
-}
-
-func (s *Sequencer) releaseResponse(response chan submitResponse) {
-	s.responsePool.Put(response)
 }
 
 func encodedBatchSize(batch []submitRequest) int64 {

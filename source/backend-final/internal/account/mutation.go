@@ -114,6 +114,7 @@ type PipelinedTransactionManager interface {
 	EnablePipelinedTransactions()
 	BeginPipelinedTransaction(commandIndex uint64) error
 	ApplyPipelinedMutation(ctx context.Context, commandIndex uint64, mutation Mutation) error
+	ApplyPipelinedMutations(ctx context.Context, mutations []Mutation) []error
 	FinishPipelinedTransaction(commandIndex uint64) error
 	AbortPipelinedTransaction(commandIndex uint64)
 	PreparedCommandIndex() uint64

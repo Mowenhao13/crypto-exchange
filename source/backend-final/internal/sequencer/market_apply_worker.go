@@ -2,15 +2,17 @@ package sequencer
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 )
 
-type applyMatchTask struct {
-	position int
-	index    uint64
-	request  submitRequest
-	resultCh chan<- applyMatchCompletion
+type applyMatchBatch struct {
+	positions []int
+	requests  []submitRequest
+	indexes   []uint64
+	states    []shardedCommandState
+	done      *sync.WaitGroup
 }
 
 type applyMatchCompletion struct {
@@ -24,7 +26,7 @@ type applyMatchCompletion struct {
 type marketApplyWorker struct {
 	id      int
 	markets map[string]*Market
-	tasks   chan applyMatchTask
+	tasks   chan applyMatchBatch
 }
 
 func newMarketApplyWorker(
@@ -38,32 +40,38 @@ func newMarketApplyWorker(
 	return &marketApplyWorker{
 		id:      id,
 		markets: markets,
-		tasks:   make(chan applyMatchTask, queueDepth),
+		tasks:   make(chan applyMatchBatch, queueDepth),
 	}
 }
 
 func (w *marketApplyWorker) run() {
 	for task := range w.tasks {
-		market := w.markets[task.request.transaction.Command.Market]
-		if market == nil {
-			task.resultCh <- applyMatchCompletion{
-				position: task.position,
-				err:      fmt.Errorf("sequencer: no market worker for %q", task.request.transaction.Command.Market),
+		for _, position := range task.positions {
+			request := &task.requests[position]
+			market := w.markets[request.transaction.Command.Market]
+			if market == nil {
+				task.states[position].completion = applyMatchCompletion{
+					position: position,
+					err:      fmt.Errorf("sequencer: no market worker for %q", request.transaction.Command.Market),
+				}
+				task.states[position].done = true
+				continue
 			}
-			continue
+			outcome, err := market.executeMatch(&applyRequest{
+				index:       task.indexes[position],
+				transaction: request.transaction,
+				request:     *request,
+			})
+			task.states[position].completion = applyMatchCompletion{
+				position:        position,
+				trades:          outcome.trades,
+				orderOpen:       outcome.orderOpen,
+				orderStateKnown: outcome.orderStateKnown,
+				err:             err,
+			}
+			task.states[position].done = true
 		}
-		outcome, err := market.executeMatch(&applyRequest{
-			index:       task.index,
-			transaction: task.request.transaction,
-			request:     task.request,
-		})
-		task.resultCh <- applyMatchCompletion{
-			position:        task.position,
-			trades:          outcome.trades,
-			orderOpen:       outcome.orderOpen,
-			orderStateKnown: outcome.orderStateKnown,
-			err:             err,
-		}
+		task.done.Done()
 	}
 }
 

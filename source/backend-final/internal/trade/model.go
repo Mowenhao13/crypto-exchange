@@ -11,6 +11,8 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
 
+var canonicalSymbolReplacer = strings.NewReplacer("-", "", "/", "", "_", "")
+
 const (
 	EventVersion = 2
 )
@@ -308,7 +310,7 @@ func engineTimestampMicros(timestamp int64) int64 {
 
 func canonicalSymbol(market string) (string, error) {
 	symbol := strings.ToUpper(strings.TrimSpace(market))
-	symbol = strings.NewReplacer("-", "", "/", "", "_", "").Replace(symbol)
+	symbol = canonicalSymbolReplacer.Replace(symbol)
 	if len(symbol) >= 3 && len(symbol) < 6 {
 		symbol += "USDT"
 	}

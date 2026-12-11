@@ -710,13 +710,42 @@ func (s *Store) ApplyPipelinedMutation(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s.unifiedMu.Lock()
+	// Pipelined mutations are serialized by the single WAL apply
+	// coordinator. The snapshot barrier prevents snapshots from observing this
+	// transition, so the per-mutation unified lock is unnecessary here.
 	changed, err := s.applyUnifiedMutation(ctx, mutation)
-	s.unifiedMu.Unlock()
 	if changed {
 		s.changeVersion.Add(1)
 	}
 	return err
+}
+
+func (s *Store) ApplyPipelinedMutations(
+	ctx context.Context,
+	mutations []account.Mutation,
+) []error {
+	if !s.pipelineEnabled.Load() {
+		err := errors.New("account durable: pipelined transactions are not enabled")
+		results := make([]error, len(mutations))
+		for i := range results {
+			results[i] = err
+		}
+		return results
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	results := s.memory.ApplyMutationBatch(ctx, mutations)
+	changed := false
+	for _, err := range results {
+		if err == nil {
+			changed = true
+		}
+	}
+	if changed {
+		s.changeVersion.Add(1)
+	}
+	return results
 }
 
 func (s *Store) FinishPipelinedTransaction(commandIndex uint64) error {

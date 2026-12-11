@@ -161,3 +161,32 @@ func TestMemoryStoreKeepsInflightBalanceChangesUntilAck(t *testing.T) {
 		t.Fatalf("unexpected third snapshots=%+v", third.Snapshots())
 	}
 }
+
+func TestMemoryStoreUsesNumericOrderReservationIndex(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	if _, err := store.EnsureAccount(ctx, 7, "USDT", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit", 7, "USDT", 100, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Reserve(ctx, "order:9001", 7, "USDT", 30, 3); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.orderReservations) != 1 || len(store.reservations) != 0 {
+		t.Fatalf("reservation indexes order=%d string=%d", len(store.orderReservations), len(store.reservations))
+	}
+	if _, err := store.ReleaseReservation(ctx, "order:9001", 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.orderReservations) != 0 {
+		t.Fatalf("order reservations after release=%d", len(store.orderReservations))
+	}
+	if err := store.Reserve(ctx, "external-reservation", 7, "USDT", 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.reservations) != 1 {
+		t.Fatalf("string reservations=%d want=1", len(store.reservations))
+	}
+}

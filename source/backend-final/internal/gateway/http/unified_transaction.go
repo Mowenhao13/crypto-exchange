@@ -107,6 +107,203 @@ func (a *unifiedAccountApplier) Prepare(
 	return err
 }
 
+// PrepareStages batches market reservation mutations while keeping account-only
+// effects in WAL order. Uncached positions after a domain failure are marked
+// with account.ErrMutationBatchStopped.
+func (a *unifiedAccountApplier) PrepareStages(
+	ctx context.Context,
+	indexes []uint64,
+	txs []command.Transaction,
+) []error {
+	errs := make([]error, len(txs))
+	manager := a.pipeline
+	if manager == nil {
+		for i := range errs {
+			errs[i] = errors.New("gateway: pipelined unified account transactions are unavailable")
+		}
+		return errs
+	}
+	type batchedMutation struct {
+		position int
+		mutation account.Mutation
+	}
+	batch := make([]batchedMutation, 0, len(txs))
+	for i, tx := range txs {
+		var accountMutations []account.Mutation
+		if command.IsAccountOnlyTransaction(tx) {
+			var err error
+			accountMutations, err = decodeUnifiedAccountEffects(tx.AccountEffects)
+			if err != nil {
+				errs[i] = err
+				break
+			}
+		}
+		if err := manager.BeginPipelinedTransaction(indexes[i]); err != nil {
+			errs[i] = err
+			break
+		}
+		if len(accountMutations) > 0 {
+			if err := manager.ApplyPipelinedMutation(ctx, indexes[i], accountMutations[0]); err != nil {
+				if account.IsDomainError(err) {
+					errs[i] = sequencer.MarkTransactionDomainError(err)
+				} else {
+					errs[i] = fmt.Errorf("gateway: pipelined account prepare: %w", err)
+				}
+				break
+			}
+			continue
+		}
+		if tx.Reservation == nil {
+			continue
+		}
+		batch = append(batch, batchedMutation{
+			position: i,
+			mutation: account.Mutation{
+				Kind:          account.MutationReserve,
+				UserID:        tx.Reservation.UserID,
+				Currency:      tx.Reservation.Currency,
+				ReservationID: tx.Reservation.ReservationID,
+				Amount:        account.Amount(tx.Reservation.Amount),
+				CreatedAt:     tx.Reservation.CreatedAt,
+			},
+		})
+	}
+	if len(batch) > 0 {
+		mutations := make([]account.Mutation, len(batch))
+		for i := range batch {
+			mutations[i] = batch[i].mutation
+		}
+		batchErrors := manager.ApplyPipelinedMutations(ctx, mutations)
+		for i, err := range batchErrors {
+			if err == nil {
+				continue
+			}
+			position := batch[i].position
+			if account.IsDomainError(err) {
+				errs[position] = sequencer.MarkTransactionDomainError(err)
+			} else {
+				errs[position] = fmt.Errorf("gateway: pipelined account prepare: %w", err)
+			}
+			break
+		}
+	}
+	stopped := false
+	for i := range errs {
+		if errs[i] != nil {
+			stopped = true
+			continue
+		}
+		if stopped {
+			errs[i] = account.ErrMutationBatchStopped
+		}
+	}
+	return errs
+}
+
+// FinalizeStages batches settlement and release mutations for all prepared
+// commands and then advances account indexes in WAL order.
+func (a *unifiedAccountApplier) FinalizeStages(
+	ctx context.Context,
+	indexes []uint64,
+	txs []command.Transaction,
+	results []sequencer.StagedMatchResult,
+) []error {
+	errs := make([]error, len(txs))
+	manager := a.pipeline
+	if manager == nil {
+		for i := range errs {
+			errs[i] = errors.New("gateway: pipelined unified account transactions are unavailable")
+		}
+		return errs
+	}
+	settlementsBy := make([][]account.TradeSettlement, len(txs))
+	mutationsBy := make([][]account.Mutation, len(txs))
+	batch := make([]account.Mutation, 0, len(txs)*2)
+	batchPositions := make([]int, 0, len(txs)*2)
+	for i, tx := range txs {
+		if command.IsAccountOnlyTransaction(tx) {
+			continue
+		}
+		var settlements []account.TradeSettlement
+		if len(results[i].Trades) > 0 {
+			var err error
+			settlements, err = clearing.BuildTradeSettlements(
+				tx.Command.Market,
+				tx.Command.QtyScale,
+				tx.Command.QuoteScale,
+				results[i].Trades,
+			)
+			if err != nil {
+				errs[i] = err
+				break
+			}
+			settlementsBy[i] = settlements
+			settlementMutation := account.Mutation{
+				Kind:        account.MutationSettleTrades,
+				Settlements: settlements,
+				CreatedAt:   unifiedMutationTime(tx.Command.Timestamp),
+			}
+			mutationsBy[i] = append(mutationsBy[i], settlementMutation)
+			batch = append(batch, settlementMutation)
+			batchPositions = append(batchPositions, i)
+		}
+		if reservationID := a.releaseReservationIDObserved(
+			tx,
+			results[i].Trades,
+			results[i].Err,
+			results[i].OrderOpen,
+			results[i].OrderStateKnown,
+		); reservationID != "" {
+			releaseMutation := account.Mutation{
+				Kind:          account.MutationReleaseReservation,
+				ReservationID: reservationID,
+				CreatedAt:     unifiedMutationTime(tx.Command.Timestamp),
+			}
+			mutationsBy[i] = append(mutationsBy[i], releaseMutation)
+			batch = append(batch, releaseMutation)
+			batchPositions = append(batchPositions, i)
+		}
+	}
+	if len(batch) > 0 {
+		batchErrors := manager.ApplyPipelinedMutations(ctx, batch)
+		for i, err := range batchErrors {
+			if err == nil ||
+				errors.Is(err, account.ErrReservationNotFound) ||
+				errors.Is(err, account.ErrOperationNotFound) {
+				continue
+			}
+			position := batchPositions[i]
+			errs[position] = fmt.Errorf("gateway: pipelined account finalize: %w", err)
+			break
+		}
+	}
+	for i := range errs {
+		if errs[i] != nil {
+			for j := i; j < len(txs); j++ {
+				manager.AbortPipelinedTransaction(indexes[j])
+			}
+			return errs
+		}
+	}
+	for i, tx := range txs {
+		if err := manager.FinishPipelinedTransaction(indexes[i]); err != nil {
+			errs[i] = fmt.Errorf("gateway: finish pipelined account transaction: %w", err)
+			for j := i + 1; j < len(txs); j++ {
+				manager.AbortPipelinedTransaction(indexes[j])
+			}
+			return errs
+		}
+		var mutations []account.Mutation
+		if command.IsAccountOnlyTransaction(tx) {
+			mutations, _ = decodeUnifiedAccountEffects(tx.AccountEffects)
+		} else {
+			mutations = mutationsBy[i]
+		}
+		a.publishBalances(ctx, tx, mutations, settlementsBy[i], results[i].Trades)
+	}
+	return errs
+}
+
 // PrepareStage begins an account transaction and applies reservation/deposit
 // effects without waiting for the command's market match. The sequencer calls
 // it in WAL order and may keep multiple staged transactions in flight.
@@ -556,3 +753,4 @@ func unifiedMutationTime(timestamp int64) int64 {
 
 var _ sequencer.TransactionApplier = (*unifiedAccountApplier)(nil)
 var _ sequencer.StagedTransactionApplier = (*unifiedAccountApplier)(nil)
+var _ sequencer.StagedBatchTransactionApplier = (*unifiedAccountApplier)(nil)

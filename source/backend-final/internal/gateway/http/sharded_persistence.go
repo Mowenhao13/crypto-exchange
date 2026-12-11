@@ -809,6 +809,10 @@ func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, erro
 		"EXCHANGE_SEQUENCER_SHARDED_APPLY",
 		false,
 	)
+	options.AccountBatch = envBoolOrDefault(
+		"EXCHANGE_SEQUENCER_ACCOUNT_BATCH",
+		false,
+	)
 	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_APPLY_SHARDS")); value != "" {
 		parsed, err := strconv.Atoi(value)
 		if err != nil || parsed <= 0 {
