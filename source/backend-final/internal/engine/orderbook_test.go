@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -949,4 +950,12 @@ func verifyLimit(t *testing.T, arena *orderArena, limitIdx uint32, limit *Limit)
 		t.Fatal("FIFO list boundary is invalid")
 	}
 	return volume
+}
+
+func TestMissingOrderIsClassifiedAsOrderNotFound(t *testing.T) {
+	book := NewOrderbook()
+	err := book.CancelOrderByIDAt(OrderID(404), 1)
+	if !errors.Is(err, ErrOrderNotFound) {
+		t.Fatalf("cancel missing order error=%v want errors.Is(ErrOrderNotFound)", err)
+	}
 }

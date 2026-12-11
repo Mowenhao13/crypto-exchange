@@ -8,7 +8,10 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
 
-var ErrEventQueueAlreadySet = errors.New("engine: event queue already set")
+var (
+	ErrEventQueueAlreadySet = errors.New("engine: event queue already set")
+	ErrOrderNotFound        = errors.New("engine: order not found")
+)
 
 type PriceTicks = fixedpoint.PriceTicks
 type QtyLots = fixedpoint.QtyLots
@@ -1019,11 +1022,11 @@ func (ob *Orderbook) moveOrderLocked(
 ) ([]TradeEvent, error) {
 	orderIdx, ok := ob.orders[id]
 	if !ok {
-		return nil, fmt.Errorf("order %d not found", id)
+		return nil, fmt.Errorf("order %d not found: %w", id, ErrOrderNotFound)
 	}
 	o := ob.orderAt(orderIdx)
 	if o == nil || o.limitIdx == invalidIdx {
-		return nil, fmt.Errorf("order %d is not open", id)
+		return nil, fmt.Errorf("order %d is not open: %w", id, ErrOrderNotFound)
 	}
 	rules := ob.rules
 	oldLimitIdx := o.limitIdx
@@ -1597,7 +1600,7 @@ func (ob *Orderbook) CancelOrderByIDAt(id OrderID, timestamp int64) error {
 func (ob *Orderbook) cancelOrderByIDLocked(id OrderID, timestamp int64) (OrderSnapshot, error) {
 	orderIdx, ok := ob.orders[id]
 	if !ok {
-		return OrderSnapshot{}, fmt.Errorf("order %d not found", id)
+		return OrderSnapshot{}, fmt.Errorf("order %d not found: %w", id, ErrOrderNotFound)
 	}
 	o := ob.orderAt(orderIdx)
 	if o == nil {

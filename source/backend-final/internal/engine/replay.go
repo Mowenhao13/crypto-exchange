@@ -93,7 +93,7 @@ func (ob *Orderbook) replayPlaceLimit(operation ReplayOperation) error {
 func (ob *Orderbook) replayCancel(operation ReplayOperation) error {
 	orderIdx, ok := ob.orders[operation.Spec.ID]
 	if !ok {
-		return fmt.Errorf("order %d not found", operation.Spec.ID)
+		return fmt.Errorf("order %d not found: %w", operation.Spec.ID, ErrOrderNotFound)
 	}
 	order := ob.orderAt(orderIdx)
 	if order == nil {

@@ -615,7 +615,7 @@ func recoverShardedBooks(
 			if applyErr == nil {
 				return nil
 			}
-			if !sequencer.IsTransactionDomainError(applyErr) {
+			if !recoveryDomainError(applyErr) {
 				return fmt.Errorf(
 					"gateway: recover unified account transaction %d: %w",
 					index,
@@ -652,7 +652,7 @@ func recoverShardedBooks(
 			applyErr = applyReplayCommand(book, cmd)
 		}
 		if applyErr != nil {
-			if unifiedApplier != nil && !sequencer.IsTransactionDomainError(applyErr) {
+			if unifiedApplier != nil && !recoveryDomainError(applyErr) {
 				return fmt.Errorf(
 					"gateway: recover unified transaction %d: %w",
 					index,
@@ -678,6 +678,12 @@ func recoverShardedBooks(
 		initial[string(market)] = lastIndex
 	}
 	return initial, nil
+}
+
+func recoveryDomainError(err error) bool {
+	return sequencer.IsTransactionDomainError(err) ||
+		account.IsDomainError(err) ||
+		errors.Is(err, engine.ErrOrderNotFound)
 }
 
 func applyReplayCommand(book *engine.Orderbook, cmd command.Command) error {
