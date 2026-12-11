@@ -6,8 +6,9 @@ import (
 )
 
 type hub struct {
-	mu          sync.RWMutex
-	subscribers map[string]map[*Subscription]struct{}
+	mu               sync.RWMutex
+	subscribers      map[string]map[*Subscription]struct{}
+	subscriberCounts sync.Map
 }
 
 type Subscription struct {
@@ -38,6 +39,7 @@ func (h *hub) subscribe(market string, buffer int) *Subscription {
 		h.subscribers[market] = marketSubscribers
 	}
 	marketSubscribers[subscription] = struct{}{}
+	h.subscriberCount(market).Add(1)
 	h.mu.Unlock()
 	return subscription
 }
@@ -56,9 +58,16 @@ func (h *hub) publish(market string, message Message) {
 }
 
 func (h *hub) hasSubscribers(market string) bool {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.subscribers[market]) > 0
+	value, ok := h.subscriberCounts.Load(market)
+	return ok && value.(*atomic.Int32).Load() > 0
+}
+
+func (h *hub) subscriberCount(market string) *atomic.Int32 {
+	if value, ok := h.subscriberCounts.Load(market); ok {
+		return value.(*atomic.Int32)
+	}
+	count, _ := h.subscriberCounts.LoadOrStore(market, new(atomic.Int32))
+	return count.(*atomic.Int32)
 }
 
 func (h *hub) unsubscribe(subscription *Subscription) {
@@ -74,6 +83,7 @@ func (h *hub) unsubscribe(subscription *Subscription) {
 		delete(h.subscribers, subscription.market)
 	}
 	close(subscription.messages)
+	h.subscriberCount(subscription.market).Add(-1)
 }
 
 func (s *Subscription) Messages() <-chan Message {

@@ -816,7 +816,7 @@ func TestSequencerRejectsWhenInFlightIsFull(t *testing.T) {
 		journal,
 		map[string]*engine.Orderbook{"ETH-USDT": engine.NewOrderbook()},
 		Options{
-			MaxBatch:     1,
+			MaxBatch:     2,
 			CollectBatch: 1,
 			MaxDelay:     100 * time.Millisecond,
 			CommitDelay:  100 * time.Millisecond,

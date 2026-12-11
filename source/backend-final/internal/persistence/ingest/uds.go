@@ -16,15 +16,16 @@ import (
 )
 
 const (
-	requestMagic         uint32 = 0x4e495843
-	requestVersionV1     uint16 = 1
-	requestVersionV2     uint16 = 2
-	requestVersionV3     uint16 = 3
-	requestHeaderSize    uint16 = 16
-	maxPayloadSize              = 16 << 20
-	maxBatchItems               = 65_535
-	batchResponseVersion        = byte(2)
-	requestVersion              = requestVersionV1
+	requestMagic              uint32 = 0x4e495843
+	requestVersionV1          uint16 = 1
+	requestVersionV2          uint16 = 2
+	requestVersionV3          uint16 = 3
+	requestHeaderSize         uint16 = 16
+	maxPayloadSize                   = 16 << 20
+	maxBatchItems                    = 65_535
+	maxRetainedRequestPayload        = 1 << 20
+	batchResponseVersion             = byte(2)
+	requestVersion                   = requestVersionV1
 )
 
 var (
@@ -141,8 +142,10 @@ func (s *Server) handle(conn net.Conn) {
 		_ = conn.Close()
 	}()
 
+	var readBuffer []byte
 	for {
-		version, payloads, timeout, err := readRequest(conn)
+		version, payloads, timeout, nextBuffer, err := readRequestInto(conn, readBuffer)
+		readBuffer = nextBuffer
 		if errors.Is(err, io.EOF) {
 			return
 		}
@@ -165,11 +168,17 @@ func (s *Server) handle(conn net.Conn) {
 			if err := writeBatchResponse(conn, results, appendErr); err != nil {
 				return
 			}
+			if cap(readBuffer) > maxRetainedRequestPayload {
+				readBuffer = nil
+			}
 			continue
 		}
 		index, appendErr := s.appender.Append(s.ctx, payloads[0])
 		if err := writeResponse(conn, index, appendErr); err != nil {
 			return
+		}
+		if cap(readBuffer) > maxRetainedRequestPayload {
+			readBuffer = nil
 		}
 	}
 }
@@ -428,43 +437,56 @@ func writeRequestVersion(w io.Writer, version uint16, payload []byte) error {
 }
 
 func readRequest(r io.Reader) (uint16, [][]byte, time.Duration, error) {
+	version, payloads, timeout, _, err := readRequestInto(r, nil)
+	return version, payloads, timeout, err
+}
+
+func readRequestInto(
+	r io.Reader,
+	buffer []byte,
+) (uint16, [][]byte, time.Duration, []byte, error) {
 	var header [requestHeaderSize]byte
 	n, err := io.ReadFull(r, header[:])
 	if err == io.EOF && n == 0 {
-		return 0, nil, 0, io.EOF
+		return 0, nil, 0, buffer, io.EOF
 	}
 	if err != nil {
-		return 0, nil, 0, fmt.Errorf("%w: header", ErrInvalidFrame)
+		return 0, nil, 0, buffer, fmt.Errorf("%w: header", ErrInvalidFrame)
 	}
 	version := binary.LittleEndian.Uint16(header[4:6])
 	if binary.LittleEndian.Uint32(header[0:4]) != requestMagic ||
 		(version != requestVersionV1 && version != requestVersionV2 && version != requestVersionV3) ||
 		binary.LittleEndian.Uint16(header[6:8]) != requestHeaderSize {
-		return version, nil, 0, ErrInvalidFrame
+		return version, nil, 0, buffer, ErrInvalidFrame
 	}
 	payloadSize := binary.LittleEndian.Uint32(header[8:12])
 	if payloadSize > maxPayloadSize {
-		return version, nil, 0, fmt.Errorf("%w: payload too large", ErrInvalidFrame)
+		return version, nil, 0, buffer, fmt.Errorf("%w: payload too large", ErrInvalidFrame)
 	}
-	payload := make([]byte, payloadSize)
+	if cap(buffer) < int(payloadSize) {
+		buffer = make([]byte, payloadSize)
+	} else {
+		buffer = buffer[:payloadSize]
+	}
+	payload := buffer
 	if _, err := io.ReadFull(r, payload); err != nil {
-		return version, nil, 0, fmt.Errorf("%w: payload", ErrInvalidFrame)
+		return version, nil, 0, buffer, fmt.Errorf("%w: payload", ErrInvalidFrame)
 	}
 	if crc32.ChecksumIEEE(payload) != binary.LittleEndian.Uint32(header[12:16]) {
-		return version, nil, 0, fmt.Errorf("%w: checksum mismatch", ErrInvalidFrame)
+		return version, nil, 0, buffer, fmt.Errorf("%w: checksum mismatch", ErrInvalidFrame)
 	}
 	if version == requestVersionV1 {
-		return version, [][]byte{payload}, 0, nil
+		return version, [][]byte{payload}, 0, buffer, nil
 	}
 	if version == requestVersionV3 {
 		payloads, timeout, err := decodeBatchPayloadV3(payload)
-		return version, payloads, timeout, err
+		return version, payloads, timeout, buffer, err
 	}
 	payloads, err := decodeBatchPayload(payload)
 	if err != nil {
-		return version, nil, 0, err
+		return version, nil, 0, buffer, err
 	}
-	return version, payloads, 0, nil
+	return version, payloads, 0, buffer, nil
 }
 
 func encodeBatchPayload(payloads [][]byte) ([]byte, error) {

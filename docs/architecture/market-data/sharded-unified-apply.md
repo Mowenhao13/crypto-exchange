@@ -203,6 +203,10 @@ overhead while preserving one global WAL order:
   matching for later chunks to overlap finalization of earlier chunks.
 - account mutation/result/error/settlement bookkeeping is reused by the single
   ordered coordinator instead of allocating large per-command mutation arrays.
+- the ingest server reuses each connection's request payload buffer, eliminating
+  the 2.1 GB/run `readRequest` allocation without changing frame lifetime;
+- market-data subscriber presence uses a per-market atomic count, removing the
+  global hub read lock from every event.
 
 ### A/B Result
 
@@ -212,13 +216,13 @@ Environment: 16 vCPU, one user, 64 ordered lanes, 2048/2048 replay batches,
 | Account pipeline | Final actual | Final run-average | Peak run-average | RSS | CPU | Errors |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Scalar staged (`ACCOUNT_BATCH=false`) | 375.2K | 387.6K | 394.6K | 3.36 GiB | 5.76 cores | 0 |
-| Chunked batch staged (`ACCOUNT_BATCH=true`) | **402.6K** | **415.4K** | **422.8K** | 3.46 GiB | 6.04 cores | 0 |
+| Chunked batch staged (`ACCOUNT_BATCH=true`) | **400.9K** | **421.8K** | **433.3K** | 3.44 GiB | 5.70 cores | 0 |
 
-Final-sample cancel mix was about `144K/s` active and `59K/s` passive, batch
-p99 stayed near `492 ms`, and projection lag remained below `0.3 s` at the final
-sample. The measured single-user planning range is now **400K-425K run-average
+Final-sample cancel mix was about `146K/s` active and `61K/s` passive, batch
+p99 stayed near `487 ms`, and projection lag remained below `0.2 s` at the final
+sample. The measured single-user planning range is now **400K-435K run-average
 commands/s**.
 
 The remaining 450K+ work is in the parallel side of the pipeline rather than the
 ordered account stage: market-data aggregation, event-router fanout, large
-ring-buffer value copies, and ingest/read-buffer allocation.
+ring-buffer value copies, and the remaining batch-ingest decode/slice overhead.
