@@ -122,3 +122,20 @@ func TestPlanValidationRejectsCPUOrderMismatch(t *testing.T) {
 		t.Fatal("expected CPU order mismatch")
 	}
 }
+
+func TestPlanValidationAllowsCPULaneOversubscription(t *testing.T) {
+	plan := Plan{
+		Version:        PlanVersion,
+		Source:         "test",
+		Strategy:       Strategy,
+		PartitionCount: 2,
+		CPUs:           []int{0, 0},
+		Partitions: []Spec{
+			{ID: 0, CPU: 0, Stocks: []StockSpec{{StockLocate: 1, Stock: "A", Market: "A-USDT"}}},
+			{ID: 1, CPU: 0, Stocks: []StockSpec{{StockLocate: 2, Stock: "B", Market: "B-USDT"}}},
+		},
+	}
+	if err := plan.Validate(); err != nil {
+		t.Fatalf("CPU lane oversubscription rejected: %v", err)
+	}
+}

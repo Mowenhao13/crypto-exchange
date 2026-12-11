@@ -99,11 +99,13 @@ Current A/B measurements for a 350K target, 16 apply shards, one user:
 | 3072/3072 | 306.8K | 306.8K | 2.47 GiB | 5.25 cores | ~243 ms |
 | 4096/4096 | 304.3K | 306.5K | 2.48 GiB | 5.23 cores | ~244 ms |
 
-The measured current ceiling is therefore about **300K-310K run-average**
-with one user and the existing 16 prepartitioned ITCH lanes. The next supply
-increase requires true per-partition in-flight batch pipelining; simply raising
-the in-flight counter is not sufficient because each partition currently waits
-for its UDS response.
+The measured current ceiling is about **300K-330K run-average** with one user:
+16 prepartitioned lanes reached about 306K; 32 oversubscribed ordered lanes
+reached about 321K; 64 lanes (four ordered lanes per CPU) reached about 329K at
+a 350K target with 2048/2048 batches and `max-inflight-commands=16384`.
+The 64-lane run used 3.18 GiB RSS and had a higher batch p99 (~492ms), so the
+default rollout should use the smallest lane count that satisfies the target;
+32 lanes are the safer latency/throughput compromise.
 
 ## Account Batch A/B
 

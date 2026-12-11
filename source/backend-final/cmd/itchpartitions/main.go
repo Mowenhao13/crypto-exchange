@@ -48,13 +48,20 @@ func main() {
 		partitionCount = min(runtime.GOMAXPROCS(0), len(cpus))
 	}
 	if partitionCount > len(cpus) {
-		fmt.Fprintf(
-			os.Stderr,
-			"partitions=%d exceeds available CPUs=%d\n",
-			partitionCount,
-			len(cpus),
-		)
-		os.Exit(64)
+		if partitionCount%len(cpus) != 0 {
+			fmt.Fprintf(
+				os.Stderr,
+				"partitions=%d must be a multiple of available CPUs=%d for lane oversubscription\n",
+				partitionCount,
+				len(cpus),
+			)
+			os.Exit(64)
+		}
+		baseCPUs := append([]int(nil), cpus...)
+		cpus = make([]int, partitionCount)
+		for i := range cpus {
+			cpus[i] = baseCPUs[i%len(baseCPUs)]
+		}
 	}
 
 	weights, err := partition.Scan(source, quote)

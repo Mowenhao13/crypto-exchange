@@ -115,7 +115,6 @@ func (p Plan) Validate() error {
 	}
 	seenStocks := make(map[uint16]struct{})
 	seenMarkets := make(map[string]struct{})
-	seenCPUs := make(map[int]struct{})
 	for index, spec := range p.Partitions {
 		if spec.ID != index {
 			return fmt.Errorf("partition: partition[%d] id=%d", index, spec.ID)
@@ -132,10 +131,8 @@ func (p Plan) Validate() error {
 		if spec.CPU < 0 {
 			return fmt.Errorf("partition: partition %d invalid CPU %d", spec.ID, spec.CPU)
 		}
-		if _, duplicate := seenCPUs[spec.CPU]; duplicate {
-			return fmt.Errorf("partition: duplicate CPU %d", spec.CPU)
-		}
-		seenCPUs[spec.CPU] = struct{}{}
+		// Multiple ordered lanes may intentionally share a CPU when a host
+		// has fewer CPUs than the desired in-flight partition count.
 		if len(spec.Stocks) == 0 {
 			return fmt.Errorf("partition: partition %d has no stocks", spec.ID)
 		}

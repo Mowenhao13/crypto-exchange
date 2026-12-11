@@ -39,14 +39,16 @@ internal/replay/partition
 5. 剩余股票按 LPT（Longest Processing Time first）装入当前权重最低的分区。
 6. 输出不可变的 `partition-plan.json`。
 
-分区数默认等于进程可用 CPU 数。每个分区必须映射到唯一 CPU：
+分区数默认等于进程可用 CPU 数。为了增加每个 CPU 的在途 UDS 批次，计划也可
+显式允许 CPU lane oversubscription：
 
 ```text
-1 Partition = 1 CPU = 1 ordered consumer = 1 SPSC ring
+1 CPU = 1..4 ordered partitions = 1 ordered consumer per partition
 ```
 
-计划在盘中不迁移。成交量分布变化后，只允许在盘后或下一轮 replay 开始前重新
-扫描并替换计划。
+每个 partition 仍由一个 consumer 和一条 SPSC ring 负责，同股顺序不因 oversubscription
+改变。计划在盘中不迁移。成交量分布变化后，只允许在盘后或下一轮 replay
+开始前重新扫描并替换计划。
 
 生成命令：
 
@@ -125,11 +127,10 @@ crypto.exchange.itch.pool.pending
 均为所有分区 SPSC ring 当前长度之和。`pool.workers` 和 `pool.capacity` 等于
 静态分区数。
 
-`-max-inflight-commands` 在分区模式下是“每分区”额度。systemd 使用 `256`，
-因为单批最多展开 128 条命令，256 允许每分区最多两个 batch 并行，同时把 32
-分区的理论瞬时在途上限限制为 `32 * 256 = 8192`。早期使用 512 时理论上限为
-16384，账户扣减尾部会把多个分区同时放大成 sequencer ingress 突发，产生
-`ingress full` 拒绝和约 2 秒的 UDS batch p99。
+`-max-inflight-commands` 在分区模式下是“每分区”额度。当前高吞吐 profile
+使用 `16384`，以允许大 batch（2048/3072）避免 Little's Law 的固定窗口瓶颈；
+实际 lane 数由 partition plan 决定。单用户 64-lane 测试约达到 329K
+run-average；32-lane 约达到 321K，且 RSS/尾延迟更低，是更保守的部署选择。
 
 ## 6. 运行配置
 
@@ -145,9 +146,9 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -partition-plan .../partition-plan.json
 -pin-cpus
 -queue-depth 262144
--batch-size 256
--max-batch-commands 128
--max-inflight-commands 256
+-batch-size 2048
+-max-batch-commands 2048
+-max-inflight-commands 16384
 -max-outstanding 65536
 -max-outstanding-per-worker 65536
 -max-outstanding-per-market 32768
