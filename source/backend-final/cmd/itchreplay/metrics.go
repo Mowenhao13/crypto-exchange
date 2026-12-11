@@ -26,6 +26,8 @@ type replayMetrics struct {
 	poolCapacity       metric.Int64ObservableGauge
 	commandRate        metric.Float64ObservableGauge
 	averageCommandRate metric.Float64ObservableGauge
+	activeCancelRate   metric.Float64ObservableGauge
+	passiveCancelRate  metric.Float64ObservableGauge
 }
 
 func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, error) {
@@ -186,6 +188,20 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 	if err != nil {
 		return nil, err
 	}
+	activeCancelRate, err := meter.Float64ObservableGauge(
+		"crypto.exchange.itch.active.cancel.rate",
+		metric.WithDescription("Run-average active ITCH cancel rate initiated by Cancel, Delete, or Replace messages."),
+	)
+	if err != nil {
+		return nil, err
+	}
+	passiveCancelRate, err := meter.Float64ObservableGauge(
+		"crypto.exchange.itch.passive.cancel.rate",
+		metric.WithDescription("Run-average passive cancel rate caused by replay outstanding-order eviction."),
+	)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := meter.RegisterCallback(
 		func(_ context.Context, observer metric.Observer) error {
 			pool := state.replayPoolStats()
@@ -198,6 +214,8 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 			observer.ObserveInt64(poolCapacity, pool.Capacity)
 			observer.ObserveFloat64(commandRate, state.currentCommandRate())
 			observer.ObserveFloat64(averageCommandRate, state.averageCommandRate())
+			observer.ObserveFloat64(activeCancelRate, state.activeCancelRate())
+			observer.ObserveFloat64(passiveCancelRate, state.passiveCancelRate())
 			return nil
 		},
 		liveOrders,
@@ -209,6 +227,8 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 		poolCapacity,
 		commandRate,
 		averageCommandRate,
+		activeCancelRate,
+		passiveCancelRate,
 	); err != nil {
 		return nil, err
 	}
@@ -230,6 +250,8 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 		poolCapacity:       poolCapacity,
 		commandRate:        commandRate,
 		averageCommandRate: averageCommandRate,
+		activeCancelRate:   activeCancelRate,
+		passiveCancelRate:  passiveCancelRate,
 	}, nil
 }
 
@@ -303,7 +325,9 @@ func (m *replayMetrics) validate() error {
 		m.poolPending == nil ||
 		m.poolCapacity == nil ||
 		m.commandRate == nil ||
-		m.averageCommandRate == nil {
+		m.averageCommandRate == nil ||
+		m.activeCancelRate == nil ||
+		m.passiveCancelRate == nil {
 		return fmt.Errorf("itch replay metrics are not initialized")
 	}
 	return nil

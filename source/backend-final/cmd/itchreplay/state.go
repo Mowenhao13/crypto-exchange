@@ -89,6 +89,14 @@ func (s *runState) averageCommandRate() float64 {
 	return ratePerSecond(s.commands.Load(), time.Since(s.started).Seconds())
 }
 
+func (s *runState) activeCancelRate() float64 {
+	return ratePerSecond(s.activeCancels.Load(), time.Since(s.started).Seconds())
+}
+
+func (s *runState) passiveCancelRate() float64 {
+	return ratePerSecond(s.passiveCancels.Load(), time.Since(s.started).Seconds())
+}
+
 func (s *runState) shouldLogError(class string, now time.Time) bool {
 	s.errorLogMu.Lock()
 	defer s.errorLogMu.Unlock()

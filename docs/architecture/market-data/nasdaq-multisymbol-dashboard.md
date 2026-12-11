@@ -352,6 +352,7 @@ topk(10, crypto_exchange_market_active_orders)
 rate(crypto_exchange_sequencer_sequenced_total[1m])
 max(crypto_exchange_account_unified_command_index)
 max(crypto_exchange_account_projection_lag)
+max(crypto_exchange_account_projection_lag_seconds) or vector(0)
 max(crypto_exchange_account_snapshot_index)
 sum(rate(crypto_exchange_account_projection_errors_total[1m])) or vector(0)
 sum(rate(crypto_exchange_account_domain_errors_total[1m])) or vector(0)
@@ -361,7 +362,8 @@ sum(rate(crypto_exchange_account_domain_errors_total[1m])) or vector(0)
 
 - unified commands/s：Sequencer 每秒完成排序的撮合与账户事务数。
 - unified command index：Account 状态机已提交的 Command WAL 水位。
-- projection lag：尚未反映到 MySQL 脏余额投影的统一命令 index 差。
+- projection lag：尚未反映到 MySQL 脏余额投影的统一命令 index 差，用于确认积压规模。
+- projection lag seconds：最老未投影命令的年龄；Prometheus 告警以该时间指标为准。
 - account snapshot index：最近 Account snapshot 覆盖的统一命令水位。
 - projection errors/s：compact balance UPSERT 失败速率。
 - domain errors/s：余额不足、reservation 冲突等确定性业务拒绝。
@@ -475,6 +477,8 @@ histogram_quantile(0.99, ...attempt_duration... ) * 1000
 sum(rate(crypto_exchange_itch_messages_total[1m])) or vector(0)
 sum(rate(crypto_exchange_itch_commands_total[1m])) or vector(0)
 sum(rate(crypto_exchange_itch_errors_total[1m])) or vector(0)
+max(crypto_exchange_itch_active_cancel_rate) or vector(0)
+max(crypto_exchange_itch_passive_cancel_rate) or vector(0)
 ```
 
 含义：
@@ -482,6 +486,8 @@ sum(rate(crypto_exchange_itch_errors_total[1m])) or vector(0)
 - ITCH messages/s：loader 解码并消费的 ITCH 消息速率。
 - exchange commands/s：loader 向 Exchange 提交的命令速率。
 - ITCH errors/s：消息解码、命令编码或 UDS 提交错误速率。
+- active cancel rate/s：由 ITCH `Cancel`、`Delete` 或 `Replace` 主动触发的撤单平均速率。
+- passive cancel rate/s：为遵守 replay 未完成订单上限而被动淘汰订单的平均速率。
 
 判读：
 
@@ -536,17 +542,19 @@ max(crypto_exchange_wal_durable_index - crypto_exchange_wal_base_index) or vecto
 ```promql
 sum(rate(crypto_exchange_account_domain_errors_total[1m])) or vector(0)
 max(crypto_exchange_account_projection_lag) or vector(0)
+max(crypto_exchange_account_projection_lag_seconds) or vector(0)
 ```
 
 含义：
 
 - domain errors/s：统一账户状态机返回的确定性业务拒绝。
 - projection lag：MySQL compact balance projection 尚未覆盖的命令水位。
+- projection lag seconds：积压持续时长；超过 1 秒并持续 30 秒触发 warning。
 
 判读：
 
 - Domain error 突增通常来自余额、reservation 幂等或资金配置变化。
-- Projection lag 突增应先检查 MySQL commit 延迟和投影错误日志。
+- Projection lag seconds 持续大于 1 秒时，应先检查 MySQL commit 延迟和投影错误日志；绝对 command lag 只用于判断积压规模。
 - 该面板不参与 submission latency 的准入判断。
 
 ### 17. Process CPU, Threads and FDs

@@ -30,9 +30,10 @@ type Market struct {
 	applier TransactionApplier
 	onFatal func(error)
 
-	applyCh chan applyRequest
-	done    chan struct{}
-	closeMu sync.Once
+	applyQueue *marketApplyQueue
+	inline     bool
+	done       chan struct{}
+	closeMu    sync.Once
 
 	lastApplied uint64
 }
@@ -42,6 +43,7 @@ func newMarket(
 	book *engine.Orderbook,
 	initialIndex uint64,
 	applyQueueSize int,
+	inline bool,
 	applier TransactionApplier,
 ) *Market {
 	market := &Market{
@@ -49,14 +51,20 @@ func newMarket(
 		book:        book,
 		gate:        &sync.Mutex{},
 		applier:     applier,
-		applyCh:     make(chan applyRequest, applyQueueSize),
+		inline:      inline,
 		done:        make(chan struct{}),
 		lastApplied: initialIndex,
+	}
+	if !inline {
+		market.applyQueue = newMarketApplyQueue(applyQueueSize)
 	}
 	return market
 }
 
 func (m *Market) start() {
+	if m.inline {
+		return
+	}
 	go m.run()
 }
 
@@ -78,84 +86,111 @@ func (m *Market) LastIndex() (uint64, error) {
 }
 
 // begin enqueues one durable command. The market worker owns completion and
-// writes directly to the caller's response channel.
+// writes directly to the caller's response channel. In inline mode the fixed
+// WAL executor invokes the same single-writer path directly.
 func (m *Market) begin(
 	index uint64,
 	tx command.Transaction,
 	request submitRequest,
 ) error {
-	select {
-	case m.applyCh <- applyRequest{index: index, transaction: tx, request: request}:
+	if m.inline {
+		m.execute(&applyRequest{index: index, transaction: tx, request: request})
 		return nil
-	case <-m.done:
+	}
+	apply := m.applyQueue.acquire()
+	apply.index = index
+	apply.transaction = tx
+	apply.request = request
+	if !m.applyQueue.push(apply) {
 		return fmt.Errorf("sequencer: market %s is closed", m.name)
 	}
+	return nil
 }
 
-// advance enqueues a no-op barrier so a market with no commands in a batch still
-// records the global WAL index after all earlier market work is applied.
+// advance records a no-op barrier so a market with no commands in a batch still
+// advances the global WAL index after all earlier market work is applied.
 func (m *Market) advance(index uint64) error {
-	select {
-	case m.applyCh <- applyRequest{index: index, advanceOnly: true}:
+	if m.inline {
+		m.gate.Lock()
+		if index > atomic.LoadUint64(&m.lastApplied) {
+			atomic.StoreUint64(&m.lastApplied, index)
+		}
+		m.gate.Unlock()
 		return nil
-	case <-m.done:
+	}
+	apply := m.applyQueue.acquire()
+	apply.index = index
+	apply.advanceOnly = true
+	if !m.applyQueue.push(apply) {
 		return fmt.Errorf("sequencer: market %s is closed", m.name)
 	}
+	return nil
 }
 
 func (m *Market) run() {
 	defer close(m.done)
-	for request := range m.applyCh {
-		m.gate.Lock()
-		if request.advanceOnly {
-			if request.index > atomic.LoadUint64(&m.lastApplied) {
-				atomic.StoreUint64(&m.lastApplied, request.index)
-			}
-			m.gate.Unlock()
-			continue
+	for {
+		request, ok := m.applyQueue.pop()
+		if !ok {
+			return
 		}
-
-		result := Result{Index: request.index}
-		var trades []engine.TradeEvent
-		var err error
-		if m.applier != nil {
-			if prepareErr := m.applier.Prepare(
-				context.Background(),
-				request.index,
-				request.transaction,
-			); prepareErr != nil {
-				err = prepareErr
-				if !IsTransactionDomainError(prepareErr) && m.onFatal != nil {
-					m.onFatal(prepareErr)
-				}
-			} else {
-				trades, err = applyCommand(m.book, request.transaction.Command)
-				if finalizeErr := m.applier.Finalize(
-					context.Background(),
-					request.index,
-					request.transaction,
-					trades,
-					err,
-				); finalizeErr != nil {
-					err = finalizeErr
-					if !IsTransactionDomainError(finalizeErr) && m.onFatal != nil {
-						m.onFatal(finalizeErr)
-					}
-				}
-			}
-		} else {
-			trades, err = applyCommand(m.book, request.transaction.Command)
-		}
-		result.Trades = trades
-		atomic.StoreUint64(&m.lastApplied, request.index)
-		m.gate.Unlock()
-		request.request.finish(result, err)
+		m.execute(request)
+		m.applyQueue.release(request)
 	}
 }
 
+func (m *Market) execute(request *applyRequest) {
+	m.gate.Lock()
+	defer m.gate.Unlock()
+	if request.advanceOnly {
+		if request.index > atomic.LoadUint64(&m.lastApplied) {
+			atomic.StoreUint64(&m.lastApplied, request.index)
+		}
+		return
+	}
+
+	result := Result{Index: request.index}
+	var trades []engine.TradeEvent
+	var err error
+	if m.applier != nil {
+		if prepareErr := m.applier.Prepare(
+			context.Background(),
+			request.index,
+			request.transaction,
+		); prepareErr != nil {
+			err = prepareErr
+			if !IsTransactionDomainError(prepareErr) && m.onFatal != nil {
+				m.onFatal(prepareErr)
+			}
+		} else {
+			trades, err = applyCommand(m.book, request.transaction.Command)
+			if finalizeErr := m.applier.Finalize(
+				context.Background(),
+				request.index,
+				request.transaction,
+				trades,
+				err,
+			); finalizeErr != nil {
+				err = finalizeErr
+				if !IsTransactionDomainError(finalizeErr) && m.onFatal != nil {
+					m.onFatal(finalizeErr)
+				}
+			}
+		}
+	} else {
+		trades, err = applyCommand(m.book, request.transaction.Command)
+	}
+	result.Trades = trades
+	atomic.StoreUint64(&m.lastApplied, request.index)
+	request.request.finish(result, err)
+}
+
 func (m *Market) close() error {
+	if m.inline {
+		return nil
+	}
 	m.closeMu.Do(func() {
-		close(m.applyCh)
+		m.applyQueue.close()
 	})
 	<-m.done
 	return nil

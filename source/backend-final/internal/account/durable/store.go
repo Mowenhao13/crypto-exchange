@@ -19,7 +19,8 @@ const (
 	defaultAccountSnapshotInterval       = 30 * time.Minute
 	defaultAccountHistoryLimit           = 131_072
 	defaultAccountProjectionDrain        = 30 * time.Second
-	defaultAccountBalanceProjectionEvery = 250 * time.Millisecond
+	defaultAccountBalanceProjectionEvery = 100 * time.Millisecond
+	unifiedCommandTimeRingSize           = 1 << 20
 )
 
 var (
@@ -61,15 +62,18 @@ type Store struct {
 	bootstrapActive bool
 	bootstrapSealed atomic.Bool
 
-	unifiedMu      sync.Mutex
-	unifiedOrderMu sync.Mutex
-	unifiedWaiters map[uint64]chan struct{}
-	unifiedActive  bool
-	unifiedIndex   atomic.Uint64
+	unifiedMu         sync.Mutex
+	unifiedOrderMu    sync.Mutex
+	unifiedWaiters    map[uint64]chan struct{}
+	unifiedWaiterPool sync.Pool
+	unifiedActive     bool
+	unifiedIndex      atomic.Uint64
 
-	projectMu       sync.Mutex
-	projectedIndex  atomic.Uint64
-	snapshotCommand atomic.Uint64
+	projectMu                  sync.Mutex
+	projectedIndex             atomic.Uint64
+	projectionBacklogSinceNano atomic.Int64
+	unifiedCommandTimes        []int64
+	snapshotCommand            atomic.Uint64
 
 	changeVersion         atomic.Uint64
 	snapshotChangeVersion atomic.Uint64
@@ -167,8 +171,15 @@ func Open(config Config) (*Store, error) {
 		closeDone:       make(chan struct{}),
 	}
 	store.unifiedWaiters = make(map[uint64]chan struct{})
+	store.unifiedCommandTimes = make([]int64, unifiedCommandTimeRingSize)
+	store.unifiedWaiterPool.New = func() any {
+		return make(chan struct{}, 1)
+	}
 	store.unifiedIndex.Store(snapshot.CommandIndex)
 	store.snapshotCommand.Store(snapshot.CommandIndex)
+	if snapshot.CommandIndex > 0 {
+		store.projectionBacklogSinceNano.Store(time.Now().UnixNano())
+	}
 	store.changeVersion.Store(snapshot.ChangeVersion)
 	store.snapshotChangeVersion.Store(snapshot.ChangeVersion)
 
@@ -573,18 +584,51 @@ func (s *Store) AccountStats() account.RuntimeStats {
 	unified := s.unifiedIndex.Load()
 	projected := s.projectedIndex.Load()
 	lag := uint64(0)
+	lagSeconds := float64(0)
 	if unified > projected {
 		lag = unified - projected
+		lagSeconds = s.projectionLagSeconds(unified, projected)
 	}
 	return account.RuntimeStats{
-		DurableIndex:        unified,
-		ProjectionIndex:     projected,
-		ProjectionLag:       lag,
-		SnapshotIndex:       s.snapshotCommand.Load(),
-		UnifiedCommandIndex: unified,
-		ProjectionErrors:    s.projectionErrors.Load(),
-		DomainErrors:        s.domainErrors.Load(),
+		DurableIndex:         unified,
+		ProjectionIndex:      projected,
+		ProjectionLag:        lag,
+		ProjectionLagSeconds: lagSeconds,
+		SnapshotIndex:        s.snapshotCommand.Load(),
+		UnifiedCommandIndex:  unified,
+		ProjectionErrors:     s.projectionErrors.Load(),
+		DomainErrors:         s.domainErrors.Load(),
 	}
+}
+
+func (s *Store) projectionLagSeconds(unified, projected uint64) float64 {
+	if unified <= projected {
+		return 0
+	}
+	s.unifiedOrderMu.Lock()
+	if len(s.unifiedCommandTimes) > 0 {
+		oldest := projected + 1
+		size := uint64(len(s.unifiedCommandTimes))
+		if oldest <= unified && unified-oldest < size {
+			if since := s.unifiedCommandTimes[oldest%size]; since > 0 {
+				s.unifiedOrderMu.Unlock()
+				seconds := time.Since(time.Unix(0, since)).Seconds()
+				if seconds < 0 {
+					return 0
+				}
+				return seconds
+			}
+		}
+	}
+	s.unifiedOrderMu.Unlock()
+	if since := s.projectionBacklogSinceNano.Load(); since > 0 {
+		seconds := time.Since(time.Unix(0, since)).Seconds()
+		if seconds < 0 {
+			return 0
+		}
+		return seconds
+	}
+	return 0
 }
 
 func (s *Store) CaptureSnapshot(ctx context.Context) error {
@@ -631,13 +675,20 @@ func (s *Store) BeginUnifiedTransaction(commandIndex uint64) error {
 		}
 		waiter := s.unifiedWaiters[commandIndex]
 		if waiter == nil {
-			waiter = make(chan struct{})
+			waiter = s.acquireUnifiedWaiter()
 			s.unifiedWaiters[commandIndex] = waiter
 		}
 		s.unifiedOrderMu.Unlock()
 		select {
 		case <-waiter:
+			s.releaseUnifiedWaiter(waiter)
 		case <-s.ctx.Done():
+			s.unifiedOrderMu.Lock()
+			if current := s.unifiedWaiters[commandIndex]; current == waiter {
+				delete(s.unifiedWaiters, commandIndex)
+			}
+			s.unifiedOrderMu.Unlock()
+			s.releaseUnifiedWaiter(waiter)
 			return ErrClosed
 		}
 		s.unifiedOrderMu.Lock()
@@ -656,20 +707,63 @@ func (s *Store) BeginUnifiedTransaction(commandIndex uint64) error {
 	return nil
 }
 
+func (s *Store) acquireUnifiedWaiter() chan struct{} {
+	waiter := s.unifiedWaiterPool.Get().(chan struct{})
+	select {
+	case <-waiter:
+	default:
+	}
+	return waiter
+}
+
+func (s *Store) releaseUnifiedWaiter(waiter chan struct{}) {
+	if waiter == nil {
+		return
+	}
+	select {
+	case <-waiter:
+	default:
+	}
+	s.unifiedWaiterPool.Put(waiter)
+}
+
 func (s *Store) wakeUnifiedWaiterLocked(commandIndex uint64) {
 	waiter := s.unifiedWaiters[commandIndex]
 	if waiter == nil {
 		return
 	}
 	delete(s.unifiedWaiters, commandIndex)
-	close(waiter)
+	select {
+	case waiter <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Store) wakeAllUnifiedWaitersLocked() {
 	for commandIndex, waiter := range s.unifiedWaiters {
 		delete(s.unifiedWaiters, commandIndex)
-		close(waiter)
+		select {
+		case waiter <- struct{}{}:
+		default:
+		}
 	}
+}
+
+func (s *Store) ApplyUnifiedMutation(
+	ctx context.Context,
+	mutation account.Mutation,
+) error {
+	if !s.unifiedActive {
+		return errors.New("account durable: unified transaction is not active")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	changed, err := s.applyUnifiedMutation(ctx, mutation)
+	if changed {
+		s.changeVersion.Add(1)
+	}
+	return err
 }
 
 func (s *Store) ApplyUnifiedMutations(
@@ -689,17 +783,23 @@ func (s *Store) ApplyUnifiedMutations(
 	}
 	changed := false
 	for i, mutation := range mutations {
-		value, err := operation(mutation).applyMemory(ctx, s.memory)
-		s.recordDomainResult(value, err)
-		if err == nil {
-			changed = true
-		}
+		mutationChanged, err := s.applyUnifiedMutation(ctx, mutation)
+		changed = changed || mutationChanged
 		results[i] = err
 	}
 	if changed {
 		s.changeVersion.Add(1)
 	}
 	return results
+}
+
+func (s *Store) applyUnifiedMutation(
+	ctx context.Context,
+	mutation account.Mutation,
+) (bool, error) {
+	value, err := operation(mutation).applyMemory(ctx, s.memory)
+	s.recordDomainResult(value, err)
+	return err == nil, err
 }
 
 func (s *Store) FinishUnifiedTransaction(commandIndex uint64) error {
@@ -718,6 +818,13 @@ func (s *Store) FinishUnifiedTransaction(commandIndex uint64) error {
 			commandIndex,
 			current,
 		)
+	}
+	finishedAt := time.Now().UnixNano()
+	if s.projectedIndex.Load() >= current {
+		s.projectionBacklogSinceNano.Store(finishedAt)
+	}
+	if len(s.unifiedCommandTimes) > 0 {
+		s.unifiedCommandTimes[commandIndex%uint64(len(s.unifiedCommandTimes))] = finishedAt
 	}
 	s.unifiedIndex.Store(commandIndex)
 	s.changeVersion.Add(1)
@@ -801,13 +908,18 @@ func (s *Store) projectCompactBalances(ctx context.Context, all bool) error {
 	var (
 		balances []account.BalanceSnapshot
 		version  uint64
+		batch    *account.BalanceChangeBatch
 	)
 	if all {
 		balances, version = s.memory.AllBalances()
 	} else {
-		balances, version = s.memory.ChangedBalances()
+		batch = s.memory.TakeChangedBalances()
 	}
 	s.unifiedMu.Unlock()
+	if batch != nil {
+		balances = batch.Snapshots()
+		version = batch.Version()
+	}
 
 	if len(balances) > 0 {
 		projectCtx, cancel := context.WithTimeout(ctx, s.config.ProjectionDrainTimeout)
@@ -816,10 +928,17 @@ func (s *Store) projectCompactBalances(ctx context.Context, all bool) error {
 		if err != nil {
 			return err
 		}
-		s.memory.AckChangedBalances(version)
+		if batch != nil {
+			batch.Ack()
+		} else {
+			s.memory.AckChangedBalances(version)
+		}
 	}
 	if commandIndex > s.projectedIndex.Load() {
 		s.projectedIndex.Store(commandIndex)
+	}
+	if commandIndex >= s.unifiedIndex.Load() {
+		s.projectionBacklogSinceNano.Store(0)
 	}
 	return nil
 }

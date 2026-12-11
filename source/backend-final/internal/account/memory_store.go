@@ -54,6 +54,8 @@ type MemoryStore struct {
 	tradeSettlements map[string]tradeSettlementState
 	operations       map[string]accountOperationState
 	dirtyBalances    map[accountKey]uint64
+	spareBalances    map[accountKey]uint64
+	inflightChanges  *BalanceChangeBatch
 	dirtyVersion     uint64
 	ledger           []LedgerEntry
 	nextLedgerID     int64
@@ -93,6 +95,7 @@ func NewMemoryStore(options ...MemoryStoreOptions) *MemoryStore {
 		tradeSettlements: make(map[string]tradeSettlementState),
 		operations:       make(map[string]accountOperationState),
 		dirtyBalances:    make(map[accountKey]uint64),
+		spareBalances:    make(map[accountKey]uint64),
 	}
 	store.unifiedCond = sync.NewCond(&store.unifiedOrderMu)
 	return store
@@ -103,20 +106,115 @@ func (s *MemoryStore) markBalanceLocked(key accountKey) {
 	s.dirtyBalances[key] = s.dirtyVersion
 }
 
+// BalanceChangeBatch is one acknowledged-on-success dirty balance snapshot.
+// Snapshots are built outside the account transaction lock so matching never
+// waits for map iteration or sorting in the compact projector.
+type BalanceChangeBatch struct {
+	mu        sync.Mutex
+	store     *MemoryStore
+	changes   map[accountKey]uint64
+	version   uint64
+	snapshots []BalanceSnapshot
+	built     bool
+	acked     bool
+}
+
 // ChangedBalances returns a deterministic snapshot of balances changed since
-// the last acknowledgement.
+// the last acknowledgement. The dirty map is swapped in O(1); snapshot building
+// and sorting happen after the swap and do not hold the unified transaction
+// lock in durable.Store.
 func (s *MemoryStore) ChangedBalances() ([]BalanceSnapshot, uint64) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	version := s.dirtyVersion
-	balances := make([]BalanceSnapshot, 0, len(s.dirtyBalances))
-	for key := range s.dirtyBalances {
-		if balance := s.accounts[key]; balance != nil {
+	batch := s.TakeChangedBalances()
+	return batch.Snapshots(), batch.Version()
+}
+
+// TakeChangedBalances claims the current dirty map synchronously. If a prior
+// batch has not been acknowledged, the same in-flight batch is returned so a
+// failed projector retry cannot lose changes.
+func (s *MemoryStore) TakeChangedBalances() *BalanceChangeBatch {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inflightChanges != nil {
+		return s.inflightChanges
+	}
+	batch := &BalanceChangeBatch{
+		store:   s,
+		version: s.dirtyVersion,
+	}
+	if len(s.dirtyBalances) == 0 {
+		return batch
+	}
+	batch.changes = s.dirtyBalances
+	s.dirtyBalances = s.spareBalances
+	if s.dirtyBalances == nil {
+		s.dirtyBalances = make(map[accountKey]uint64)
+	}
+	s.spareBalances = nil
+	s.inflightChanges = batch
+	return batch
+}
+
+func (b *BalanceChangeBatch) Version() uint64 {
+	if b == nil {
+		return 0
+	}
+	return b.version
+}
+
+func (b *BalanceChangeBatch) Snapshots() []BalanceSnapshot {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.built {
+		return b.snapshots
+	}
+	if b.acked || len(b.changes) == 0 {
+		b.built = true
+		return nil
+	}
+	b.store.mu.RLock()
+	balances := make([]BalanceSnapshot, 0, len(b.changes))
+	for key := range b.changes {
+		if balance := b.store.accounts[key]; balance != nil {
 			balances = append(balances, balance.Snapshot())
 		}
 	}
+	b.store.mu.RUnlock()
 	sortBalances(balances)
-	return balances, version
+	b.snapshots = balances
+	b.built = true
+	return balances
+}
+
+// Ack releases the claimed batch. Changes accumulated in the other buffer stay
+// in place for the next projection cycle.
+func (b *BalanceChangeBatch) Ack() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.acked {
+		b.mu.Unlock()
+		return
+	}
+	b.acked = true
+	changes := b.changes
+	b.changes = nil
+	b.mu.Unlock()
+	if changes == nil {
+		return
+	}
+	clear(changes)
+	b.store.mu.Lock()
+	if b.store.inflightChanges == b {
+		b.store.inflightChanges = nil
+	}
+	if b.store.spareBalances == nil {
+		b.store.spareBalances = changes
+	}
+	b.store.mu.Unlock()
 }
 
 func (s *MemoryStore) AllBalances() ([]BalanceSnapshot, uint64) {
@@ -133,12 +231,18 @@ func (s *MemoryStore) AllBalances() ([]BalanceSnapshot, uint64) {
 
 func (s *MemoryStore) AckChangedBalances(version uint64) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	batch := s.inflightChanges
+	s.mu.Unlock()
+	if batch != nil && batch.version <= version {
+		batch.Ack()
+	}
+	s.mu.Lock()
 	for key, changedAt := range s.dirtyBalances {
 		if changedAt <= version {
 			delete(s.dirtyBalances, key)
 		}
 	}
+	s.mu.Unlock()
 }
 
 func sortBalances(balances []BalanceSnapshot) {

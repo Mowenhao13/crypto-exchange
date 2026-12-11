@@ -59,41 +59,33 @@ func (a *unifiedAccountApplier) Prepare(
 		return err
 	}
 	if len(accountMutations) > 0 {
-		errorsByMutation := manager.ApplyUnifiedMutations(ctx, accountMutations)
-		if len(errorsByMutation) != len(accountMutations) {
-			manager.AbortUnifiedTransaction()
-			return errors.New("gateway: unified account mutation result count mismatch")
+		err := manager.ApplyUnifiedMutation(ctx, accountMutations[0])
+		if err == nil {
+			return nil
 		}
-		for _, err := range errorsByMutation {
-			if err == nil {
-				continue
+		if account.IsDomainError(err) {
+			if finishErr := manager.FinishUnifiedTransaction(commandIndex); finishErr != nil {
+				return finishErr
 			}
-			if account.IsDomainError(err) {
-				if finishErr := manager.FinishUnifiedTransaction(commandIndex); finishErr != nil {
-					return finishErr
-				}
-				return sequencer.MarkTransactionDomainError(err)
-			}
-			manager.AbortUnifiedTransaction()
-			return fmt.Errorf("gateway: unified account mutation: %w", err)
+			return sequencer.MarkTransactionDomainError(err)
 		}
-		return nil
+		manager.AbortUnifiedTransaction()
+		return fmt.Errorf("gateway: unified account mutation: %w", err)
 	}
 	if tx.Reservation == nil {
 		return nil
 	}
-	errorsByMutation := manager.ApplyUnifiedMutations(ctx, []account.Mutation{{
+	err := manager.ApplyUnifiedMutation(ctx, account.Mutation{
 		Kind:          account.MutationReserve,
 		UserID:        tx.Reservation.UserID,
 		Currency:      tx.Reservation.Currency,
 		ReservationID: tx.Reservation.ReservationID,
 		Amount:        account.Amount(tx.Reservation.Amount),
 		CreatedAt:     tx.Reservation.CreatedAt,
-	}})
-	if len(errorsByMutation) == 0 || errorsByMutation[0] == nil {
+	})
+	if err == nil {
 		return nil
 	}
-	err := errorsByMutation[0]
 	if account.IsDomainError(err) {
 		if finishErr := manager.FinishUnifiedTransaction(commandIndex); finishErr != nil {
 			return finishErr
@@ -153,17 +145,15 @@ func (a *unifiedAccountApplier) Finalize(
 			CreatedAt:     unifiedMutationTime(cmd.Timestamp),
 		})
 	}
-	if len(mutations) > 0 {
-		mutationErrors := manager.ApplyUnifiedMutations(ctx, mutations)
-		for _, err := range mutationErrors {
-			if err == nil ||
-				errors.Is(err, account.ErrReservationNotFound) ||
-				errors.Is(err, account.ErrOperationNotFound) {
-				continue
-			}
-			manager.AbortUnifiedTransaction()
-			return fmt.Errorf("gateway: unified account finalize: %w", err)
+	for _, mutation := range mutations {
+		err := manager.ApplyUnifiedMutation(ctx, mutation)
+		if err == nil ||
+			errors.Is(err, account.ErrReservationNotFound) ||
+			errors.Is(err, account.ErrOperationNotFound) {
+			continue
 		}
+		manager.AbortUnifiedTransaction()
+		return fmt.Errorf("gateway: unified account finalize: %w", err)
 	}
 	if err := manager.FinishUnifiedTransaction(commandIndex); err != nil {
 		return fmt.Errorf("gateway: finish unified account transaction: %w", err)

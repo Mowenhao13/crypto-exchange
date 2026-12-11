@@ -99,6 +99,7 @@ type BatchMutationApplier interface {
 type UnifiedTransactionManager interface {
 	SealBootstrap() error
 	BeginUnifiedTransaction(commandIndex uint64) error
+	ApplyUnifiedMutation(ctx context.Context, mutation Mutation) error
 	ApplyUnifiedMutations(ctx context.Context, mutations []Mutation) []error
 	FinishUnifiedTransaction(commandIndex uint64) error
 	AbortUnifiedTransaction()

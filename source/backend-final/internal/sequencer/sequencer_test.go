@@ -1106,3 +1106,74 @@ func BenchmarkSequencerSubmit(b *testing.B) {
 		b.Fatal(err)
 	}
 }
+
+func TestSequencerSequentialApplyPreservesGlobalOrder(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applier := &recordingTransactionApplier{}
+	books := map[string]*engine.Orderbook{
+		"ETH-USDT": engine.NewOrderbook(),
+		"BTC-USDT": engine.NewOrderbook(),
+	}
+	sequencer, err := New(journal, books, Options{
+		MaxBatch:           32,
+		MaxDelay:           2 * time.Millisecond,
+		TransactionApplier: applier,
+		SequentialApply:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+
+	const commands = 64
+	results := make(chan error, commands)
+	for i := 0; i < commands; i++ {
+		i := i
+		go func() {
+			market := "ETH-USDT"
+			if i%2 == 1 {
+				market = "BTC-USDT"
+			}
+			_, err := sequencer.Submit(context.Background(), command.Command{
+				Kind:      command.KindPlaceLimit,
+				Market:    market,
+				OrderID:   engine.OrderID(i + 1),
+				UserID:    1,
+				Size:      1,
+				Price:     engine.PriceTicks(10_000 + i),
+				Bid:       true,
+				Timestamp: int64(i + 1),
+			})
+			results <- err
+		}()
+	}
+	for i := 0; i < commands; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+	}
+	if total := books["ETH-USDT"].ActiveOrderCount() + books["BTC-USDT"].ActiveOrderCount(); total != commands {
+		t.Fatalf("active orders=%d want=%d", total, commands)
+	}
+	indexes := applier.indexes()
+	if len(indexes) != commands*2 {
+		t.Fatalf("applier indexes=%d want=%d", len(indexes), commands*2)
+	}
+	for i := 0; i < commands; i++ {
+		want := uint64(i + 1)
+		if indexes[i] != want || indexes[commands+i] != want {
+			t.Fatalf("prepare[%d]=%d finalize[%d]=%d want=%d", i, indexes[i], i, indexes[commands+i], want)
+		}
+	}
+	target, err := sequencer.Barrier(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eth, _ := sequencer.Market("ETH-USDT")
+	if last, _ := eth.LastIndex(); last != target {
+		t.Fatalf("ETH last index=%d want=%d", last, target)
+	}
+}

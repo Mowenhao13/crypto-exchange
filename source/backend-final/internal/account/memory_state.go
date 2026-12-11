@@ -180,6 +180,8 @@ func (s *MemoryStore) RestoreState(state MemoryState) error {
 	s.ledger = append([]LedgerEntry(nil), state.Ledger...)
 	s.nextLedgerID = state.NextLedgerID
 	s.dirtyBalances = make(map[accountKey]uint64, len(s.accounts))
+	s.spareBalances = make(map[accountKey]uint64)
+	s.inflightChanges = nil
 	s.dirtyVersion = 0
 	for key := range s.accounts {
 		s.markBalanceLocked(key)

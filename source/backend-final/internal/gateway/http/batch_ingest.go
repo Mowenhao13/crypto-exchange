@@ -19,6 +19,111 @@ type preparedBatchCommand struct {
 	preflightErr error
 }
 
+type batchOrderOwner struct {
+	market string
+	userID int64
+}
+
+type batchAccountKey struct {
+	userID int64
+	base   string
+	quote  string
+}
+
+type batchIngestState struct {
+	prepared               []preparedBatchCommand
+	transactions           []command.Transaction
+	submitIndexes          []int
+	sequencerResults       []sequencer.BatchResult
+	successful             []int
+	sequencerResultByIndex map[int]sequencer.Result
+	orderOwners            map[engine.OrderID]batchOrderOwner
+	accountErrors          map[batchAccountKey]error
+	tradesByMarket         map[Market][]engine.TradeEvent
+	tradeCommandIndexes    []int
+}
+
+func (ex *Exchange) acquireBatchIngestState(size int) *batchIngestState {
+	state, _ := ex.batchIngestPool.Get().(*batchIngestState)
+	if state == nil {
+		state = &batchIngestState{}
+	}
+	clear(state.prepared)
+	if cap(state.prepared) < size {
+		state.prepared = make([]preparedBatchCommand, size)
+	} else {
+		state.prepared = state.prepared[:size]
+	}
+	clear(state.transactions)
+	if cap(state.transactions) < size {
+		state.transactions = make([]command.Transaction, 0, size)
+	} else {
+		state.transactions = state.transactions[:0]
+	}
+	if cap(state.submitIndexes) < size {
+		state.submitIndexes = make([]int, 0, size)
+	} else {
+		state.submitIndexes = state.submitIndexes[:0]
+	}
+	if cap(state.successful) < size {
+		state.successful = make([]int, 0, size)
+	} else {
+		state.successful = state.successful[:0]
+	}
+	clear(state.sequencerResults)
+	if cap(state.sequencerResults) < size {
+		state.sequencerResults = make([]sequencer.BatchResult, size)
+	} else {
+		state.sequencerResults = state.sequencerResults[:size]
+	}
+	if state.sequencerResultByIndex == nil {
+		state.sequencerResultByIndex = make(map[int]sequencer.Result)
+	} else {
+		clear(state.sequencerResultByIndex)
+	}
+	if state.orderOwners == nil {
+		state.orderOwners = make(map[engine.OrderID]batchOrderOwner)
+	} else {
+		clear(state.orderOwners)
+	}
+	if state.accountErrors == nil {
+		state.accountErrors = make(map[batchAccountKey]error)
+	} else {
+		clear(state.accountErrors)
+	}
+	if state.tradesByMarket == nil {
+		state.tradesByMarket = make(map[Market][]engine.TradeEvent)
+	} else {
+		clear(state.tradesByMarket)
+	}
+	if cap(state.tradeCommandIndexes) < size {
+		state.tradeCommandIndexes = make([]int, 0, size)
+	} else {
+		state.tradeCommandIndexes = state.tradeCommandIndexes[:0]
+	}
+	return state
+}
+
+func (ex *Exchange) releaseBatchIngestState(state *batchIngestState) {
+	if state == nil {
+		return
+	}
+	clear(state.prepared)
+	state.prepared = state.prepared[:0]
+	clear(state.transactions)
+	state.transactions = state.transactions[:0]
+	state.submitIndexes = state.submitIndexes[:0]
+	state.successful = state.successful[:0]
+	clear(state.sequencerResults)
+	state.sequencerResults = state.sequencerResults[:0]
+	clear(state.sequencerResultByIndex)
+	clear(state.orderOwners)
+	clear(state.accountErrors)
+	clear(state.tradesByMarket)
+	state.tradeCommandIndexes = state.tradeCommandIndexes[:0]
+	ex.batchIngestPool.Put(state)
+}
+
 // AppendBatch implements the ordered UDS batch contract. Validation and
 // reservation preparation run through the adaptive pool, reservations commit
 // in one ordered account transaction, and the sequencer receives the surviving
@@ -40,8 +145,9 @@ func (ex *Exchange) AppendBatch(
 	if err != nil {
 		return nil, err
 	}
-
-	prepared := make([]preparedBatchCommand, len(payloads))
+	state := ex.acquireBatchIngestState(len(payloads))
+	defer ex.releaseBatchIngestState(state)
+	prepared := state.prepared
 	for i := range payloads {
 		cmd, decodeErr := command.Decode(payloads[i])
 		if decodeErr != nil {
@@ -50,7 +156,7 @@ func (ex *Exchange) AppendBatch(
 		}
 		prepared[i].command = cmd
 	}
-	ex.resolveBatchOrderOwners(prepared)
+	ex.resolveBatchOrderOwners(prepared, state.orderOwners)
 
 	_ = executor.run(ctx, len(prepared), func(i int) error {
 		entry := &prepared[i]
@@ -101,11 +207,11 @@ func (ex *Exchange) AppendBatch(
 		}
 	})
 
-	ex.ensureBatchAccounts(ctx, prepared)
+	ex.ensureBatchAccounts(ctx, prepared, state.accountErrors)
 
 	results := make([]ingest.AppendResult, len(prepared))
-	transactions := make([]command.Transaction, 0, len(prepared))
-	submitIndexes := make([]int, 0, len(prepared))
+	transactions := state.transactions
+	submitIndexes := state.submitIndexes
 	createdAt := time.Now().UnixMilli()
 	for i := range prepared {
 		entry := &prepared[i]
@@ -130,15 +236,19 @@ func (ex *Exchange) AppendBatch(
 		return results, nil
 	}
 
-	batchResults, submitErr := ex.runtime.sequencer.SubmitTransactions(ctx, transactions)
+	batchResults, submitErr := ex.runtime.sequencer.SubmitTransactionsInto(
+		ctx,
+		transactions,
+		state.sequencerResults[:len(transactions)],
+	)
 	if submitErr != nil {
 		for _, index := range submitIndexes {
 			results[index].Err = submitErr
 		}
 		return results, nil
 	}
-	successful := make([]int, 0, len(submitIndexes))
-	sequencerResults := make(map[int]sequencer.Result, len(submitIndexes))
+	successful := state.successful
+	sequencerResults := state.sequencerResultByIndex
 	for i, index := range submitIndexes {
 		if i >= len(batchResults) {
 			results[index].Err = fmt.Errorf("gateway: missing batch sequencer result")
@@ -154,8 +264,8 @@ func (ex *Exchange) AppendBatch(
 		sequencerResults[index] = result.Result
 	}
 
-	tradesByMarket := make(map[Market][]engine.TradeEvent)
-	tradeCommandIndexes := make([]int, 0)
+	tradesByMarket := state.tradesByMarket
+	tradeCommandIndexes := state.tradeCommandIndexes
 	for _, index := range successful {
 		entry := &prepared[index]
 		result := sequencerResults[index]
@@ -193,18 +303,17 @@ func (ex *Exchange) AppendBatch(
 	return results, nil
 }
 
-func (ex *Exchange) resolveBatchOrderOwners(prepared []preparedBatchCommand) {
-	created := make(map[engine.OrderID]struct {
-		market string
-		userID int64
-	})
+func (ex *Exchange) resolveBatchOrderOwners(
+	prepared []preparedBatchCommand,
+	created map[engine.OrderID]batchOrderOwner,
+) {
 	for i := range prepared {
 		cmd := prepared[i].command
 		if cmd.Kind == command.KindPlaceLimit || cmd.Kind == command.KindPlaceMarket {
-			created[cmd.OrderID] = struct {
-				market string
-				userID int64
-			}{market: cmd.Market, userID: cmd.UserID}
+			created[cmd.OrderID] = batchOrderOwner{
+				market: cmd.Market,
+				userID: cmd.UserID,
+			}
 		}
 	}
 
@@ -231,19 +340,14 @@ func (ex *Exchange) resolveBatchOrderOwners(prepared []preparedBatchCommand) {
 func (ex *Exchange) ensureBatchAccounts(
 	ctx context.Context,
 	prepared []preparedBatchCommand,
+	errs map[batchAccountKey]error,
 ) {
-	type accountKey struct {
-		userID int64
-		base   string
-		quote  string
-	}
-	errs := make(map[accountKey]error)
 	for i := range prepared {
 		entry := &prepared[i]
 		if entry.preflightErr != nil || !entry.hasPlan {
 			continue
 		}
-		key := accountKey{
+		key := batchAccountKey{
 			userID: entry.plan.userID,
 			base:   entry.plan.baseCurrency,
 			quote:  entry.plan.quoteCurrency,

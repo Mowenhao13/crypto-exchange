@@ -47,57 +47,58 @@ type MarketSnapshot struct {
 // Snapshot is a point-in-time view of the exchange runtime. It intentionally
 // contains only low-cardinality values suitable for Prometheus labels.
 type Snapshot struct {
-	InFlight                   int64
-	Accepted                   uint64
-	Sequenced                  uint64
-	RejectedOverload           uint64
-	RejectedInFlight           uint64
-	RejectedIngressFull        uint64
-	WALBatches                 uint64
-	WALRecords                 uint64
-	MaxObservedBatch           uint64
-	MaxObservedBatchBytes      uint64
-	IngressQueueSize           int
-	OrderingQueueSize          int
-	WALBaseIndex               uint64
-	WALDurableIndex            uint64
-	WALLastIndex               uint64
-	LastProgressUnix           int64
-	AccountQueueDepth          int64
-	AccountQueueCapacity       int64
-	AccountBatches             uint64
-	AccountCommands            uint64
-	AccountDomainErrors        uint64
-	AccountFailedBatches       uint64
-	AccountMaxBatch            uint64
-	AccountBatchDuration       uint64
-	AccountMaxBatchDuration    uint64
-	AccountDurableIndex        uint64
-	AccountProjectionIndex     uint64
-	AccountProjectionLag       uint64
-	AccountSnapshotIndex       uint64
-	AccountUnifiedCommandIndex uint64
-	AccountProjectionErrors    uint64
-	BatchPoolWorkers           int64
-	BatchPoolIdleWorkers       int64
-	BatchPoolQueued            int64
-	BatchPoolPending           int64
-	BatchPoolCapacity          int64
-	PersistenceShards          int
-	OutboxBacklog              int64
-	KafkaPublishedTrades       uint64
-	KafkaDispatchRetries       uint64
-	KafkaCursorLag             int64
-	SnapshotLastDuration       uint64
-	SnapshotWALIndex           uint64
-	TradeCount                 uint64
-	TradeQuantity              float64
-	ConfiguredMarkets          int
-	ActiveMarkets              int
-	TotalActiveOrders          int
-	TotalBidLevels             int
-	TotalAskLevels             int
-	Markets                    map[string]MarketSnapshot
+	InFlight                    int64
+	Accepted                    uint64
+	Sequenced                   uint64
+	RejectedOverload            uint64
+	RejectedInFlight            uint64
+	RejectedIngressFull         uint64
+	WALBatches                  uint64
+	WALRecords                  uint64
+	MaxObservedBatch            uint64
+	MaxObservedBatchBytes       uint64
+	IngressQueueSize            int
+	OrderingQueueSize           int
+	WALBaseIndex                uint64
+	WALDurableIndex             uint64
+	WALLastIndex                uint64
+	LastProgressUnix            int64
+	AccountQueueDepth           int64
+	AccountQueueCapacity        int64
+	AccountBatches              uint64
+	AccountCommands             uint64
+	AccountDomainErrors         uint64
+	AccountFailedBatches        uint64
+	AccountMaxBatch             uint64
+	AccountBatchDuration        uint64
+	AccountMaxBatchDuration     uint64
+	AccountDurableIndex         uint64
+	AccountProjectionIndex      uint64
+	AccountProjectionLag        uint64
+	AccountProjectionLagSeconds float64
+	AccountSnapshotIndex        uint64
+	AccountUnifiedCommandIndex  uint64
+	AccountProjectionErrors     uint64
+	BatchPoolWorkers            int64
+	BatchPoolIdleWorkers        int64
+	BatchPoolQueued             int64
+	BatchPoolPending            int64
+	BatchPoolCapacity           int64
+	PersistenceShards           int
+	OutboxBacklog               int64
+	KafkaPublishedTrades        uint64
+	KafkaDispatchRetries        uint64
+	KafkaCursorLag              int64
+	SnapshotLastDuration        uint64
+	SnapshotWALIndex            uint64
+	TradeCount                  uint64
+	TradeQuantity               float64
+	ConfiguredMarkets           int
+	ActiveMarkets               int
+	TotalActiveOrders           int
+	TotalBidLevels              int
+	TotalAskLevels              int
+	Markets                     map[string]MarketSnapshot
 }
 
 type Provider struct {
@@ -449,6 +450,13 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 	if err != nil {
 		return err
 	}
+	accountProjectionLagSeconds, err := p.meter.Float64ObservableGauge(
+		"crypto.exchange.account.projection.lag.seconds",
+		metric.WithDescription("Age of the oldest unified command not yet reflected in compact balance projection."),
+	)
+	if err != nil {
+		return err
+	}
 	accountSnapshotIndex, err := p.meter.Int64ObservableGauge(
 		"crypto.exchange.account.snapshot.index",
 		metric.WithDescription("Latest unified command index captured by an account snapshot."),
@@ -661,6 +669,7 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 			observer.ObserveInt64(accountDurableIndex, int64(snapshot.AccountDurableIndex))
 			observer.ObserveInt64(accountProjectionIndex, int64(snapshot.AccountProjectionIndex))
 			observer.ObserveInt64(accountProjectionLag, int64(snapshot.AccountProjectionLag))
+			observer.ObserveFloat64(accountProjectionLagSeconds, snapshot.AccountProjectionLagSeconds)
 			observer.ObserveInt64(accountSnapshotIndex, int64(snapshot.AccountSnapshotIndex))
 			observer.ObserveInt64(
 				accountUnifiedCommandIndex,
@@ -736,6 +745,7 @@ func (p *Provider) RegisterExchangeMetrics(source func() Snapshot) error {
 		accountDurableIndex,
 		accountProjectionIndex,
 		accountProjectionLag,
+		accountProjectionLagSeconds,
 		accountSnapshotIndex,
 		accountUnifiedCommandIndex,
 		accountProjectionErrors,

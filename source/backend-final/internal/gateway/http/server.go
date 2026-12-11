@@ -417,9 +417,10 @@ type Exchange struct {
 	privateData  *privatedata.Hub
 	extraClosers []io.Closer
 
-	batchPoolMu  sync.Mutex
-	batchPool    *batchExecutor
-	batchPoolErr error
+	batchPoolMu     sync.Mutex
+	batchPool       *batchExecutor
+	batchPoolErr    error
+	batchIngestPool sync.Pool
 
 	accountCacheMu sync.Mutex
 	ensuredAssets  map[int64]map[string]struct{}

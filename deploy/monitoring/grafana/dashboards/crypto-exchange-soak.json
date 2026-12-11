@@ -172,27 +172,27 @@
           "legendFormat": "trades/s",
           "range": true,
           "refId": "D"
-    },
-    {
-      "editorMode": "code",
-      "expr": "sum(rate(crypto_exchange_itch_command_attempts_total[1m])) or vector(0)",
-      "legendFormat": "UDS attempts/s",
-      "range": true,
-      "refId": "E"
-    },
-    {
-      "editorMode": "code",
-      "expr": "sum(rate(crypto_exchange_itch_overload_retries_total[1m])) or vector(0)",
-      "legendFormat": "overload retries/s",
-      "range": true,
-      "refId": "F"
-    },
-    {
-      "editorMode": "code",
-      "expr": "max(crypto_exchange_itch_command_rate) or vector(0)",
-      "legendFormat": "AIMD target commands/s",
-      "range": true,
-      "refId": "G"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum(rate(crypto_exchange_itch_command_attempts_total[1m])) or vector(0)",
+          "legendFormat": "UDS attempts/s",
+          "range": true,
+          "refId": "E"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum(rate(crypto_exchange_itch_overload_retries_total[1m])) or vector(0)",
+          "legendFormat": "overload retries/s",
+          "range": true,
+          "refId": "F"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_itch_command_rate) or vector(0)",
+          "legendFormat": "AIMD target commands/s",
+          "range": true,
+          "refId": "G"
         },
         {
           "editorMode": "code",
@@ -655,6 +655,13 @@
           "legendFormat": "business rejections/s",
           "range": true,
           "refId": "F"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
+          "legendFormat": "projection lag seconds",
+          "range": true,
+          "refId": "G"
         }
       ],
       "title": "Unified Account and Projection Pressure",
@@ -902,27 +909,41 @@
           "legendFormat": "ITCH errors/s",
           "range": true,
           "refId": "C"
-    },
-    {
-      "editorMode": "code",
-      "expr": "sum(rate(crypto_exchange_itch_command_attempts_total[1m])) or vector(0)",
-      "legendFormat": "UDS attempts/s",
-      "range": true,
-      "refId": "D"
-    },
-    {
-      "editorMode": "code",
-      "expr": "sum(rate(crypto_exchange_itch_overload_retries_total[1m])) or vector(0)",
-      "legendFormat": "overload retries/s",
-      "range": true,
-      "refId": "E"
-    },
-    {
-      "editorMode": "code",
-      "expr": "max(crypto_exchange_itch_command_rate) or vector(0)",
-      "legendFormat": "AIMD target commands/s",
-      "range": true,
-      "refId": "F"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum(rate(crypto_exchange_itch_command_attempts_total[1m])) or vector(0)",
+          "legendFormat": "UDS attempts/s",
+          "range": true,
+          "refId": "D"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum(rate(crypto_exchange_itch_overload_retries_total[1m])) or vector(0)",
+          "legendFormat": "overload retries/s",
+          "range": true,
+          "refId": "E"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_itch_command_rate) or vector(0)",
+          "legendFormat": "AIMD target commands/s",
+          "range": true,
+          "refId": "F"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_itch_active_cancel_rate) or vector(0)",
+          "legendFormat": "active cancel rate/s",
+          "range": true,
+          "refId": "G"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_itch_passive_cancel_rate) or vector(0)",
+          "legendFormat": "passive cancel rate/s",
+          "range": true,
+          "refId": "H"
         }
       ],
       "title": "ITCH Command Pipeline",
@@ -1041,9 +1062,16 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag) or vector(0)",
-          "legendFormat": "projection lag",
+          "legendFormat": "projection lag commands",
           "range": true,
           "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
+          "legendFormat": "projection lag seconds",
+          "range": true,
+          "refId": "C"
         }
       ],
       "title": "Unified Account Errors and Lag",
@@ -1343,9 +1371,16 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag)",
-          "legendFormat": "account projection lag",
+          "legendFormat": "account projection lag commands",
           "range": true,
           "refId": "E"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_account_projection_lag_seconds)",
+          "legendFormat": "projection lag seconds",
+          "range": true,
+          "refId": "F"
         }
       ],
       "title": "Queue Saturation and Backpressure",
@@ -1597,6 +1632,13 @@
           "legendFormat": "projection errors/s",
           "range": true,
           "refId": "E"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
+          "legendFormat": "projection lag seconds",
+          "range": true,
+          "refId": "F"
         }
       ],
       "title": "Unified Account Snapshot and Projection",
@@ -1795,9 +1837,16 @@
         {
           "editorMode": "code",
           "expr": "max(crypto_exchange_account_projection_lag) or vector(0)",
-          "legendFormat": "account projection lag",
+          "legendFormat": "account projection lag commands",
           "range": true,
           "refId": "C"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_account_projection_lag_seconds) or vector(0)",
+          "legendFormat": "account projection lag seconds",
+          "range": true,
+          "refId": "D"
         }
       ],
       "title": "Sharded Snapshot and Projection Watermarks",

@@ -419,3 +419,42 @@ func TestUnifiedTransactionWaitersAdvanceByIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAccountStatsReportsProjectionLagByAge(t *testing.T) {
+	store := &Store{}
+	store.unifiedIndex.Store(10)
+	store.projectedIndex.Store(9)
+	store.projectionBacklogSinceNano.Store(time.Now().Add(-1500 * time.Millisecond).UnixNano())
+
+	stats := store.AccountStats()
+	if stats.ProjectionLag != 1 {
+		t.Fatalf("projection lag=%d want=1", stats.ProjectionLag)
+	}
+	if stats.ProjectionLagSeconds < 1 {
+		t.Fatalf("projection lag seconds=%f want >= 1", stats.ProjectionLagSeconds)
+	}
+
+	store.projectedIndex.Store(10)
+	stats = store.AccountStats()
+	if stats.ProjectionLag != 0 || stats.ProjectionLagSeconds != 0 {
+		t.Fatalf("caught-up projection stats=%+v", stats)
+	}
+}
+
+func TestAccountStatsUsesOldestUnprojectedCommandTime(t *testing.T) {
+	store := &Store{unifiedCommandTimes: make([]int64, 8)}
+	store.unifiedIndex.Store(10)
+	store.projectedIndex.Store(7)
+	store.unifiedCommandTimes[8%8] = time.Now().Add(-2 * time.Second).UnixNano()
+	store.unifiedCommandTimes[9%8] = time.Now().Add(-1 * time.Second).UnixNano()
+	store.unifiedCommandTimes[10%8] = time.Now().UnixNano()
+	store.projectionBacklogSinceNano.Store(time.Now().Add(-10 * time.Second).UnixNano())
+
+	stats := store.AccountStats()
+	if stats.ProjectionLag != 3 {
+		t.Fatalf("projection lag=%d want=3", stats.ProjectionLag)
+	}
+	if stats.ProjectionLagSeconds < 1.5 || stats.ProjectionLagSeconds > 3 {
+		t.Fatalf("projection lag seconds=%f want oldest command age near 2s", stats.ProjectionLagSeconds)
+	}
+}

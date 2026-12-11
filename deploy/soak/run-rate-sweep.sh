@@ -56,6 +56,9 @@ capture_summary() {
     [commands_per_second]='sum(rate(crypto_exchange_itch_commands_total[30s]))'
     [messages_per_second]='sum(rate(crypto_exchange_itch_messages_total[30s]))'
     [command_rate_target]='max(crypto_exchange_itch_command_rate)'
+    [average_command_rate]='max(crypto_exchange_itch_average_command_rate)'
+    [active_cancel_rate]='max(crypto_exchange_itch_active_cancel_rate)'
+    [passive_cancel_rate]='max(crypto_exchange_itch_passive_cancel_rate)'
     [itch_errors_total]='sum(crypto_exchange_itch_errors_total)'
     [itch_overload_retries_total]='sum(crypto_exchange_itch_overload_retries_total)'
     [batch_p99_seconds]='histogram_quantile(0.99, sum(rate(crypto_exchange_itch_batch_duration_seconds_bucket[5m])) by (le))'
@@ -80,6 +83,7 @@ capture_summary() {
     [outbox_backlog]='max(crypto_exchange_outbox_backlog_records)'
     [kafka_cursor_lag]='max(crypto_exchange_kafka_dispatcher_cursor_lag)'
     [account_projection_lag]='max(crypto_exchange_account_projection_lag)'
+    [account_projection_lag_seconds]='max(crypto_exchange_account_projection_lag_seconds)'
     [account_projection_errors_total]='sum(crypto_exchange_account_projection_errors_total)'
     [targets_up]='sum(up{job=~"crypto-exchange.*"})'
   )

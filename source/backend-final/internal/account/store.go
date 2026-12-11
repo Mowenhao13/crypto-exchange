@@ -32,25 +32,26 @@ type Store interface {
 // stores that serialize state mutations. Stores without an execution queue may
 // return zero values.
 type RuntimeStats struct {
-	QueueDepth          int64
-	QueueCapacity       int64
-	QueuedTotal         uint64
-	CanceledTotal       uint64
-	RejectedTotal       uint64
-	Batches             uint64
-	Commands            uint64
-	DomainErrors        uint64
-	FailedBatches       uint64
-	MaxBatch            uint64
-	BatchDurationNS     uint64
-	MaxBatchDurationNS  uint64
-	LastBatchUnix       int64
-	DurableIndex        uint64
-	ProjectionIndex     uint64
-	ProjectionLag       uint64
-	SnapshotIndex       uint64
-	UnifiedCommandIndex uint64
-	ProjectionErrors    uint64
+	QueueDepth           int64
+	QueueCapacity        int64
+	QueuedTotal          uint64
+	CanceledTotal        uint64
+	RejectedTotal        uint64
+	Batches              uint64
+	Commands             uint64
+	DomainErrors         uint64
+	FailedBatches        uint64
+	MaxBatch             uint64
+	BatchDurationNS      uint64
+	MaxBatchDurationNS   uint64
+	LastBatchUnix        int64
+	DurableIndex         uint64
+	ProjectionIndex      uint64
+	ProjectionLag        uint64
+	ProjectionLagSeconds float64
+	SnapshotIndex        uint64
+	UnifiedCommandIndex  uint64
+	ProjectionErrors     uint64
 }
 
 // StatsProvider is implemented by account stores that can report queue and

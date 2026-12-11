@@ -15,14 +15,15 @@ import (
 )
 
 const (
-	defaultMaxBatch       = 4_096
-	defaultCollectBatch   = 4_096
-	defaultMaxBatchBytes  = 128 << 10
-	defaultMaxDelay       = time.Millisecond
-	defaultCommitDelay    = time.Millisecond
-	defaultQueueDepth     = 64
-	defaultMaxInFlight    = 10_000
-	minimumApplyQueueSize = 1_024
+	defaultMaxBatch         = 4_096
+	defaultCollectBatch     = 4_096
+	defaultMaxBatchBytes    = 128 << 10
+	defaultMaxDelay         = time.Millisecond
+	defaultCommitDelay      = time.Millisecond
+	defaultQueueDepth       = 64
+	defaultMaxInFlight      = 10_000
+	minimumApplyQueueSize   = 1_024
+	maxPooledSubmitRequests = 8_192
 )
 
 var (
@@ -49,6 +50,7 @@ type Options struct {
 	QueueDepth            int
 	MaxInFlight           int
 	ApplyQueueDepth       int
+	SequentialApply       bool
 	SkipIdleMarketAdvance bool
 	InitialIndexes        map[string]uint64
 	Now                   func() time.Time // accepted-time source; tests may inject a clock
@@ -208,6 +210,7 @@ type Sequencer struct {
 	runErr   error
 
 	batchPool    sync.Pool
+	requestPool  sync.Pool
 	responsePool sync.Pool
 	encodeBuf    []byte
 	payloads     [][]byte
@@ -241,6 +244,7 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 			book,
 			options.InitialIndexes[name],
 			applyQueueSize,
+			options.SequentialApply,
 			options.TransactionApplier,
 		)
 	}
@@ -256,6 +260,9 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	}
 	sequencer.batchPool.New = func() any {
 		return make([]submitRequest, 0, options.MaxBatch)
+	}
+	sequencer.requestPool.New = func() any {
+		return make([]submitRequest, 0, 512)
 	}
 	sequencer.responsePool.New = func() any {
 		return make(chan submitResponse, 1)
@@ -298,12 +305,40 @@ func (s *Sequencer) SubmitTransactions(
 	ctx context.Context,
 	transactions []command.Transaction,
 ) ([]BatchResult, error) {
+	results := make([]BatchResult, len(transactions))
+	return s.submitTransactions(ctx, transactions, results)
+}
+
+// SubmitTransactionsInto reuses a caller-owned result slice. The slice must be
+// exactly the same length as transactions and is returned after the ordered
+// sequencer has filled it. It is intended for the bounded UDS batch loop.
+func (s *Sequencer) SubmitTransactionsInto(
+	ctx context.Context,
+	transactions []command.Transaction,
+	results []BatchResult,
+) ([]BatchResult, error) {
+	if len(results) != len(transactions) {
+		return nil, fmt.Errorf(
+			"sequencer: result buffer length %d does not match transactions %d",
+			len(results),
+			len(transactions),
+		)
+	}
+	return s.submitTransactions(ctx, transactions, results)
+}
+
+func (s *Sequencer) submitTransactions(
+	ctx context.Context,
+	transactions []command.Transaction,
+	results []BatchResult,
+) ([]BatchResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if len(transactions) == 0 {
-		return []BatchResult{}, nil
+		return results[:0], nil
 	}
+	clear(results)
 	for i := range transactions {
 		tx := transactions[i]
 		if command.IsAccountOnlyTransaction(tx) {
@@ -350,7 +385,8 @@ func (s *Sequencer) SubmitTransactions(
 		return nil, fmt.Errorf("%w: in-flight limit reached", ErrOverloaded)
 	}
 
-	requests := make([]submitRequest, len(transactions))
+	requests := s.acquireSubmitRequests(len(transactions))
+	defer s.releaseSubmitRequests(requests)
 	for i := range transactions {
 		requests[i] = submitRequest{
 			ctx:         ctx,
@@ -390,7 +426,6 @@ func (s *Sequencer) SubmitTransactions(
 	s.stateMu.RUnlock()
 	atomic.AddUint64(&s.accepted, uint64(len(requests)))
 
-	results := make([]BatchResult, len(requests))
 	for i := range requests {
 		response := <-requests[i].response
 		results[i] = BatchResult{Result: response.result, Err: response.err}
@@ -675,6 +710,9 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 	updateMaxUint64(&s.maxObservedBatchBytes, uint64(len(s.encodeBuf)))
 
 	maxIndex := indexes[len(indexes)-1]
+	if s.options.SequentialApply {
+		return s.applySequential(batch, indexes, maxIndex)
+	}
 	for i := range batch {
 		request := &batch[i]
 		if command.IsAccountOnlyTransaction(request.transaction) {
@@ -693,6 +731,51 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 		market := s.markets[request.command.Market]
 		if err := market.begin(indexes[i], request.transaction, *request); err != nil {
 			request.finish(Result{Index: indexes[i]}, err)
+		}
+	}
+	if !s.options.SkipIdleMarketAdvance {
+		for _, market := range s.markets {
+			if err := market.advance(maxIndex); err != nil {
+				return err
+			}
+		}
+	}
+	s.dispatchedIndex.Store(maxIndex)
+	return nil
+}
+
+// applySequential runs the committed WAL batch through one fixed executor in
+// global command-index order. This avoids waking one market goroutine per
+// command and contending on the unified account transaction lock.
+func (s *Sequencer) applySequential(
+	batch []submitRequest,
+	indexes []uint64,
+	maxIndex uint64,
+) error {
+	for i := range batch {
+		request := &batch[i]
+		if command.IsAccountOnlyTransaction(request.transaction) {
+			err := s.applyAccountOnly(indexes[i], request.transaction)
+			if err != nil {
+				request.finish(Result{Index: indexes[i]}, err)
+				if !IsTransactionDomainError(err) {
+					finishBatch(batch[i+1:], err)
+					return err
+				}
+			} else {
+				request.finish(Result{Index: indexes[i]}, nil)
+			}
+		} else {
+			market := s.markets[request.command.Market]
+			market.execute(&applyRequest{
+				index:       indexes[i],
+				transaction: request.transaction,
+				request:     *request,
+			})
+			if err := s.failure(); err != nil {
+				finishBatch(batch[i+1:], err)
+				return err
+			}
 		}
 	}
 	if !s.options.SkipIdleMarketAdvance {
@@ -845,6 +928,25 @@ func finishBatch(batch []submitRequest, err error) {
 func (s *Sequencer) acquireBatch() []submitRequest {
 	batch := s.batchPool.Get().([]submitRequest)
 	return batch[:0]
+}
+
+func (s *Sequencer) acquireSubmitRequests(size int) []submitRequest {
+	if value := s.requestPool.Get(); value != nil {
+		requests := value.([]submitRequest)
+		if cap(requests) >= size {
+			return requests[:size]
+		}
+	}
+	return make([]submitRequest, size)
+}
+
+func (s *Sequencer) releaseSubmitRequests(requests []submitRequest) {
+	for i := range requests {
+		requests[i] = submitRequest{}
+	}
+	if cap(requests) <= maxPooledSubmitRequests {
+		s.requestPool.Put(requests[:0])
+	}
 }
 
 func (s *Sequencer) releaseBatch(batch []submitRequest) {

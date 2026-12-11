@@ -290,7 +290,7 @@ Exchange 统一使用分片完整持久化，不再支持 lightweight 分支：
 ```text
 EXCHANGE_PERSISTENCE_SHARDS=32
 EXCHANGE_PARTITION_PLAN=/data/crypto-exchange-data/nasdaq-multisymbol-soak/partition-plan.json
-EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL=250ms
+EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL=100ms
 EXCHANGE_OUTBOX_WRITE_BATCH_SIZE=1024
 EXCHANGE_PRIVATE_DATA_ENABLED=false
 EXCHANGE_SOAK_DISABLE_MYSQL_CONSUMER=true
@@ -456,13 +456,13 @@ sha256sum \
 | 7 | Durability Progress | durable WAL index 和 latest index |
 | 8 | NASDAQ Market Coverage | 配置市场、活跃市场、总挂单、ITCH logical orders |
 | 9 | Top Active NASDAQ Markets | 已发布市场中的 top 10 挂单数 |
-| 10 | Unified Account and Projection Pressure | 统一命令吞吐、账户 index、projection lag/error |
+| 10 | Unified Account and Projection Pressure | 统一命令吞吐、账户 index、projection command/time lag/error |
 | 11 | NASDAQ Market Depth Coverage | 全市场 bid/ask level 总量 |
 | 12 | Sequencer Admission and Rejections | accepted、sequenced 和三类拒绝 |
 | 13 | Submission Latency Quantiles | 完整提交链路 p50/p95/p99 |
 | 14 | ITCH Command Pipeline | message/s、command/s、ITCH error/s |
 | 15 | WAL Throughput and Durability Lag | WAL batch、record、durability lag |
-| 16 | Unified Account Errors and Lag | 账户 domain error 与 compact projection lag |
+| 16 | Unified Account Errors and Lag | 账户 domain error 与 compact projection command/time lag |
 | 17 | Process CPU, Threads and FDs | CPU cores、OS threads、FD |
 | 18 | NASDAQ Market Participation | 活跃覆盖率、已发布市场序列、平均挂单 |
 | 19 | Top Market Order Concentration | top 12 已发布市场挂单数 |

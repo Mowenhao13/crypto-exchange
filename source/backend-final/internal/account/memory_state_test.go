@@ -125,3 +125,39 @@ func TestMemoryStoreReleasesReservationsInOneBatch(t *testing.T) {
 		t.Fatalf("balance=%+v", balance)
 	}
 }
+
+func TestMemoryStoreKeepsInflightBalanceChangesUntilAck(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	if _, err := store.EnsureAccount(ctx, 7, "USDT", 1); err != nil {
+		t.Fatal(err)
+	}
+	first := store.TakeChangedBalances()
+	firstSnapshots := first.Snapshots()
+	if len(firstSnapshots) != 1 || firstSnapshots[0].Available != 0 {
+		t.Fatalf("first snapshots=%+v", firstSnapshots)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit", 7, "USDT", 10, 2); err != nil {
+		t.Fatal(err)
+	}
+	retry := store.TakeChangedBalances()
+	if retry != first {
+		t.Fatal("unacknowledged changes were not retained as the in-flight batch")
+	}
+	if got := retry.Snapshots(); len(got) != 1 || got[0].Available != 0 {
+		t.Fatalf("retry snapshots=%+v", got)
+	}
+	first.Ack()
+	second := store.TakeChangedBalances()
+	secondSnapshots := second.Snapshots()
+	if second.Version() <= first.Version() {
+		t.Fatalf("versions first=%d second=%d", first.Version(), second.Version())
+	}
+	if len(secondSnapshots) != 1 || secondSnapshots[0].Available != 10 {
+		t.Fatalf("second snapshots=%+v", secondSnapshots)
+	}
+	second.Ack()
+	if third := store.TakeChangedBalances(); len(third.Snapshots()) != 0 {
+		t.Fatalf("unexpected third snapshots=%+v", third.Snapshots())
+	}
+}

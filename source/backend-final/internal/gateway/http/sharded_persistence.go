@@ -786,6 +786,10 @@ func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, erro
 		}
 		options.ApplyQueueDepth = parsed
 	}
+	options.SequentialApply = envBoolOrDefault(
+		"EXCHANGE_SEQUENCER_SEQUENTIAL_APPLY",
+		true,
+	)
 	options.SkipIdleMarketAdvance = envBoolOrDefault(
 		"EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE",
 		true,

@@ -34,6 +34,19 @@ func (s *MemoryStore) BeginUnifiedTransaction(commandIndex uint64) error {
 	return nil
 }
 
+func (s *MemoryStore) ApplyUnifiedMutation(
+	ctx context.Context,
+	mutation Mutation,
+) error {
+	if !s.unifiedActive {
+		return errors.New("account memory: unified transaction is not active")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.applyUnifiedMutation(ctx, mutation)
+}
+
 func (s *MemoryStore) ApplyUnifiedMutations(
 	ctx context.Context,
 	mutations []Mutation,

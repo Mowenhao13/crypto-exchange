@@ -92,13 +92,13 @@ groups:
           description: Inspect heap and live order retention before continuing the soak.
 
       - alert: CryptoExchangeAccountProjectionLagHigh
-        expr: max(crypto_exchange_account_projection_lag) > 4096
-        for: 2m
+        expr: max(crypto_exchange_account_projection_lag_seconds) > 1
+        for: 30s
         labels:
           severity: warning
         annotations:
           summary: Unified account balance projection is falling behind
-          description: MySQL compact balance projection is more than 4096 unified command indexes behind.
+          description: MySQL compact balance projection has been more than 1 second behind for 30 seconds.
 
       - alert: CryptoExchangeAccountProjectionErrors
         expr: increase(crypto_exchange_account_projection_errors_total[5m]) > 0
