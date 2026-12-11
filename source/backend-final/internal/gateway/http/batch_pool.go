@@ -84,7 +84,8 @@ func batchPoolPositiveInt64(name string, fallback int64) (int64, error) {
 // UDS batches. Ordering is imposed by the caller's indexed result slices and
 // the sequencer batch admission; the pool only runs preflight work.
 type batchExecutor struct {
-	pool *agilepool.Pool
+	pool      *agilepool.Pool
+	errorPool sync.Pool
 }
 
 type batchPoolStats struct {
@@ -133,7 +134,8 @@ func (e *batchExecutor) run(ctx context.Context, count int, work func(int) error
 	}
 
 	taskCount := (count + batchTaskChunkSize - 1) / batchTaskChunkSize
-	errs := make([]error, count)
+	errs := e.acquireErrors(count)
+	defer e.releaseErrors(errs)
 	var waitGroup sync.WaitGroup
 	waitGroup.Add(taskCount)
 	for taskIndex := 0; taskIndex < taskCount; taskIndex++ {
@@ -166,6 +168,26 @@ func (e *batchExecutor) run(ctx context.Context, count int, work func(int) error
 		}
 	}
 	return nil
+}
+
+func (e *batchExecutor) acquireErrors(size int) []error {
+	if value := e.errorPool.Get(); value != nil {
+		errs := value.([]error)
+		if cap(errs) >= size {
+			errs = errs[:size]
+			clear(errs)
+			return errs
+		}
+	}
+	return make([]error, size)
+}
+
+func (e *batchExecutor) releaseErrors(errs []error) {
+	clear(errs)
+	if cap(errs) == 0 || cap(errs) > defaultBatchPoolQueueDepth {
+		return
+	}
+	e.errorPool.Put(errs[:0])
 }
 
 func (e *batchExecutor) close() {

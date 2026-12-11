@@ -141,6 +141,14 @@ func (ex *Exchange) AppendBatch(
 	ctx context.Context,
 	payloads [][]byte,
 ) ([]ingest.AppendResult, error) {
+	return ex.AppendBatchInto(ctx, payloads, nil)
+}
+
+func (ex *Exchange) AppendBatchInto(
+	ctx context.Context,
+	payloads [][]byte,
+	resultsBuf []ingest.AppendResult,
+) ([]ingest.AppendResult, error) {
 	if len(payloads) == 0 {
 		return []ingest.AppendResult{}, nil
 	}
@@ -218,7 +226,13 @@ func (ex *Exchange) AppendBatch(
 
 	ex.ensureBatchAccounts(ctx, prepared, state.accountErrors)
 
-	results := make([]ingest.AppendResult, len(prepared))
+	results := resultsBuf
+	if cap(results) < len(prepared) {
+		results = make([]ingest.AppendResult, len(prepared))
+	} else {
+		results = results[:len(prepared)]
+		clear(results)
+	}
 	transactions := state.transactions
 	submitIndexes := state.submitIndexes
 	createdAt := time.Now().UnixMilli()
