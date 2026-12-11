@@ -193,6 +193,13 @@
       "legendFormat": "AIMD target commands/s",
       "range": true,
       "refId": "G"
+        },
+        {
+          "editorMode": "code",
+          "expr": "max(crypto_exchange_itch_average_command_rate) or vector(0)",
+          "legendFormat": "run-average commands/s",
+          "range": true,
+          "refId": "H"
         }
       ],
       "title": "Soak Throughput and Errors",

@@ -106,13 +106,18 @@ sum(rate(crypto_exchange_itch_messages_total[1m]))
 sum(rate(crypto_exchange_itch_errors_total[1m]))
 sum(rate(crypto_exchange_itch_commands_total[1m]))
 sum(rate(crypto_exchange_market_trades_total[1m]))
+max(crypto_exchange_itch_command_rate) or vector(0)
+max(crypto_exchange_itch_average_command_rate) or vector(0)
 ```
 
 含义：
 
 - `ITCH messages/s`：loader 每秒从二进制 ITCH 文件读取并解码的消息数。
 - `ITCH errors/s`：ITCH 消息解码或命令提交错误的速率。
-- `exchange commands/s`：loader 每秒提交给 Exchange 的 place/cancel 命令数。
+- `exchange commands/s`：最近 1 分钟的瞬时命令提交速率。
+- `AIMD target commands/s`：rate limiter 当前目标值；固定速率测试时通常等于目标。
+- `run-average commands/s`：本次 replay 从启动到当前时刻的累计
+  `commands / elapsed_seconds`，也就是报告和测试表中使用的“实际平均速率”。
 - `trades/s`：matching core 每秒产生的成交数。
 
 判读：

@@ -9,22 +9,23 @@ import (
 )
 
 type replayMetrics struct {
-	messages     metric.Int64Counter
-	commands     metric.Int64Counter
-	attempts     metric.Int64Counter
-	overloads    metric.Int64Counter
-	errors       metric.Int64Counter
-	batchLatency metric.Float64Histogram
-	attemptTime  metric.Float64Histogram
-	batchSize    metric.Int64Histogram
-	liveOrders   metric.Int64ObservableGauge
-	queueDepth   metric.Int64ObservableGauge
-	poolWorkers  metric.Int64ObservableGauge
-	poolIdle     metric.Int64ObservableGauge
-	poolQueued   metric.Int64ObservableGauge
-	poolPending  metric.Int64ObservableGauge
-	poolCapacity metric.Int64ObservableGauge
-	commandRate  metric.Float64ObservableGauge
+	messages           metric.Int64Counter
+	commands           metric.Int64Counter
+	attempts           metric.Int64Counter
+	overloads          metric.Int64Counter
+	errors             metric.Int64Counter
+	batchLatency       metric.Float64Histogram
+	attemptTime        metric.Float64Histogram
+	batchSize          metric.Int64Histogram
+	liveOrders         metric.Int64ObservableGauge
+	queueDepth         metric.Int64ObservableGauge
+	poolWorkers        metric.Int64ObservableGauge
+	poolIdle           metric.Int64ObservableGauge
+	poolQueued         metric.Int64ObservableGauge
+	poolPending        metric.Int64ObservableGauge
+	poolCapacity       metric.Int64ObservableGauge
+	commandRate        metric.Float64ObservableGauge
+	averageCommandRate metric.Float64ObservableGauge
 }
 
 func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, error) {
@@ -178,6 +179,13 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 	if err != nil {
 		return nil, err
 	}
+	averageCommandRate, err := meter.Float64ObservableGauge(
+		"crypto.exchange.itch.average.command.rate",
+		metric.WithDescription("Run-average completed replay command rate per second."),
+	)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := meter.RegisterCallback(
 		func(_ context.Context, observer metric.Observer) error {
 			pool := state.replayPoolStats()
@@ -189,6 +197,7 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 			observer.ObserveInt64(poolPending, pool.Pending)
 			observer.ObserveInt64(poolCapacity, pool.Capacity)
 			observer.ObserveFloat64(commandRate, state.currentCommandRate())
+			observer.ObserveFloat64(averageCommandRate, state.averageCommandRate())
 			return nil
 		},
 		liveOrders,
@@ -199,26 +208,28 @@ func newReplayMetrics(meter metric.Meter, state *runState) (*replayMetrics, erro
 		poolPending,
 		poolCapacity,
 		commandRate,
+		averageCommandRate,
 	); err != nil {
 		return nil, err
 	}
 	return &replayMetrics{
-		messages:     messages,
-		commands:     commands,
-		attempts:     attempts,
-		overloads:    overloads,
-		errors:       errorsCounter,
-		batchLatency: batchLatency,
-		attemptTime:  attemptTime,
-		batchSize:    batchSize,
-		liveOrders:   liveOrders,
-		queueDepth:   queueDepth,
-		poolWorkers:  poolWorkers,
-		poolIdle:     poolIdle,
-		poolQueued:   poolQueued,
-		poolPending:  poolPending,
-		poolCapacity: poolCapacity,
-		commandRate:  commandRate,
+		messages:           messages,
+		commands:           commands,
+		attempts:           attempts,
+		overloads:          overloads,
+		errors:             errorsCounter,
+		batchLatency:       batchLatency,
+		attemptTime:        attemptTime,
+		batchSize:          batchSize,
+		liveOrders:         liveOrders,
+		queueDepth:         queueDepth,
+		poolWorkers:        poolWorkers,
+		poolIdle:           poolIdle,
+		poolQueued:         poolQueued,
+		poolPending:        poolPending,
+		poolCapacity:       poolCapacity,
+		commandRate:        commandRate,
+		averageCommandRate: averageCommandRate,
 	}, nil
 }
 
@@ -291,7 +302,8 @@ func (m *replayMetrics) validate() error {
 		m.poolQueued == nil ||
 		m.poolPending == nil ||
 		m.poolCapacity == nil ||
-		m.commandRate == nil {
+		m.commandRate == nil ||
+		m.averageCommandRate == nil {
 		return fmt.Errorf("itch replay metrics are not initialized")
 	}
 	return nil
