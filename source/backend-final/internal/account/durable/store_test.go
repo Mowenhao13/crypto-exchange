@@ -537,3 +537,44 @@ func TestPipelinedTransactionsAllowSpeculativeReservationsAndOrderedFinish(t *te
 	}
 	assertDurableBalance(t, service, 7, "USDT", 50, 50)
 }
+
+func TestPipelinedTransactionsBatchBeginApplyAndFinish(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(testConfig(t, newRecordingProjection()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	service := account.NewService(store)
+	ensureDurableAccount(t, service, 7, "USDT")
+	if _, err := service.Deposit(ctx, 7, "USDT", 100); err != nil {
+		t.Fatal(err)
+	}
+	manager, ok := any(store).(account.BatchPipelinedTransactionManager)
+	if !ok {
+		t.Fatal("durable store does not expose batch pipelined transactions")
+	}
+	pipeline := account.PipelinedTransactionManager(store)
+	pipeline.EnablePipelinedTransactions()
+	indexes := []uint64{1, 2, 3}
+	if err := manager.BeginPipelinedTransactions(indexes); err != nil {
+		t.Fatal(err)
+	}
+	results := store.ApplyPipelinedMutations(ctx, []account.Mutation{
+		{Kind: account.MutationReserve, ReservationOrderID: 101, UserID: 7, Currency: "USDT", Amount: 10, CreatedAt: 1},
+		{Kind: account.MutationReserve, ReservationOrderID: 102, UserID: 7, Currency: "USDT", Amount: 20, CreatedAt: 2},
+		{Kind: account.MutationReleaseReservation, ReservationOrderID: 101, CreatedAt: 3},
+	})
+	for i, result := range results {
+		if result != nil {
+			t.Fatalf("batch mutation %d: %v", i, result)
+		}
+	}
+	if err := manager.FinishPipelinedTransactions(indexes); err != nil {
+		t.Fatal(err)
+	}
+	if got := pipeline.UnifiedCommandIndex(); got != 3 {
+		t.Fatalf("unified index=%d want=3", got)
+	}
+	assertDurableBalance(t, service, 7, "USDT", 80, 20)
+}

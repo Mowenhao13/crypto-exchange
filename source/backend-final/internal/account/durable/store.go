@@ -73,6 +73,7 @@ type Store struct {
 	pipelineBarrier sync.RWMutex
 	pipelineActive  map[uint64]struct{}
 	preparedIndex   uint64
+	pipelineErrors  []error
 
 	projectMu                  sync.Mutex
 	projectedIndex             atomic.Uint64
@@ -693,6 +694,48 @@ func (s *Store) BeginPipelinedTransaction(commandIndex uint64) error {
 	return nil
 }
 
+func (s *Store) BeginPipelinedTransactions(commandIndexes []uint64) error {
+	if !s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are not enabled")
+	}
+	if len(commandIndexes) == 0 {
+		return nil
+	}
+	s.stateMu.RLock()
+	closed := s.closed
+	s.stateMu.RUnlock()
+	if closed {
+		return ErrClosed
+	}
+
+	s.unifiedOrderMu.Lock()
+	expected := s.preparedIndex
+	for _, commandIndex := range commandIndexes {
+		if _, active := s.pipelineActive[commandIndex]; active {
+			continue
+		}
+		if commandIndex != expected+1 {
+			s.unifiedOrderMu.Unlock()
+			return fmt.Errorf(
+				"account durable: pipelined command index %d is not after prepared index %d",
+				commandIndex,
+				expected,
+			)
+		}
+		expected = commandIndex
+	}
+	for _, commandIndex := range commandIndexes {
+		if _, active := s.pipelineActive[commandIndex]; active {
+			continue
+		}
+		s.pipelineBarrier.RLock()
+		s.pipelineActive[commandIndex] = struct{}{}
+		s.preparedIndex = commandIndex
+	}
+	s.unifiedOrderMu.Unlock()
+	return nil
+}
+
 func (s *Store) ApplyPipelinedMutation(
 	ctx context.Context,
 	commandIndex uint64,
@@ -735,7 +778,8 @@ func (s *Store) ApplyPipelinedMutations(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	results := s.memory.ApplyMutationBatch(ctx, mutations)
+	results := s.memory.ApplyMutationBatchInto(ctx, mutations, s.pipelineErrors)
+	s.pipelineErrors = results
 	changed := false
 	for _, err := range results {
 		if err == nil {
@@ -779,6 +823,49 @@ func (s *Store) FinishPipelinedTransaction(commandIndex uint64) error {
 	s.unifiedOrderMu.Unlock()
 	s.pipelineBarrier.RUnlock()
 	return nil
+}
+
+func (s *Store) FinishPipelinedTransactions(commandIndexes []uint64) error {
+	if !s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are not enabled")
+	}
+	if len(commandIndexes) == 0 {
+		return nil
+	}
+	s.unifiedOrderMu.Lock()
+	finished := 0
+	var result error
+	for _, commandIndex := range commandIndexes {
+		if _, active := s.pipelineActive[commandIndex]; !active {
+			result = fmt.Errorf("account durable: pipelined transaction %d is not active", commandIndex)
+			break
+		}
+		current := s.unifiedIndex.Load()
+		if commandIndex != current+1 {
+			result = fmt.Errorf(
+				"account durable: finish pipelined command index %d after %d",
+				commandIndex,
+				current,
+			)
+			break
+		}
+		finishedAt := time.Now().UnixNano()
+		if s.projectedIndex.Load() >= current {
+			s.projectionBacklogSinceNano.Store(finishedAt)
+		}
+		if len(s.unifiedCommandTimes) > 0 {
+			s.unifiedCommandTimes[commandIndex%uint64(len(s.unifiedCommandTimes))] = finishedAt
+		}
+		s.unifiedIndex.Store(commandIndex)
+		s.changeVersion.Add(1)
+		delete(s.pipelineActive, commandIndex)
+		finished++
+	}
+	s.unifiedOrderMu.Unlock()
+	for i := 0; i < finished; i++ {
+		s.pipelineBarrier.RUnlock()
+	}
+	return result
 }
 
 func (s *Store) AbortPipelinedTransaction(commandIndex uint64) {

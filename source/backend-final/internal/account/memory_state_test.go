@@ -190,3 +190,26 @@ func TestMemoryStoreUsesNumericOrderReservationIndex(t *testing.T) {
 		t.Fatalf("string reservations=%d want=1", len(store.reservations))
 	}
 }
+
+func TestMemoryStoreReserveOrderUsesNumericFastPath(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore(MemoryStoreOptions{KeepLedger: false})
+	if _, err := store.EnsureAccount(ctx, 7, "USDT", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreditDeposit(ctx, "deposit", 7, "USDT", 100, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReserveOrder(ctx, 9001, 7, "USDT", 30, 3); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.orderReservations) != 1 || len(store.reservations) != 0 {
+		t.Fatalf("reservation indexes order=%d string=%d", len(store.orderReservations), len(store.reservations))
+	}
+	if released, err := store.ReleaseReservationOrder(ctx, 9001, 4); err != nil || released != 30 {
+		t.Fatalf("release=%d err=%v", released, err)
+	}
+	if len(store.orderReservations) != 0 {
+		t.Fatalf("order reservations after release=%d", len(store.orderReservations))
+	}
+}

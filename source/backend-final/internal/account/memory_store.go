@@ -118,8 +118,20 @@ func parseOrderReservationID(reservationID string) (uint64, bool) {
 	return value, true
 }
 
+func formatOrderReservationID(orderID uint64) string {
+	if orderID == 0 {
+		return ""
+	}
+	return "order:" + strconv.FormatUint(orderID, 10)
+}
+
 func (s *MemoryStore) reservationLocked(id string) (reservationState, bool) {
-	if orderID, ok := parseOrderReservationID(id); ok {
+	orderID, _ := parseOrderReservationID(id)
+	return s.reservationRefLocked(id, orderID)
+}
+
+func (s *MemoryStore) reservationRefLocked(id string, orderID uint64) (reservationState, bool) {
+	if orderID != 0 {
 		reservation, found := s.orderReservations[orderID]
 		return reservation, found
 	}
@@ -128,7 +140,12 @@ func (s *MemoryStore) reservationLocked(id string) (reservationState, bool) {
 }
 
 func (s *MemoryStore) setReservationLocked(id string, reservation reservationState) {
-	if orderID, ok := parseOrderReservationID(id); ok {
+	orderID, _ := parseOrderReservationID(id)
+	s.setReservationRefLocked(id, orderID, reservation)
+}
+
+func (s *MemoryStore) setReservationRefLocked(id string, orderID uint64, reservation reservationState) {
+	if orderID != 0 {
 		s.orderReservations[orderID] = reservation
 		return
 	}
@@ -136,7 +153,12 @@ func (s *MemoryStore) setReservationLocked(id string, reservation reservationSta
 }
 
 func (s *MemoryStore) deleteReservationLocked(id string) {
-	if orderID, ok := parseOrderReservationID(id); ok {
+	orderID, _ := parseOrderReservationID(id)
+	s.deleteReservationRefLocked(id, orderID)
+}
+
+func (s *MemoryStore) deleteReservationRefLocked(id string, orderID uint64) {
+	if orderID != 0 {
 		delete(s.orderReservations, orderID)
 		return
 	}
@@ -423,13 +445,49 @@ func (s *MemoryStore) Reserve(ctx context.Context, reservationID string, userID 
 	if err := contextError(ctx); err != nil {
 		return err
 	}
+	orderID, _ := parseOrderReservationID(reservationID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.reserveLocked(reservationID, userID, currency, amount, createdAt)
+	return s.reserveRefLocked(reservationID, orderID, userID, currency, amount, createdAt)
+}
+
+func (s *MemoryStore) ReserveOrder(
+	ctx context.Context,
+	orderID uint64,
+	userID int64,
+	currency string,
+	amount Amount,
+	createdAt int64,
+) error {
+	if orderID == 0 {
+		return ErrInvalidReservation
+	}
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reservationID := ""
+	if s.keepLedger {
+		reservationID = formatOrderReservationID(orderID)
+	}
+	return s.reserveRefLocked(reservationID, orderID, userID, currency, amount, createdAt)
 }
 
 func (s *MemoryStore) reserveLocked(reservationID string, userID int64, currency string, amount Amount, createdAt int64) error {
-	if existing, ok := s.reservationLocked(reservationID); ok {
+	orderID, _ := parseOrderReservationID(reservationID)
+	return s.reserveRefLocked(reservationID, orderID, userID, currency, amount, createdAt)
+}
+
+func (s *MemoryStore) reserveRefLocked(
+	reservationID string,
+	orderID uint64,
+	userID int64,
+	currency string,
+	amount Amount,
+	createdAt int64,
+) error {
+	if existing, ok := s.reservationRefLocked(reservationID, orderID); ok {
 		if existing.userID == userID && existing.currency == currency && existing.amount == amount {
 			return nil
 		}
@@ -444,21 +502,27 @@ func (s *MemoryStore) reserveLocked(reservationID string, userID int64, currency
 		return err
 	}
 	s.markBalanceLocked(accountKey{userID: userID, currency: currency})
-	s.setReservationLocked(reservationID, reservationState{
+	s.setReservationRefLocked(reservationID, orderID, reservationState{
 		userID:    userID,
 		currency:  currency,
 		amount:    amount,
 		remaining: amount,
 	})
-	s.appendEntry(LedgerEntry{
-		Reference:      reservationID,
-		ReservationID:  reservationID,
-		Kind:           EntryReserve,
-		UserID:         userID,
-		Currency:       currency,
-		AvailableDelta: -amount,
-		FrozenDelta:    amount,
-	}, createdAt)
+	if s.keepLedger {
+		ledgerID := reservationID
+		if ledgerID == "" {
+			ledgerID = formatOrderReservationID(orderID)
+		}
+		s.appendEntry(LedgerEntry{
+			Reference:      ledgerID,
+			ReservationID:  ledgerID,
+			Kind:           EntryReserve,
+			UserID:         userID,
+			Currency:       currency,
+			AvailableDelta: -amount,
+			FrozenDelta:    amount,
+		}, createdAt)
+	}
 	return nil
 }
 
@@ -466,13 +530,39 @@ func (s *MemoryStore) ReleaseReservation(ctx context.Context, reservationID stri
 	if err := contextError(ctx); err != nil {
 		return 0, err
 	}
+	orderID, _ := parseOrderReservationID(reservationID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.releaseReservationLocked(reservationID, createdAt)
+	return s.releaseReservationRefLocked(reservationID, orderID, createdAt)
 }
 
 func (s *MemoryStore) releaseReservationLocked(reservationID string, createdAt int64) (Amount, error) {
-	reservation, ok := s.reservationLocked(reservationID)
+	orderID, _ := parseOrderReservationID(reservationID)
+	return s.releaseReservationRefLocked(reservationID, orderID, createdAt)
+}
+
+func (s *MemoryStore) ReleaseReservationOrder(
+	ctx context.Context,
+	orderID uint64,
+	createdAt int64,
+) (Amount, error) {
+	if orderID == 0 {
+		return 0, ErrInvalidReservation
+	}
+	if err := contextError(ctx); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.releaseReservationRefLocked("", orderID, createdAt)
+}
+
+func (s *MemoryStore) releaseReservationRefLocked(
+	reservationID string,
+	orderID uint64,
+	createdAt int64,
+) (Amount, error) {
+	reservation, ok := s.reservationRefLocked(reservationID, orderID)
 	if !ok {
 		return 0, ErrReservationNotFound
 	}
@@ -487,12 +577,16 @@ func (s *MemoryStore) releaseReservationLocked(reservationID string, createdAt i
 			currency: reservation.currency,
 		})
 	}
-	s.deleteReservationLocked(reservationID)
+	s.deleteReservationRefLocked(reservationID, orderID)
 
-	if released > 0 {
+	if released > 0 && s.keepLedger {
+		ledgerID := reservationID
+		if ledgerID == "" {
+			ledgerID = formatOrderReservationID(orderID)
+		}
 		s.appendEntry(LedgerEntry{
-			Reference:      reservationID,
-			ReservationID:  reservationID,
+			Reference:      ledgerID,
+			ReservationID:  ledgerID,
 			Kind:           EntryRelease,
 			UserID:         reservation.userID,
 			Currency:       reservation.currency,
@@ -1228,7 +1322,23 @@ func (s *MemoryStore) ApplyMutationBatch(
 	ctx context.Context,
 	mutations []Mutation,
 ) []error {
-	results := make([]error, len(mutations))
+	return s.ApplyMutationBatchInto(ctx, mutations, nil)
+}
+
+// ApplyMutationBatchInto is the allocation-free form used by the ordered
+// coordinator. Callers must not reuse results while a subsequent call is in
+// flight.
+func (s *MemoryStore) ApplyMutationBatchInto(
+	ctx context.Context,
+	mutations []Mutation,
+	results []error,
+) []error {
+	if cap(results) < len(mutations) {
+		results = make([]error, len(mutations))
+	} else {
+		results = results[:len(mutations)]
+		clear(results)
+	}
 	if err := contextError(ctx); err != nil {
 		for i := range results {
 			results[i] = err
@@ -1246,15 +1356,34 @@ func (s *MemoryStore) ApplyMutationBatch(
 		var err error
 		switch mutation.Kind {
 		case MutationReserve:
-			err = s.reserveLocked(
-				mutation.ReservationID,
-				mutation.UserID,
-				mutation.Currency,
-				mutation.Amount,
-				mutation.CreatedAt,
-			)
+			if mutation.ReservationOrderID != 0 {
+				err = s.reserveRefLocked(
+					mutation.ReservationID,
+					mutation.ReservationOrderID,
+					mutation.UserID,
+					mutation.Currency,
+					mutation.Amount,
+					mutation.CreatedAt,
+				)
+			} else {
+				err = s.reserveLocked(
+					mutation.ReservationID,
+					mutation.UserID,
+					mutation.Currency,
+					mutation.Amount,
+					mutation.CreatedAt,
+				)
+			}
 		case MutationReleaseReservation:
-			_, err = s.releaseReservationLocked(mutation.ReservationID, mutation.CreatedAt)
+			if mutation.ReservationOrderID != 0 {
+				_, err = s.releaseReservationRefLocked(
+					mutation.ReservationID,
+					mutation.ReservationOrderID,
+					mutation.CreatedAt,
+				)
+			} else {
+				_, err = s.releaseReservationLocked(mutation.ReservationID, mutation.CreatedAt)
+			}
 		case MutationSettleTrade:
 			err = s.settleTradeLocked(mutation.Settlement, mutation.CreatedAt)
 		case MutationSettleTrades:

@@ -1184,6 +1184,8 @@ type stagedRecordingApplier struct {
 	prepareCalls  []uint64
 	finalizeCalls []uint64
 	rejectCalls   []uint64
+	batchPrepare  []int
+	batchFinalize []int
 	prepareErrAt  map[uint64]int
 	prepareErr    error
 }
@@ -1228,6 +1230,51 @@ func (a *stagedRecordingApplier) FinalizeStage(
 	return nil
 }
 
+func (a *stagedRecordingApplier) PrepareStages(
+	ctx context.Context,
+	indexes []uint64,
+	txs []command.Transaction,
+) []error {
+	a.mu.Lock()
+	a.batchPrepare = append(a.batchPrepare, len(indexes))
+	a.mu.Unlock()
+	results := make([]error, len(indexes))
+	for i := range indexes {
+		results[i] = a.PrepareStage(ctx, indexes[i], txs[i])
+		if results[i] != nil {
+			break
+		}
+	}
+	return results
+}
+
+func (a *stagedRecordingApplier) FinalizeStages(
+	ctx context.Context,
+	indexes []uint64,
+	txs []command.Transaction,
+	results []StagedMatchResult,
+) []error {
+	a.mu.Lock()
+	a.batchFinalize = append(a.batchFinalize, len(indexes))
+	a.mu.Unlock()
+	errs := make([]error, len(indexes))
+	for i := range indexes {
+		errs[i] = a.FinalizeStage(
+			ctx,
+			indexes[i],
+			txs[i],
+			results[i].Trades,
+			results[i].Err,
+			results[i].OrderOpen,
+			results[i].OrderStateKnown,
+		)
+		if errs[i] != nil {
+			break
+		}
+	}
+	return errs
+}
+
 func (a *stagedRecordingApplier) RejectStage(_ context.Context, index uint64, _ command.Transaction, _ error) error {
 	a.mu.Lock()
 	a.rejectCalls = append(a.rejectCalls, index)
@@ -1243,6 +1290,12 @@ func (a *stagedRecordingApplier) calls() (prepare, finalize, reject []uint64) {
 	return append([]uint64(nil), a.prepareCalls...),
 		append([]uint64(nil), a.finalizeCalls...),
 		append([]uint64(nil), a.rejectCalls...)
+}
+
+func (a *stagedRecordingApplier) batchSizes() (prepare, finalize []int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]int(nil), a.batchPrepare...), append([]int(nil), a.batchFinalize...)
 }
 
 func TestSequencerShardedApplyPreservesWALAndFinalizeOrder(t *testing.T) {
@@ -1300,6 +1353,80 @@ func TestSequencerShardedApplyPreservesWALAndFinalizeOrder(t *testing.T) {
 	}
 	if total := books["ETH-USDT"].ActiveOrderCount() + books["BTC-USDT"].ActiveOrderCount(); total != commands {
 		t.Fatalf("active orders=%d want=%d", total, commands)
+	}
+}
+
+func TestSequencerShardedBatchApplyUsesChunkedFinalize(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applier := &stagedRecordingApplier{}
+	books := map[string]*engine.Orderbook{
+		"ETH-USDT": engine.NewOrderbook(),
+		"BTC-USDT": engine.NewOrderbook(),
+	}
+	sequencer, err := New(journal, books, Options{
+		MaxBatch:           2048,
+		MaxDelay:           5 * time.Millisecond,
+		TransactionApplier: applier,
+		ShardedApply:       true,
+		AccountBatch:       true,
+		ApplyShards:        2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+
+	commands := make([]command.Command, 600)
+	for i := range commands {
+		market := "ETH-USDT"
+		if i%2 == 1 {
+			market = "BTC-USDT"
+		}
+		commands[i] = command.Command{
+			Kind:      command.KindPlaceLimit,
+			Market:    market,
+			OrderID:   engine.OrderID(i + 1),
+			UserID:    1,
+			Size:      1,
+			Price:     engine.PriceTicks(10_000 + i),
+			Bid:       true,
+			Timestamp: int64(i + 1),
+		}
+	}
+	results, err := sequencer.SubmitBatch(context.Background(), commands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != len(commands) {
+		t.Fatalf("results=%d want=%d", len(results), len(commands))
+	}
+	for i, result := range results {
+		if result.Err != nil {
+			t.Fatalf("result[%d]: %v", i, result.Err)
+		}
+	}
+	batchPrepare, batchFinalize := applier.batchSizes()
+	if len(batchPrepare) != 1 || batchPrepare[0] != len(commands) {
+		t.Fatalf("prepare batches=%v", batchPrepare)
+	}
+	if len(batchFinalize) != 3 ||
+		batchFinalize[0] != accountFinalizeChunk ||
+		batchFinalize[1] != accountFinalizeChunk ||
+		batchFinalize[2] != len(commands)-2*accountFinalizeChunk {
+		t.Fatalf("finalize chunks=%v", batchFinalize)
+	}
+	prepare, finalize, reject := applier.calls()
+	if len(reject) != 0 || len(prepare) != len(commands) || len(finalize) != len(commands) {
+		t.Fatalf("prepare=%d finalize=%d reject=%d", len(prepare), len(finalize), len(reject))
+	}
+	for i := 0; i < len(commands); i++ {
+		want := uint64(i + 1)
+		if prepare[i] != want || finalize[i] != want {
+			t.Fatalf("index order prepare[%d]=%d finalize[%d]=%d want=%d", i, prepare[i], i, finalize[i], want)
+		}
 	}
 }
 

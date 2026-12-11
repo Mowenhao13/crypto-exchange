@@ -959,6 +959,7 @@ func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
 		return c.JSON(accountHTTPStatus(err), APIError{Error: err.Error()})
 	}
 	transaction.Reservation = &command.ReservationEffect{
+		OrderID:       plan.orderID,
 		ReservationID: plan.reservationID,
 		UserID:        plan.userID,
 		Currency:      plan.currency,

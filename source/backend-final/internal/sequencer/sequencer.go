@@ -26,6 +26,7 @@ const (
 	minimumApplyQueueSize   = 1_024
 	maxPooledSubmitRequests = 8_192
 	defaultApplyShards      = 8
+	accountFinalizeChunk    = 256
 )
 
 var (
@@ -322,14 +323,16 @@ type Sequencer struct {
 	errMu    sync.Mutex
 	runErr   error
 
-	batchPool        sync.Pool
-	requestPool      sync.Pool
-	positionPool     sync.Pool
-	shardedStatePool sync.Pool
-	applyWorkers     []*marketApplyWorker
-	applyWorkersDone sync.WaitGroup
-	encodeBuf        []byte
-	payloads         [][]byte
+	batchPool          sync.Pool
+	requestPool        sync.Pool
+	positionPool       sync.Pool
+	shardedStatePool   sync.Pool
+	stagedTransactions []command.Transaction
+	stagedResults      []StagedMatchResult
+	applyWorkers       []*marketApplyWorker
+	applyWorkersDone   sync.WaitGroup
+	encodeBuf          []byte
+	payloads           [][]byte
 }
 
 func New(journal *command.Journal, books map[string]*engine.Orderbook, options Options) (*Sequencer, error) {
@@ -505,7 +508,7 @@ func (s *Sequencer) submitTransactions(
 			}
 		}
 		if reservation := tx.Reservation; reservation != nil {
-			if reservation.ReservationID == "" ||
+			if (reservation.ReservationID == "" && reservation.OrderID == 0) ||
 				reservation.UserID <= 0 ||
 				reservation.Currency == "" ||
 				reservation.Amount <= 0 ||
@@ -1158,10 +1161,21 @@ func (s *Sequencer) applyShardedBatch(
 ) error {
 	states := s.acquireShardedStates(len(batch))
 	defer s.releaseShardedStates(states)
-	txs := make([]command.Transaction, len(batch))
+	txs := s.stagedTransactions
+	if cap(txs) < len(batch) {
+		txs = make([]command.Transaction, len(batch))
+	} else {
+		txs = txs[:len(batch)]
+	}
+	clear(txs)
 	for i := range batch {
 		txs[i] = batch[i].transaction
 	}
+	s.stagedTransactions = txs
+	defer func() {
+		clear(txs)
+		s.stagedTransactions = txs[:0]
+	}()
 	prepareErrors := applier.PrepareStages(context.Background(), indexes, txs)
 	preparedCount := 0
 	for i, err := range prepareErrors {
@@ -1177,7 +1191,7 @@ func (s *Sequencer) applyShardedBatch(
 			errors.Is(err, account.ErrMutationBatchStopped) {
 			break
 		}
-		for j := 0; j < preparedCount; j++ {
+		for j := 0; j < len(batch); j++ {
 			applier.AbortStage(indexes[j])
 		}
 		batch[i].finish(Result{Index: indexes[i]}, err)
@@ -1200,29 +1214,57 @@ func (s *Sequencer) applyShardedBatch(
 		}
 	}
 	if preparedCount > 0 {
-		for i := 0; i < preparedCount; i++ {
-			for !states[i].done.Load() {
-				<-doneCh
+		defer func() {
+			clear(s.stagedResults)
+			s.stagedResults = s.stagedResults[:0]
+		}()
+		for start := 0; start < preparedCount; start += accountFinalizeChunk {
+			end := min(start+accountFinalizeChunk, preparedCount)
+			size := end - start
+			results := s.stagedResults
+			if cap(results) < size {
+				results = make([]StagedMatchResult, size)
+			} else {
+				results = results[:size]
 			}
-			completion := states[i].completion
-			if err := applier.FinalizeStage(
-				context.Background(),
-				indexes[i],
-				txs[i],
-				completion.trades,
-				completion.err,
-				completion.orderOpen,
-				completion.orderStateKnown,
-			); err != nil {
-				applier.AbortStage(indexes[i])
-				for j := i + 1; j < len(batch); j++ {
-					applier.AbortStage(indexes[j])
+			clear(results)
+			s.stagedResults = results
+			for i := start; i < end; i++ {
+				for !states[i].done.Load() {
+					<-doneCh
 				}
-				batch[i].finish(Result{Index: indexes[i], Trades: completion.trades}, err)
-				finishBatch(batch[i+1:], err)
-				return err
+				completion := states[i].completion
+				results[i-start] = StagedMatchResult{
+					Trades:          completion.trades,
+					Err:             completion.err,
+					OrderOpen:       completion.orderOpen,
+					OrderStateKnown: completion.orderStateKnown,
+				}
 			}
-			batch[i].finish(Result{Index: indexes[i], Trades: completion.trades}, completion.err)
+			finalizeErrors := applier.FinalizeStages(
+				context.Background(),
+				indexes[start:end],
+				txs[start:end],
+				results,
+			)
+			for i, finalizeErr := range finalizeErrors {
+				position := start + i
+				if finalizeErr != nil {
+					for j := position; j < len(batch); j++ {
+						applier.AbortStage(indexes[j])
+					}
+					batch[position].finish(
+						Result{Index: indexes[position], Trades: results[i].Trades},
+						finalizeErr,
+					)
+					finishBatch(batch[position+1:], finalizeErr)
+					return finalizeErr
+				}
+				batch[position].finish(
+					Result{Index: indexes[position], Trades: results[i].Trades},
+					results[i].Err,
+				)
+			}
 		}
 	}
 

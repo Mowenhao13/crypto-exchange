@@ -15,6 +15,9 @@ const (
 // ReservationEffect is the account reservation intent committed atomically
 // with a command in the authoritative command WAL.
 type ReservationEffect struct {
+	// OrderID is the live-path numeric reservation key. Older WAL records and
+	// external reservations use ReservationID as the compatibility fallback.
+	OrderID       uint64
 	ReservationID string
 	UserID        int64
 	Currency      string

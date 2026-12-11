@@ -458,6 +458,7 @@ func (ex *Exchange) Append(ctx context.Context, payload []byte) (uint64, error) 
 	transaction := command.Transaction{Command: cmd}
 	if plan.amount > 0 {
 		transaction.Reservation = &command.ReservationEffect{
+			OrderID:       plan.orderID,
 			ReservationID: plan.reservationID,
 			UserID:        plan.userID,
 			Currency:      plan.currency,

@@ -140,6 +140,16 @@ func (s *MemoryStore) applyUnifiedMutation(
 		)
 		return err
 	case MutationReserve:
+		if mutation.ReservationOrderID != 0 {
+			return s.ReserveOrder(
+				ctx,
+				mutation.ReservationOrderID,
+				mutation.UserID,
+				mutation.Currency,
+				mutation.Amount,
+				mutation.CreatedAt,
+			)
+		}
 		return s.Reserve(
 			ctx,
 			mutation.ReservationID,
@@ -149,6 +159,10 @@ func (s *MemoryStore) applyUnifiedMutation(
 			mutation.CreatedAt,
 		)
 	case MutationReleaseReservation:
+		if mutation.ReservationOrderID != 0 {
+			_, err := s.ReleaseReservationOrder(ctx, mutation.ReservationOrderID, mutation.CreatedAt)
+			return err
+		}
 		_, err := s.ReleaseReservation(ctx, mutation.ReservationID, mutation.CreatedAt)
 		return err
 	case MutationSettleWithdrawal:

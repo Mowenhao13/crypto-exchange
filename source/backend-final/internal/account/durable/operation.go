@@ -86,6 +86,18 @@ func (op operation) apply(ctx context.Context, store account.Store) (any, error)
 		)
 		return balance, err
 	case operationReserve:
+		if op.ReservationOrderID != 0 {
+			if reserver, ok := store.(account.OrderReserver); ok {
+				return nil, reserver.ReserveOrder(
+					ctx,
+					op.ReservationOrderID,
+					op.UserID,
+					op.Currency,
+					op.Amount,
+					op.CreatedAt,
+				)
+			}
+		}
 		err := store.Reserve(
 			ctx,
 			op.ReservationID,
@@ -96,6 +108,16 @@ func (op operation) apply(ctx context.Context, store account.Store) (any, error)
 		)
 		return nil, err
 	case operationReleaseReservation:
+		if op.ReservationOrderID != 0 {
+			if releaser, ok := store.(account.OrderReservationReleaser); ok {
+				amount, err := releaser.ReleaseReservationOrder(
+					ctx,
+					op.ReservationOrderID,
+					op.CreatedAt,
+				)
+				return amount, err
+			}
+		}
 		amount, err := store.ReleaseReservation(ctx, op.ReservationID, op.CreatedAt)
 		return amount, err
 	case operationSettleWithdrawal:

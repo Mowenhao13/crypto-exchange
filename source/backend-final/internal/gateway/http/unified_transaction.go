@@ -20,6 +20,17 @@ type unifiedAccountApplier struct {
 	publishBalance      func(account.BalanceSnapshot)
 	waitTradeProjection func(context.Context, engine.Event) error
 	pipeline            account.PipelinedTransactionManager
+
+	// The sequencer calls the staged methods from one ordered coordinator.
+	// These scratch slices bound batch bookkeeping allocations without sharing
+	// state with parallel market workers.
+	prepareMutations  []account.Mutation
+	preparePositions  []int
+	prepareErrors     []error
+	finalizeMutations []account.Mutation
+	finalizePositions []int
+	finalizeErrors    []error
+	settlementsBy     [][]account.TradeSettlement
 }
 
 func newUnifiedAccountApplier(
@@ -87,12 +98,13 @@ func (a *unifiedAccountApplier) Prepare(
 		return nil
 	}
 	err := manager.ApplyUnifiedMutation(ctx, account.Mutation{
-		Kind:          account.MutationReserve,
-		UserID:        tx.Reservation.UserID,
-		Currency:      tx.Reservation.Currency,
-		ReservationID: tx.Reservation.ReservationID,
-		Amount:        account.Amount(tx.Reservation.Amount),
-		CreatedAt:     tx.Reservation.CreatedAt,
+		Kind:               account.MutationReserve,
+		UserID:             tx.Reservation.UserID,
+		Currency:           tx.Reservation.Currency,
+		ReservationOrderID: tx.Reservation.OrderID,
+		ReservationID:      tx.Reservation.ReservationID,
+		Amount:             account.Amount(tx.Reservation.Amount),
+		CreatedAt:          tx.Reservation.CreatedAt,
 	})
 	if err == nil {
 		return nil
@@ -115,7 +127,14 @@ func (a *unifiedAccountApplier) PrepareStages(
 	indexes []uint64,
 	txs []command.Transaction,
 ) []error {
-	errs := make([]error, len(txs))
+	errs := a.prepareErrors
+	if cap(errs) < len(txs) {
+		errs = make([]error, len(txs))
+	} else {
+		errs = errs[:len(txs)]
+	}
+	clear(errs)
+	a.prepareErrors = errs
 	manager := a.pipeline
 	if manager == nil {
 		for i := range errs {
@@ -123,26 +142,26 @@ func (a *unifiedAccountApplier) PrepareStages(
 		}
 		return errs
 	}
-	type batchedMutation struct {
-		position int
-		mutation account.Mutation
+	if err := beginPipelinedTransactions(manager, indexes); err != nil {
+		for i := range errs {
+			errs[i] = fmt.Errorf("gateway: begin pipelined account transactions: %w", err)
+		}
+		return errs
 	}
-	batch := make([]batchedMutation, 0, len(txs))
+
+	clear(a.prepareMutations)
+	a.prepareMutations = a.prepareMutations[:0]
+	a.preparePositions = a.preparePositions[:0]
 	for i, tx := range txs {
-		var accountMutations []account.Mutation
 		if command.IsAccountOnlyTransaction(tx) {
-			var err error
-			accountMutations, err = decodeUnifiedAccountEffects(tx.AccountEffects)
+			accountMutations, err := decodeUnifiedAccountEffects(tx.AccountEffects)
 			if err != nil {
 				errs[i] = err
 				break
 			}
-		}
-		if err := manager.BeginPipelinedTransaction(indexes[i]); err != nil {
-			errs[i] = err
-			break
-		}
-		if len(accountMutations) > 0 {
+			if len(accountMutations) == 0 {
+				continue
+			}
 			if err := manager.ApplyPipelinedMutation(ctx, indexes[i], accountMutations[0]); err != nil {
 				if account.IsDomainError(err) {
 					errs[i] = sequencer.MarkTransactionDomainError(err)
@@ -156,29 +175,24 @@ func (a *unifiedAccountApplier) PrepareStages(
 		if tx.Reservation == nil {
 			continue
 		}
-		batch = append(batch, batchedMutation{
-			position: i,
-			mutation: account.Mutation{
-				Kind:          account.MutationReserve,
-				UserID:        tx.Reservation.UserID,
-				Currency:      tx.Reservation.Currency,
-				ReservationID: tx.Reservation.ReservationID,
-				Amount:        account.Amount(tx.Reservation.Amount),
-				CreatedAt:     tx.Reservation.CreatedAt,
-			},
+		a.prepareMutations = append(a.prepareMutations, account.Mutation{
+			Kind:               account.MutationReserve,
+			UserID:             tx.Reservation.UserID,
+			Currency:           tx.Reservation.Currency,
+			ReservationOrderID: tx.Reservation.OrderID,
+			ReservationID:      tx.Reservation.ReservationID,
+			Amount:             account.Amount(tx.Reservation.Amount),
+			CreatedAt:          tx.Reservation.CreatedAt,
 		})
+		a.preparePositions = append(a.preparePositions, i)
 	}
-	if len(batch) > 0 {
-		mutations := make([]account.Mutation, len(batch))
-		for i := range batch {
-			mutations[i] = batch[i].mutation
-		}
-		batchErrors := manager.ApplyPipelinedMutations(ctx, mutations)
+	if len(a.prepareMutations) > 0 {
+		batchErrors := manager.ApplyPipelinedMutations(ctx, a.prepareMutations)
 		for i, err := range batchErrors {
 			if err == nil {
 				continue
 			}
-			position := batch[i].position
+			position := a.preparePositions[i]
 			if account.IsDomainError(err) {
 				errs[position] = sequencer.MarkTransactionDomainError(err)
 			} else {
@@ -186,6 +200,8 @@ func (a *unifiedAccountApplier) PrepareStages(
 			}
 			break
 		}
+		clear(a.prepareMutations)
+		a.prepareMutations = a.prepareMutations[:0]
 	}
 	stopped := false
 	for i := range errs {
@@ -208,7 +224,14 @@ func (a *unifiedAccountApplier) FinalizeStages(
 	txs []command.Transaction,
 	results []sequencer.StagedMatchResult,
 ) []error {
-	errs := make([]error, len(txs))
+	errs := a.finalizeErrors
+	if cap(errs) < len(txs) {
+		errs = make([]error, len(txs))
+	} else {
+		errs = errs[:len(txs)]
+	}
+	clear(errs)
+	a.finalizeErrors = errs
 	manager := a.pipeline
 	if manager == nil {
 		for i := range errs {
@@ -216,18 +239,24 @@ func (a *unifiedAccountApplier) FinalizeStages(
 		}
 		return errs
 	}
-	settlementsBy := make([][]account.TradeSettlement, len(txs))
-	mutationsBy := make([][]account.Mutation, len(txs))
-	batch := make([]account.Mutation, 0, len(txs)*2)
-	batchPositions := make([]int, 0, len(txs)*2)
+
+	settlementsBy := a.settlementsBy
+	if cap(settlementsBy) < len(txs) {
+		settlementsBy = make([][]account.TradeSettlement, len(txs))
+	} else {
+		settlementsBy = settlementsBy[:len(txs)]
+	}
+	clear(settlementsBy)
+	a.settlementsBy = settlementsBy
+	clear(a.finalizeMutations)
+	a.finalizeMutations = a.finalizeMutations[:0]
+	a.finalizePositions = a.finalizePositions[:0]
 	for i, tx := range txs {
 		if command.IsAccountOnlyTransaction(tx) {
 			continue
 		}
-		var settlements []account.TradeSettlement
 		if len(results[i].Trades) > 0 {
-			var err error
-			settlements, err = clearing.BuildTradeSettlements(
+			settlements, err := clearing.BuildTradeSettlements(
 				tx.Command.Market,
 				tx.Command.QtyScale,
 				tx.Command.QuoteScale,
@@ -238,41 +267,38 @@ func (a *unifiedAccountApplier) FinalizeStages(
 				break
 			}
 			settlementsBy[i] = settlements
-			settlementMutation := account.Mutation{
+			a.finalizeMutations = append(a.finalizeMutations, account.Mutation{
 				Kind:        account.MutationSettleTrades,
 				Settlements: settlements,
 				CreatedAt:   unifiedMutationTime(tx.Command.Timestamp),
-			}
-			mutationsBy[i] = append(mutationsBy[i], settlementMutation)
-			batch = append(batch, settlementMutation)
-			batchPositions = append(batchPositions, i)
+			})
+			a.finalizePositions = append(a.finalizePositions, i)
 		}
-		if reservationID := a.releaseReservationIDObserved(
+		if release := a.releaseReservationRefObserved(
 			tx,
 			results[i].Trades,
 			results[i].Err,
 			results[i].OrderOpen,
 			results[i].OrderStateKnown,
-		); reservationID != "" {
-			releaseMutation := account.Mutation{
-				Kind:          account.MutationReleaseReservation,
-				ReservationID: reservationID,
-				CreatedAt:     unifiedMutationTime(tx.Command.Timestamp),
-			}
-			mutationsBy[i] = append(mutationsBy[i], releaseMutation)
-			batch = append(batch, releaseMutation)
-			batchPositions = append(batchPositions, i)
+		); release.set() {
+			a.finalizeMutations = append(a.finalizeMutations, account.Mutation{
+				Kind:               account.MutationReleaseReservation,
+				ReservationID:      release.id,
+				ReservationOrderID: release.orderID,
+				CreatedAt:          unifiedMutationTime(tx.Command.Timestamp),
+			})
+			a.finalizePositions = append(a.finalizePositions, i)
 		}
 	}
-	if len(batch) > 0 {
-		batchErrors := manager.ApplyPipelinedMutations(ctx, batch)
+	if len(a.finalizeMutations) > 0 {
+		batchErrors := manager.ApplyPipelinedMutations(ctx, a.finalizeMutations)
 		for i, err := range batchErrors {
 			if err == nil ||
 				errors.Is(err, account.ErrReservationNotFound) ||
 				errors.Is(err, account.ErrOperationNotFound) {
 				continue
 			}
-			position := batchPositions[i]
+			position := a.finalizePositions[i]
 			errs[position] = fmt.Errorf("gateway: pipelined account finalize: %w", err)
 			break
 		}
@@ -282,26 +308,60 @@ func (a *unifiedAccountApplier) FinalizeStages(
 			for j := i; j < len(txs); j++ {
 				manager.AbortPipelinedTransaction(indexes[j])
 			}
+			clear(a.finalizeMutations)
+			a.finalizeMutations = a.finalizeMutations[:0]
 			return errs
 		}
 	}
-	for i, tx := range txs {
-		if err := manager.FinishPipelinedTransaction(indexes[i]); err != nil {
+	if err := finishPipelinedTransactions(manager, indexes); err != nil {
+		for i := range errs {
 			errs[i] = fmt.Errorf("gateway: finish pipelined account transaction: %w", err)
-			for j := i + 1; j < len(txs); j++ {
-				manager.AbortPipelinedTransaction(indexes[j])
-			}
-			return errs
 		}
+		clear(a.finalizeMutations)
+		a.finalizeMutations = a.finalizeMutations[:0]
+		return errs
+	}
+	clear(a.finalizeMutations)
+	a.finalizeMutations = a.finalizeMutations[:0]
+	for i, tx := range txs {
 		var mutations []account.Mutation
 		if command.IsAccountOnlyTransaction(tx) {
 			mutations, _ = decodeUnifiedAccountEffects(tx.AccountEffects)
-		} else {
-			mutations = mutationsBy[i]
 		}
 		a.publishBalances(ctx, tx, mutations, settlementsBy[i], results[i].Trades)
 	}
+	clear(settlementsBy)
 	return errs
+}
+
+func beginPipelinedTransactions(
+	manager account.PipelinedTransactionManager,
+	indexes []uint64,
+) error {
+	if batch, ok := manager.(account.BatchPipelinedTransactionManager); ok {
+		return batch.BeginPipelinedTransactions(indexes)
+	}
+	for _, index := range indexes {
+		if err := manager.BeginPipelinedTransaction(index); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func finishPipelinedTransactions(
+	manager account.PipelinedTransactionManager,
+	indexes []uint64,
+) error {
+	if batch, ok := manager.(account.BatchPipelinedTransactionManager); ok {
+		return batch.FinishPipelinedTransactions(indexes)
+	}
+	for _, index := range indexes {
+		if err := manager.FinishPipelinedTransaction(index); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PrepareStage begins an account transaction and applies reservation/deposit
@@ -342,12 +402,13 @@ func (a *unifiedAccountApplier) PrepareStage(
 		return nil
 	}
 	err := manager.ApplyPipelinedMutation(ctx, commandIndex, account.Mutation{
-		Kind:          account.MutationReserve,
-		UserID:        tx.Reservation.UserID,
-		Currency:      tx.Reservation.Currency,
-		ReservationID: tx.Reservation.ReservationID,
-		Amount:        account.Amount(tx.Reservation.Amount),
-		CreatedAt:     tx.Reservation.CreatedAt,
+		Kind:               account.MutationReserve,
+		UserID:             tx.Reservation.UserID,
+		Currency:           tx.Reservation.Currency,
+		ReservationOrderID: tx.Reservation.OrderID,
+		ReservationID:      tx.Reservation.ReservationID,
+		Amount:             account.Amount(tx.Reservation.Amount),
+		CreatedAt:          tx.Reservation.CreatedAt,
 	})
 	if err == nil {
 		return nil
@@ -408,17 +469,18 @@ func (a *unifiedAccountApplier) FinalizeStage(
 			CreatedAt:   unifiedMutationTime(cmd.Timestamp),
 		})
 	}
-	if reservationID := a.releaseReservationIDObserved(
+	if release := a.releaseReservationRefObserved(
 		tx,
 		trades,
 		commandErr,
 		orderOpen,
 		orderStateKnown,
-	); reservationID != "" {
+	); release.set() {
 		mutations = append(mutations, account.Mutation{
-			Kind:          account.MutationReleaseReservation,
-			ReservationID: reservationID,
-			CreatedAt:     unifiedMutationTime(cmd.Timestamp),
+			Kind:               account.MutationReleaseReservation,
+			ReservationID:      release.id,
+			ReservationOrderID: release.orderID,
+			CreatedAt:          unifiedMutationTime(cmd.Timestamp),
 		})
 	}
 	for _, mutation := range mutations {
@@ -502,11 +564,12 @@ func (a *unifiedAccountApplier) Finalize(
 			CreatedAt:   unifiedMutationTime(cmd.Timestamp),
 		})
 	}
-	if reservationID := a.releaseReservationID(tx, trades, commandErr); reservationID != "" {
+	if release := a.releaseReservationRef(tx, trades, commandErr); release.set() {
 		mutations = append(mutations, account.Mutation{
-			Kind:          account.MutationReleaseReservation,
-			ReservationID: reservationID,
-			CreatedAt:     unifiedMutationTime(cmd.Timestamp),
+			Kind:               account.MutationReleaseReservation,
+			ReservationID:      release.id,
+			ReservationOrderID: release.orderID,
+			CreatedAt:          unifiedMutationTime(cmd.Timestamp),
 		})
 	}
 	for _, mutation := range mutations {
@@ -660,88 +723,104 @@ func configureUnifiedAccountMutations(
 	return nil
 }
 
-func (a *unifiedAccountApplier) releaseReservationIDObserved(
+type reservationRelease struct {
+	id      string
+	orderID uint64
+}
+
+func (r reservationRelease) set() bool {
+	return r.id != "" || r.orderID != 0
+}
+
+func reservationReleaseFromEffect(reservation *command.ReservationEffect) reservationRelease {
+	if reservation == nil {
+		return reservationRelease{}
+	}
+	return reservationRelease{id: reservation.ReservationID, orderID: reservation.OrderID}
+}
+
+func (a *unifiedAccountApplier) releaseReservationRefObserved(
 	tx command.Transaction,
 	trades []engine.TradeEvent,
 	commandErr error,
 	orderOpen bool,
 	orderStateKnown bool,
-) string {
+) reservationRelease {
 	cmd := tx.Command
 	if cmd.Kind == command.KindCancel {
 		if commandErr != nil {
-			return ""
+			return reservationRelease{}
 		}
-		return clearing.OrderReservationID(cmd.OrderID)
+		return reservationRelease{orderID: cmd.OrderID.Uint64()}
 	}
 	if tx.Reservation == nil {
-		return ""
+		return reservationRelease{}
 	}
 	if commandErr != nil {
-		return tx.Reservation.ReservationID
+		return reservationReleaseFromEffect(tx.Reservation)
 	}
 	for _, trade := range trades {
 		if trade.BidOrder.ID == cmd.OrderID &&
 			trade.BidOrder.Status == engine.OrderStatusFilled {
-			return ""
+			return reservationRelease{}
 		}
 		if trade.AskOrder.ID == cmd.OrderID &&
 			trade.AskOrder.Status == engine.OrderStatusFilled {
-			return ""
+			return reservationRelease{}
 		}
 	}
 	if orderStateKnown {
 		if !orderOpen {
-			return tx.Reservation.ReservationID
+			return reservationReleaseFromEffect(tx.Reservation)
 		}
-		return ""
+		return reservationRelease{}
 	}
 	book := a.books[Market(cmd.Market)]
 	if book == nil {
-		return tx.Reservation.ReservationID
+		return reservationReleaseFromEffect(tx.Reservation)
 	}
 	if _, open := book.OpenOrder(cmd.OrderID); !open {
-		return tx.Reservation.ReservationID
+		return reservationReleaseFromEffect(tx.Reservation)
 	}
-	return ""
+	return reservationRelease{}
 }
 
-func (a *unifiedAccountApplier) releaseReservationID(
+func (a *unifiedAccountApplier) releaseReservationRef(
 	tx command.Transaction,
 	trades []engine.TradeEvent,
 	commandErr error,
-) string {
+) reservationRelease {
 	cmd := tx.Command
 	if cmd.Kind == command.KindCancel {
 		if commandErr != nil {
-			return ""
+			return reservationRelease{}
 		}
-		return clearing.OrderReservationID(cmd.OrderID)
+		return reservationRelease{orderID: cmd.OrderID.Uint64()}
 	}
 	if tx.Reservation == nil {
-		return ""
+		return reservationRelease{}
 	}
 	if commandErr != nil {
-		return tx.Reservation.ReservationID
+		return reservationReleaseFromEffect(tx.Reservation)
 	}
 	for _, trade := range trades {
 		if trade.BidOrder.ID == cmd.OrderID &&
 			trade.BidOrder.Status == engine.OrderStatusFilled {
-			return ""
+			return reservationRelease{}
 		}
 		if trade.AskOrder.ID == cmd.OrderID &&
 			trade.AskOrder.Status == engine.OrderStatusFilled {
-			return ""
+			return reservationRelease{}
 		}
 	}
 	book := a.books[Market(cmd.Market)]
 	if book == nil {
-		return tx.Reservation.ReservationID
+		return reservationReleaseFromEffect(tx.Reservation)
 	}
 	if _, open := book.OpenOrder(cmd.OrderID); !open {
-		return tx.Reservation.ReservationID
+		return reservationReleaseFromEffect(tx.Reservation)
 	}
-	return ""
+	return reservationRelease{}
 }
 
 func unifiedMutationTime(timestamp int64) int64 {

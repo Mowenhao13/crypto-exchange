@@ -121,16 +121,14 @@ The optional `EXCHANGE_SEQUENCER_ACCOUNT_BATCH` path batches reservation
 mutations and uses a numeric `order:<uint64>` reservation index. The numeric
 index is safe to keep enabled and has a scalar fallback for arbitrary string IDs.
 
-The batch account path was A/B tested but is **disabled by default**:
+An early 512-command A/B test showed the batch path at roughly 224K, because
+holding the account memory lock across a large batch increased pipeline stalls.
+That result predates numeric reservation keys, reusable batch bookkeeping, and
+chunked finalization. Stage 3 supersedes it. The current default is:
 
 ```text
-EXCHANGE_SEQUENCER_ACCOUNT_BATCH=false
+EXCHANGE_SEQUENCER_ACCOUNT_BATCH=true
 ```
-
-With the 512-command profile, enabling batch Prepare/Finalize reduced throughput
-to roughly 224K, because holding the account memory lock across a large batch
-increased pipeline stalls. The scalar staged path remains the safe default;
-the batch APIs and tests are retained for the next account-store iteration.
 
 The user-count comparison is intentionally deferred while the environment
 remains `EXCHANGE_SOAK_USER_COUNT=1`. Once multiuser account sharding is
@@ -179,19 +177,48 @@ is now **350K-365K run-average commands/s**, with short windows reaching about
 **377K**. Active cancels were about `123K/s` and passive eviction cancels about
 `49K/s` in the final sample.
 
-### Next Estimate
+### Next Estimate (Superseded by Stage 3)
 
-`EXCHANGE_SOAK_USER_COUNT=1` remains the limiting case: every reservation and
-settlement touches the same user/currency state, so a multi-user account shard
-map cannot parallelize this workload. The next safe Plan A iteration is expected
-to produce:
+Before batch locking and numeric reservation keys, the estimate was 360K-380K
+for one user and 400K-450K once account state was sharded across 64-256 users.
+Stage 3 below shows that the one-user target was reached without weakening the
+single-user account invariant.
 
-| Workload | Expected sustained run-average |
-| --- | ---: |
-| One user, further event/account fanout | 360K-380K |
-| 64-256 users, account-sharded Prepare/Finalize | 400K-450K |
 
-The 400K+ estimate requires moving account work off the single ordered
-coordinator and fanning out market-data/outbox by market or account shard. It is
-not attainable by adding more replay lanes alone at the current four-lane-per-
-CPU setting.
+## Stage 3: Numeric Reservation Keys and Chunked Batch Finalization
+
+Stage 3 removes the remaining per-command account lock and reservation-key
+overhead while preserving one global WAL order:
+
+- `ReservationEffect` and `account.Mutation` carry the numeric order ID on the
+  live path; encoded WAL and external string reservation IDs remain the
+  recovery/fallback path.
+- `MemoryStore` uses `map[uint64]reservationState` for order reservations and
+  only formats `order:<uint64>` when the ledger is enabled or an external
+  string ID is required.
+- `BatchPipelinedTransactionManager` begins/finishes up to one committed batch
+  under one ordering lock.
+- staged Prepare runs as one ordered mutation batch; staged Finalize runs in
+  256-command chunks. Chunking keeps batch-lock amortization while allowing
+  matching for later chunks to overlap finalization of earlier chunks.
+- account mutation/result/error/settlement bookkeeping is reused by the single
+  ordered coordinator instead of allocating large per-command mutation arrays.
+
+### A/B Result
+
+Environment: 16 vCPU, one user, 64 ordered lanes, 2048/2048 replay batches,
+16 apply shards, 500K target.
+
+| Account pipeline | Final actual | Final run-average | Peak run-average | RSS | CPU | Errors |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scalar staged (`ACCOUNT_BATCH=false`) | 375.2K | 387.6K | 394.6K | 3.36 GiB | 5.76 cores | 0 |
+| Chunked batch staged (`ACCOUNT_BATCH=true`) | **402.6K** | **415.4K** | **422.8K** | 3.46 GiB | 6.04 cores | 0 |
+
+Final-sample cancel mix was about `144K/s` active and `59K/s` passive, batch
+p99 stayed near `492 ms`, and projection lag remained below `0.3 s` at the final
+sample. The measured single-user planning range is now **400K-425K run-average
+commands/s**.
+
+The remaining 450K+ work is in the parallel side of the pipeline rather than the
+ordered account stage: market-data aggregation, event-router fanout, large
+ring-buffer value copies, and ingest/read-buffer allocation.

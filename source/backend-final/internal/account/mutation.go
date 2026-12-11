@@ -33,10 +33,13 @@ type Mutation struct {
 	Currencies    []string `json:"currencies,omitempty"`
 	Reference     string   `json:"reference,omitempty"`
 	ReservationID string   `json:"reservation_id,omitempty"`
-	ToUserID      int64    `json:"to_user_id,omitempty"`
-	Amount        Amount   `json:"amount,omitempty"`
-	UpdatedAt     int64    `json:"updated_at,omitempty"`
-	CreatedAt     int64    `json:"created_at,omitempty"`
+	// ReservationOrderID is the numeric order-reservation fast path. When set,
+	// ReservationID is only retained for logs and external compatibility.
+	ReservationOrderID uint64 `json:"reservation_order_id,omitempty"`
+	ToUserID           int64  `json:"to_user_id,omitempty"`
+	Amount             Amount `json:"amount,omitempty"`
+	UpdatedAt          int64  `json:"updated_at,omitempty"`
+	CreatedAt          int64  `json:"created_at,omitempty"`
 
 	Reservation           ReservationRequest   `json:"reservation,omitempty"`
 	Reservations          []ReservationRequest `json:"reservations,omitempty"`
@@ -119,6 +122,15 @@ type PipelinedTransactionManager interface {
 	AbortPipelinedTransaction(commandIndex uint64)
 	PreparedCommandIndex() uint64
 	UnifiedCommandIndex() uint64
+}
+
+// BatchPipelinedTransactionManager lets the ordered coordinator acquire the
+// account ordering lock once for a whole committed batch. Implementations must
+// preserve the same contiguous-index and snapshot-barrier semantics as the
+// scalar methods.
+type BatchPipelinedTransactionManager interface {
+	BeginPipelinedTransactions(commandIndexes []uint64) error
+	FinishPipelinedTransactions(commandIndexes []uint64) error
 }
 
 type UnifiedMutationSubmitter func(context.Context, []Mutation) error

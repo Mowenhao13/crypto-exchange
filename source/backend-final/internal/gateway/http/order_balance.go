@@ -163,6 +163,7 @@ func tradeSettlementReference(market Market, trade engine.TradeEvent) string {
 
 type orderReservationPlan struct {
 	reservationID string
+	orderID       uint64
 	userID        int64
 	baseCurrency  string
 	quoteCurrency string
@@ -179,6 +180,7 @@ func prepareOrderReservation(
 ) (orderReservationPlan, error) {
 	plan := orderReservationPlan{
 		reservationID: orderReservationID(order.ID),
+		orderID:       order.ID.Uint64(),
 		userID:        order.UserID,
 	}
 	if order.ID == 0 {

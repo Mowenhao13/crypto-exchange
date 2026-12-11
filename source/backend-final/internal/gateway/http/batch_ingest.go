@@ -232,6 +232,7 @@ func (ex *Exchange) AppendBatch(
 		if entry.hasPlan && entry.plan.amount > 0 {
 			reservation := &state.reservations[i]
 			*reservation = command.ReservationEffect{
+				OrderID:       entry.plan.orderID,
 				ReservationID: entry.plan.reservationID,
 				UserID:        entry.plan.userID,
 				Currency:      entry.plan.currency,

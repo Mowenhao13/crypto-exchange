@@ -94,6 +94,25 @@ type BatchReserver interface {
 	) []error
 }
 
+// OrderReserver uses the numeric order ID directly, avoiding string parsing and
+// string-map hashing for the dominant order-reservation path.
+type OrderReserver interface {
+	ReserveOrder(
+		ctx context.Context,
+		orderID uint64,
+		userID int64,
+		currency string,
+		amount Amount,
+		createdAt int64,
+	) error
+}
+
+// OrderReservationReleaser is the numeric counterpart to
+// ReleaseReservation for order-backed reservations.
+type OrderReservationReleaser interface {
+	ReleaseReservationOrder(ctx context.Context, orderID uint64, createdAt int64) (Amount, error)
+}
+
 // BatchReleaser releases ordered reservation IDs together when the backing
 // store supports a single-writer batch transaction.
 type BatchReleaser interface {
