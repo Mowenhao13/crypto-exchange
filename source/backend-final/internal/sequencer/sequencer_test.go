@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest"
@@ -1175,5 +1176,171 @@ func TestSequencerSequentialApplyPreservesGlobalOrder(t *testing.T) {
 	eth, _ := sequencer.Market("ETH-USDT")
 	if last, _ := eth.LastIndex(); last != target {
 		t.Fatalf("ETH last index=%d want=%d", last, target)
+	}
+}
+
+type stagedRecordingApplier struct {
+	mu            sync.Mutex
+	prepareCalls  []uint64
+	finalizeCalls []uint64
+	rejectCalls   []uint64
+	prepareErrAt  map[uint64]int
+	prepareErr    error
+}
+
+func (a *stagedRecordingApplier) Prepare(_ context.Context, _ uint64, _ command.Transaction) error {
+	return nil
+}
+
+func (a *stagedRecordingApplier) Finalize(
+	_ context.Context,
+	_ uint64,
+	_ command.Transaction,
+	_ []engine.TradeEvent,
+	_ error,
+) error {
+	return nil
+}
+
+func (a *stagedRecordingApplier) PrepareStage(_ context.Context, index uint64, _ command.Transaction) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.prepareCalls = append(a.prepareCalls, index)
+	if a.prepareErrAt != nil && a.prepareErrAt[index] > 0 {
+		a.prepareErrAt[index]--
+		return MarkTransactionDomainError(a.prepareErr)
+	}
+	return nil
+}
+
+func (a *stagedRecordingApplier) FinalizeStage(
+	_ context.Context,
+	index uint64,
+	_ command.Transaction,
+	_ []engine.TradeEvent,
+	_ error,
+	_ bool,
+	_ bool,
+) error {
+	a.mu.Lock()
+	a.finalizeCalls = append(a.finalizeCalls, index)
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *stagedRecordingApplier) RejectStage(_ context.Context, index uint64, _ command.Transaction, _ error) error {
+	a.mu.Lock()
+	a.rejectCalls = append(a.rejectCalls, index)
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *stagedRecordingApplier) AbortStage(_ uint64) {}
+
+func (a *stagedRecordingApplier) calls() (prepare, finalize, reject []uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]uint64(nil), a.prepareCalls...),
+		append([]uint64(nil), a.finalizeCalls...),
+		append([]uint64(nil), a.rejectCalls...)
+}
+
+func TestSequencerShardedApplyPreservesWALAndFinalizeOrder(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applier := &stagedRecordingApplier{}
+	books := map[string]*engine.Orderbook{
+		"ETH-USDT": engine.NewOrderbook(),
+		"BTC-USDT": engine.NewOrderbook(),
+	}
+	sequencer, err := New(journal, books, Options{
+		MaxBatch:           32,
+		MaxDelay:           2 * time.Millisecond,
+		TransactionApplier: applier,
+		ShardedApply:       true,
+		ApplyShards:        2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+
+	const commands = 64
+	for i := 0; i < commands; i++ {
+		market := "ETH-USDT"
+		if i%2 == 1 {
+			market = "BTC-USDT"
+		}
+		if _, err := sequencer.Submit(context.Background(), command.Command{
+			Kind:      command.KindPlaceLimit,
+			Market:    market,
+			OrderID:   engine.OrderID(i + 1),
+			UserID:    1,
+			Size:      1,
+			Price:     engine.PriceTicks(10_000 + i),
+			Bid:       true,
+			Timestamp: int64(i + 1),
+		}); err != nil {
+			t.Fatalf("submit %d: %v", i, err)
+		}
+	}
+	prepare, finalize, reject := applier.calls()
+	if len(reject) != 0 {
+		t.Fatalf("unexpected rejects=%v", reject)
+	}
+	if len(prepare) != commands || len(finalize) != commands {
+		t.Fatalf("prepare=%d finalize=%d want=%d", len(prepare), len(finalize), commands)
+	}
+	for i := 0; i < commands; i++ {
+		if prepare[i] != uint64(i+1) || finalize[i] != uint64(i+1) {
+			t.Fatalf("index order prepare[%d]=%d finalize[%d]=%d", i, prepare[i], i, finalize[i])
+		}
+	}
+	if total := books["ETH-USDT"].ActiveOrderCount() + books["BTC-USDT"].ActiveOrderCount(); total != commands {
+		t.Fatalf("active orders=%d want=%d", total, commands)
+	}
+}
+
+func TestSequencerShardedApplyRetriesDeferredPrepare(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applier := &stagedRecordingApplier{
+		prepareErrAt: map[uint64]int{2: 1},
+		prepareErr:   account.ErrInsufficientFunds,
+	}
+	sequencer, err := New(journal, map[string]*engine.Orderbook{
+		"ETH-USDT": engine.NewOrderbook(),
+	}, Options{
+		MaxBatch:           16,
+		MaxDelay:           time.Millisecond,
+		TransactionApplier: applier,
+		ShardedApply:       true,
+		ApplyShards:        2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+	for i := 0; i < 4; i++ {
+		if _, err := sequencer.Submit(context.Background(), command.Command{
+			Kind:      command.KindPlaceLimit,
+			Market:    "ETH-USDT",
+			OrderID:   engine.OrderID(i + 1),
+			UserID:    1,
+			Size:      1,
+			Price:     engine.PriceTicks(10_000 + i),
+			Bid:       true,
+			Timestamp: int64(i + 1),
+		}); err != nil {
+			t.Fatalf("submit %d: %v", i, err)
+		}
+	}
+	_, finalize, reject := applier.calls()
+	if len(finalize) != 4 || len(reject) != 0 {
+		t.Fatalf("finalize=%v reject=%v", finalize, reject)
 	}
 }

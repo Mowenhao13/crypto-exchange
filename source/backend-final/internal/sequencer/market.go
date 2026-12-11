@@ -15,6 +15,12 @@ type Result struct {
 	Trades []engine.TradeEvent
 }
 
+type matchOutcome struct {
+	trades          []engine.TradeEvent
+	orderOpen       bool
+	orderStateKnown bool
+}
+
 type applyRequest struct {
 	index       uint64
 	transaction command.Transaction
@@ -137,6 +143,25 @@ func (m *Market) run() {
 		m.execute(request)
 		m.applyQueue.release(request)
 	}
+}
+
+// executeMatch performs only orderbook matching. It is used by the sharded
+// executor after account Prepare has run in global WAL order; account Finalize
+// is handled by the ordered finalizer.
+func (m *Market) executeMatch(request *applyRequest) (matchOutcome, error) {
+	m.gate.Lock()
+	trades, err := applyCommand(m.book, request.transaction.Command)
+	cmd := request.transaction.Command
+	_, orderOpen := m.book.OpenOrder(cmd.OrderID)
+	if request.index > atomic.LoadUint64(&m.lastApplied) {
+		atomic.StoreUint64(&m.lastApplied, request.index)
+	}
+	m.gate.Unlock()
+	return matchOutcome{
+		trades:          trades,
+		orderOpen:       orderOpen,
+		orderStateKnown: cmd.OrderID != 0,
+	}, err
 }
 
 func (m *Market) execute(request *applyRequest) {

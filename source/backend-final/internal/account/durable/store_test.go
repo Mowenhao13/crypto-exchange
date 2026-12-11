@@ -458,3 +458,82 @@ func TestAccountStatsUsesOldestUnprojectedCommandTime(t *testing.T) {
 		t.Fatalf("projection lag seconds=%f want oldest command age near 2s", stats.ProjectionLagSeconds)
 	}
 }
+
+func TestPipelinedTransactionsAllowSpeculativeReservationsAndOrderedFinish(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(testConfig(t, newRecordingProjection()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	service := account.NewService(store)
+	ensureDurableAccount(t, service, 7, "USDT")
+	if _, err := service.Deposit(ctx, 7, "USDT", 100); err != nil {
+		t.Fatal(err)
+	}
+	pipeline, ok := service.PipelinedTransactions()
+	if !ok {
+		t.Fatal("durable store does not expose pipelined transactions")
+	}
+	pipeline.EnablePipelinedTransactions()
+	if err := pipeline.BeginPipelinedTransaction(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pipeline.ApplyPipelinedMutation(ctx, 1, account.Mutation{
+		Kind:          account.MutationReserve,
+		UserID:        7,
+		Currency:      "USDT",
+		ReservationID: "command-1",
+		Amount:        80,
+		CreatedAt:     1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pipeline.BeginPipelinedTransaction(2); err != nil {
+		t.Fatal(err)
+	}
+	err = pipeline.ApplyPipelinedMutation(ctx, 2, account.Mutation{
+		Kind:          account.MutationReserve,
+		UserID:        7,
+		Currency:      "USDT",
+		ReservationID: "command-2",
+		Amount:        50,
+		CreatedAt:     2,
+	})
+	if !errors.Is(err, account.ErrInsufficientFunds) {
+		t.Fatalf("speculative reserve error=%v want insufficient funds", err)
+	}
+	if err := pipeline.ApplyPipelinedMutation(ctx, 1, account.Mutation{
+		Kind:          account.MutationReleaseReservation,
+		ReservationID: "command-1",
+		CreatedAt:     3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pipeline.ApplyPipelinedMutation(ctx, 2, account.Mutation{
+		Kind:          account.MutationReserve,
+		UserID:        7,
+		Currency:      "USDT",
+		ReservationID: "command-2",
+		Amount:        50,
+		CreatedAt:     4,
+	}); err != nil {
+		t.Fatalf("retry reserve after earlier release: %v", err)
+	}
+	if err := pipeline.FinishPipelinedTransaction(2); err == nil {
+		t.Fatal("finish pipelined transaction accepted an out-of-order index")
+	}
+	if err := pipeline.FinishPipelinedTransaction(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pipeline.FinishPipelinedTransaction(2); err != nil {
+		t.Fatal(err)
+	}
+	if got := pipeline.PreparedCommandIndex(); got != 2 {
+		t.Fatalf("prepared index=%d want=2", got)
+	}
+	if got := pipeline.UnifiedCommandIndex(); got != 2 {
+		t.Fatalf("unified index=%d want=2", got)
+	}
+	assertDurableBalance(t, service, 7, "USDT", 50, 50)
+}

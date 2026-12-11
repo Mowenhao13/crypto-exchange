@@ -24,6 +24,7 @@ const (
 	defaultMaxInFlight      = 10_000
 	minimumApplyQueueSize   = 1_024
 	maxPooledSubmitRequests = 8_192
+	defaultApplyShards      = 8
 )
 
 var (
@@ -51,6 +52,8 @@ type Options struct {
 	MaxInFlight           int
 	ApplyQueueDepth       int
 	SequentialApply       bool
+	ShardedApply          bool
+	ApplyShards           int
 	SkipIdleMarketAdvance bool
 	InitialIndexes        map[string]uint64
 	Now                   func() time.Time // accepted-time source; tests may inject a clock
@@ -84,6 +87,9 @@ func (o Options) normalized() Options {
 	}
 	if o.MaxInFlight <= 0 {
 		o.MaxInFlight = defaultMaxInFlight
+	}
+	if o.ApplyShards <= 0 {
+		o.ApplyShards = defaultApplyShards
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -120,12 +126,36 @@ type BatchResult struct {
 	Err    error
 }
 
+type shardedCommandState struct {
+	prepared   bool
+	done       bool
+	completion applyMatchCompletion
+}
+
 // TransactionApplier participates in the deterministic market state machine.
 // Prepare runs after the command WAL is durable and before orderbook mutation.
 // Finalize derives settlement/release effects from the matching result.
 type TransactionApplier interface {
 	Prepare(context.Context, uint64, command.Transaction) error
 	Finalize(context.Context, uint64, command.Transaction, []engine.TradeEvent, error) error
+}
+
+// StagedTransactionApplier separates account preparation from ordered
+// finalization. PrepareStage runs in WAL order before market matching;
+// FinalizeStage runs in WAL order after the per-market match result arrives.
+type StagedTransactionApplier interface {
+	PrepareStage(context.Context, uint64, command.Transaction) error
+	FinalizeStage(
+		context.Context,
+		uint64,
+		command.Transaction,
+		[]engine.TradeEvent,
+		error,
+		bool,
+		bool,
+	) error
+	RejectStage(context.Context, uint64, command.Transaction, error) error
+	AbortStage(uint64)
 }
 
 type transactionDomainError struct {
@@ -209,11 +239,15 @@ type Sequencer struct {
 	errMu    sync.Mutex
 	runErr   error
 
-	batchPool    sync.Pool
-	requestPool  sync.Pool
-	responsePool sync.Pool
-	encodeBuf    []byte
-	payloads     [][]byte
+	batchPool         sync.Pool
+	requestPool       sync.Pool
+	responsePool      sync.Pool
+	shardedStatePool  sync.Pool
+	shardedResultPool sync.Pool
+	applyWorkers      []*marketApplyWorker
+	applyWorkersDone  sync.WaitGroup
+	encodeBuf         []byte
+	payloads          [][]byte
 }
 
 func New(journal *command.Journal, books map[string]*engine.Orderbook, options Options) (*Sequencer, error) {
@@ -238,13 +272,19 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 		}
 	}
 	markets := make(map[string]*Market, len(books))
+	if options.ShardedApply {
+		if _, ok := options.TransactionApplier.(StagedTransactionApplier); !ok {
+			return nil, errors.New("sequencer: sharded apply requires a staged transaction applier")
+		}
+	}
+	inlineApply := options.SequentialApply || options.ShardedApply
 	for name, book := range books {
 		markets[name] = newMarket(
 			name,
 			book,
 			options.InitialIndexes[name],
 			applyQueueSize,
-			options.SequentialApply,
+			inlineApply,
 			options.TransactionApplier,
 		)
 	}
@@ -266,6 +306,25 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	}
 	sequencer.responsePool.New = func() any {
 		return make(chan submitResponse, 1)
+	}
+	sequencer.shardedStatePool.New = func() any {
+		return make([]shardedCommandState, 0, options.MaxBatch)
+	}
+	sequencer.shardedResultPool.New = func() any {
+		return make(chan applyMatchCompletion, options.MaxBatch)
+	}
+	if options.ShardedApply {
+		workerQueueDepth := options.MaxBatch/options.ApplyShards + 64
+		sequencer.applyWorkers = make([]*marketApplyWorker, options.ApplyShards)
+		for i := range sequencer.applyWorkers {
+			worker := newMarketApplyWorker(i, sequencer.markets, workerQueueDepth)
+			sequencer.applyWorkers[i] = worker
+			sequencer.applyWorkersDone.Add(1)
+			go func() {
+				defer sequencer.applyWorkersDone.Done()
+				worker.run()
+			}()
+		}
 	}
 	for _, market := range sequencer.markets {
 		market.onFatal = sequencer.fail
@@ -410,6 +469,9 @@ func (s *Sequencer) submitTransactions(
 	case <-s.done:
 		s.stateMu.RUnlock()
 		s.releasePreAdmission(requests)
+		if s.failure() != nil {
+			return nil, ErrUnavailable
+		}
 		return nil, ErrClosed
 	default:
 	}
@@ -710,6 +772,9 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 	updateMaxUint64(&s.maxObservedBatchBytes, uint64(len(s.encodeBuf)))
 
 	maxIndex := indexes[len(indexes)-1]
+	if s.options.ShardedApply {
+		return s.applySharded(batch, indexes, maxIndex)
+	}
 	if s.options.SequentialApply {
 		return s.applySequential(batch, indexes, maxIndex)
 	}
@@ -741,6 +806,157 @@ func (s *Sequencer) commitBatch(batch []submitRequest) error {
 		}
 	}
 	s.dispatchedIndex.Store(maxIndex)
+	return nil
+}
+
+// applySharded keeps account preparation and finalization in WAL order while
+// dispatching independent market matches to a fixed worker pool. Market match
+// results capture whether the command's own order remained open immediately
+// after that command, so account finalization never has to inspect a book that
+// may already have advanced to a later command.
+func (s *Sequencer) applySharded(
+	batch []submitRequest,
+	indexes []uint64,
+	maxIndex uint64,
+) error {
+	staged, ok := s.options.TransactionApplier.(StagedTransactionApplier)
+	if !ok {
+		return errors.New("sequencer: sharded apply requires a staged transaction applier")
+	}
+	states := s.acquireShardedStates(len(batch))
+	defer s.releaseShardedStates(states)
+	resultCh := s.acquireShardedResults(len(batch))
+	resultsPooled := false
+	defer func() {
+		if resultsPooled {
+			s.releaseShardedResults(resultCh)
+		}
+	}()
+	dispatch := func(position int) error {
+		request := &batch[position]
+		if command.IsAccountOnlyTransaction(request.transaction) {
+			states[position].done = true
+			return nil
+		}
+		market := request.transaction.Command.Market
+		workerID := marketApplyWorkerID(market, len(s.applyWorkers))
+		s.applyWorkers[workerID].tasks <- applyMatchTask{
+			position: position,
+			index:    indexes[position],
+			request:  *request,
+			resultCh: resultCh,
+		}
+		return nil
+	}
+	abortRemaining := func(from int) {
+		for i := from; i < len(batch); i++ {
+			if states[i].prepared {
+				staged.AbortStage(indexes[i])
+			}
+		}
+	}
+
+	// Prepare reservations in global order. Successful reservations may be
+	// prepared ahead of matching because finalization only releases/credits
+	// balances for the current command. If a reservation is temporarily
+	// underfunded, stop speculative work and retry it at its finalization turn.
+	for i := range batch {
+		err := staged.PrepareStage(context.Background(), indexes[i], batch[i].transaction)
+		if err != nil {
+			if IsTransactionDomainError(err) {
+				break
+			}
+			staged.AbortStage(indexes[i])
+			abortRemaining(0)
+			batch[i].finish(Result{Index: indexes[i]}, err)
+			finishBatch(batch[i+1:], err)
+			return err
+		}
+		states[i].prepared = true
+		if err := dispatch(i); err != nil {
+			abortRemaining(0)
+			batch[i].finish(Result{Index: indexes[i]}, err)
+			finishBatch(batch[i+1:], err)
+			return err
+		}
+	}
+
+	for i := range batch {
+		request := &batch[i]
+		if !states[i].prepared {
+			// The speculative prepare pass stopped here. Process commands in
+			// global order so temporary account rejections cannot be hidden by
+			// a later command in the same batch.
+			err := staged.PrepareStage(context.Background(), indexes[i], request.transaction)
+			if err != nil {
+				if !IsTransactionDomainError(err) {
+					staged.AbortStage(indexes[i])
+					abortRemaining(i + 1)
+					request.finish(Result{Index: indexes[i]}, err)
+					finishBatch(batch[i+1:], err)
+					return err
+				}
+				if rejectErr := staged.RejectStage(
+					context.Background(),
+					indexes[i],
+					request.transaction,
+					err,
+				); rejectErr != nil {
+					abortRemaining(i + 1)
+					request.finish(Result{Index: indexes[i]}, rejectErr)
+					finishBatch(batch[i+1:], rejectErr)
+					return rejectErr
+				}
+				request.finish(Result{Index: indexes[i]}, err)
+				continue
+			}
+			states[i].prepared = true
+			if err := dispatch(i); err != nil {
+				abortRemaining(0)
+				request.finish(Result{Index: indexes[i]}, err)
+				finishBatch(batch[i+1:], err)
+				return err
+			}
+		}
+
+		for !states[i].done {
+			completion := <-resultCh
+			if completion.position < 0 || completion.position >= len(states) {
+				err := errors.New("sequencer: invalid apply completion position")
+				abortRemaining(i)
+				finishBatch(batch[i:], err)
+				return err
+			}
+			states[completion.position].completion = completion
+			states[completion.position].done = true
+		}
+		completion := states[i].completion
+		if err := staged.FinalizeStage(
+			context.Background(),
+			indexes[i],
+			request.transaction,
+			completion.trades,
+			completion.err,
+			completion.orderOpen,
+			completion.orderStateKnown,
+		); err != nil {
+			staged.AbortStage(indexes[i])
+			abortRemaining(i + 1)
+			request.finish(Result{Index: indexes[i], Trades: completion.trades}, err)
+			finishBatch(batch[i+1:], err)
+			return err
+		}
+		request.finish(Result{Index: indexes[i], Trades: completion.trades}, completion.err)
+	}
+	if !s.options.SkipIdleMarketAdvance {
+		for _, market := range s.markets {
+			if err := market.advance(maxIndex); err != nil {
+				return err
+			}
+		}
+	}
+	s.dispatchedIndex.Store(maxIndex)
+	resultsPooled = true
 	return nil
 }
 
@@ -827,6 +1043,10 @@ func (s *Sequencer) nextAcceptedTimestamp() (int64, error) {
 }
 
 func (s *Sequencer) closeMarkets() {
+	for _, worker := range s.applyWorkers {
+		close(worker.tasks)
+	}
+	s.applyWorkersDone.Wait()
 	var result error
 	for _, market := range s.markets {
 		if err := market.close(); err != nil && result == nil {
@@ -928,6 +1148,49 @@ func finishBatch(batch []submitRequest, err error) {
 func (s *Sequencer) acquireBatch() []submitRequest {
 	batch := s.batchPool.Get().([]submitRequest)
 	return batch[:0]
+}
+
+func (s *Sequencer) acquireShardedStates(size int) []shardedCommandState {
+	states := s.shardedStatePool.Get().([]shardedCommandState)
+	if cap(states) < size {
+		states = make([]shardedCommandState, size)
+	} else {
+		states = states[:size]
+		clear(states)
+	}
+	return states
+}
+
+func (s *Sequencer) releaseShardedStates(states []shardedCommandState) {
+	clear(states)
+	s.shardedStatePool.Put(states[:0])
+}
+
+func (s *Sequencer) acquireShardedResults(size int) chan applyMatchCompletion {
+	resultCh := s.shardedResultPool.Get().(chan applyMatchCompletion)
+	if cap(resultCh) < size {
+		resultCh = make(chan applyMatchCompletion, size)
+	} else {
+		for {
+			select {
+			case <-resultCh:
+			default:
+				return resultCh
+			}
+		}
+	}
+	return resultCh
+}
+
+func (s *Sequencer) releaseShardedResults(resultCh chan applyMatchCompletion) {
+	for {
+		select {
+		case <-resultCh:
+		default:
+			s.shardedResultPool.Put(resultCh)
+			return
+		}
+	}
 }
 
 func (s *Sequencer) acquireSubmitRequests(size int) []submitRequest {

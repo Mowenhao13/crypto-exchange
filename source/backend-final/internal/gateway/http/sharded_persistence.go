@@ -268,6 +268,15 @@ func openExchangeRuntime(
 	if err != nil {
 		return nil, nil, err
 	}
+	if options.ShardedApply {
+		logrus.WithField("apply_shards", options.ApplyShards).
+			Info("sharded unified apply enabled")
+	}
+	if options.ShardedApply && !unifiedApplier.EnablePipelinedTransactions() {
+		logrus.Warn("sharded apply disabled: account store does not support pipelined transactions")
+		options.ShardedApply = false
+		options.SequentialApply = true
+	}
 	options.TransactionApplier = unifiedApplier
 	marketSequencer, err := sequencer.New(journal, bookMapByName(books), options)
 	if err != nil {
@@ -796,6 +805,17 @@ func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, erro
 		"EXCHANGE_SEQUENCER_SEQUENTIAL_APPLY",
 		true,
 	)
+	options.ShardedApply = envBoolOrDefault(
+		"EXCHANGE_SEQUENCER_SHARDED_APPLY",
+		false,
+	)
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_APPLY_SHARDS")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return sequencer.Options{}, fmt.Errorf("gateway: invalid EXCHANGE_SEQUENCER_APPLY_SHARDS")
+		}
+		options.ApplyShards = parsed
+	}
 	options.SkipIdleMarketAdvance = envBoolOrDefault(
 		"EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE",
 		true,

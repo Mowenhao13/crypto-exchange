@@ -106,6 +106,20 @@ type UnifiedTransactionManager interface {
 	UnifiedCommandIndex() uint64
 }
 
+// PipelinedTransactionManager keeps the global WAL order at prepare/finish
+// boundaries while allowing multiple transactions to be in flight. Account
+// mutations themselves remain serialized by the underlying deterministic state
+// machine; matching can run between Prepare and Finish.
+type PipelinedTransactionManager interface {
+	EnablePipelinedTransactions()
+	BeginPipelinedTransaction(commandIndex uint64) error
+	ApplyPipelinedMutation(ctx context.Context, commandIndex uint64, mutation Mutation) error
+	FinishPipelinedTransaction(commandIndex uint64) error
+	AbortPipelinedTransaction(commandIndex uint64)
+	PreparedCommandIndex() uint64
+	UnifiedCommandIndex() uint64
+}
+
 type UnifiedMutationSubmitter func(context.Context, []Mutation) error
 
 // BalanceProjector persists compact net balance snapshots without replaying

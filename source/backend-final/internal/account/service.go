@@ -33,6 +33,11 @@ func (s *Service) UnifiedTransactions() (UnifiedTransactionManager, bool) {
 	return manager, ok
 }
 
+func (s *Service) PipelinedTransactions() (PipelinedTransactionManager, bool) {
+	manager, ok := s.store.(PipelinedTransactionManager)
+	return manager, ok
+}
+
 func (s *Service) SetUnifiedMutationSubmitter(submitter UnifiedMutationSubmitter) {
 	s.unifiedSubmitter = submitter
 }

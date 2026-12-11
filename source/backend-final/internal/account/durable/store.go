@@ -69,6 +69,11 @@ type Store struct {
 	unifiedActive     bool
 	unifiedIndex      atomic.Uint64
 
+	pipelineEnabled atomic.Bool
+	pipelineBarrier sync.RWMutex
+	pipelineActive  map[uint64]struct{}
+	preparedIndex   uint64
+
 	projectMu                  sync.Mutex
 	projectedIndex             atomic.Uint64
 	projectionBacklogSinceNano atomic.Int64
@@ -171,6 +176,7 @@ func Open(config Config) (*Store, error) {
 		closeDone:       make(chan struct{}),
 	}
 	store.unifiedWaiters = make(map[uint64]chan struct{})
+	store.pipelineActive = make(map[uint64]struct{})
 	store.unifiedCommandTimes = make([]int64, unifiedCommandTimeRingSize)
 	store.unifiedWaiterPool.New = func() any {
 		return make(chan struct{}, 1)
@@ -648,7 +654,126 @@ func (s *Store) SealBootstrap() error {
 	return nil
 }
 
+func (s *Store) EnablePipelinedTransactions() {
+	if s.pipelineEnabled.Load() {
+		return
+	}
+	s.unifiedOrderMu.Lock()
+	s.preparedIndex = s.unifiedIndex.Load()
+	s.pipelineActive = make(map[uint64]struct{})
+	s.pipelineEnabled.Store(true)
+	s.unifiedOrderMu.Unlock()
+}
+
+func (s *Store) BeginPipelinedTransaction(commandIndex uint64) error {
+	if !s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are not enabled")
+	}
+	s.stateMu.RLock()
+	closed := s.closed
+	s.stateMu.RUnlock()
+	if closed {
+		return ErrClosed
+	}
+	s.unifiedOrderMu.Lock()
+	defer s.unifiedOrderMu.Unlock()
+	if _, active := s.pipelineActive[commandIndex]; active {
+		return nil
+	}
+	if commandIndex != s.preparedIndex+1 {
+		return fmt.Errorf(
+			"account durable: pipelined command index %d is not after prepared index %d",
+			commandIndex,
+			s.preparedIndex,
+		)
+	}
+	s.pipelineBarrier.RLock()
+	s.pipelineActive[commandIndex] = struct{}{}
+	s.preparedIndex = commandIndex
+	return nil
+}
+
+func (s *Store) ApplyPipelinedMutation(
+	ctx context.Context,
+	commandIndex uint64,
+	mutation account.Mutation,
+) error {
+	if !s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are not enabled")
+	}
+	s.unifiedOrderMu.Lock()
+	_, active := s.pipelineActive[commandIndex]
+	s.unifiedOrderMu.Unlock()
+	if !active {
+		return fmt.Errorf("account durable: pipelined transaction %d is not active", commandIndex)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.unifiedMu.Lock()
+	changed, err := s.applyUnifiedMutation(ctx, mutation)
+	s.unifiedMu.Unlock()
+	if changed {
+		s.changeVersion.Add(1)
+	}
+	return err
+}
+
+func (s *Store) FinishPipelinedTransaction(commandIndex uint64) error {
+	if !s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are not enabled")
+	}
+	s.unifiedOrderMu.Lock()
+	if _, active := s.pipelineActive[commandIndex]; !active {
+		s.unifiedOrderMu.Unlock()
+		return fmt.Errorf("account durable: pipelined transaction %d is not active", commandIndex)
+	}
+	current := s.unifiedIndex.Load()
+	if commandIndex != current+1 {
+		s.unifiedOrderMu.Unlock()
+		return fmt.Errorf(
+			"account durable: finish pipelined command index %d after %d",
+			commandIndex,
+			current,
+		)
+	}
+	finishedAt := time.Now().UnixNano()
+	if s.projectedIndex.Load() >= current {
+		s.projectionBacklogSinceNano.Store(finishedAt)
+	}
+	if len(s.unifiedCommandTimes) > 0 {
+		s.unifiedCommandTimes[commandIndex%uint64(len(s.unifiedCommandTimes))] = finishedAt
+	}
+	s.unifiedIndex.Store(commandIndex)
+	s.changeVersion.Add(1)
+	delete(s.pipelineActive, commandIndex)
+	s.unifiedOrderMu.Unlock()
+	s.pipelineBarrier.RUnlock()
+	return nil
+}
+
+func (s *Store) AbortPipelinedTransaction(commandIndex uint64) {
+	s.unifiedOrderMu.Lock()
+	if _, active := s.pipelineActive[commandIndex]; active {
+		delete(s.pipelineActive, commandIndex)
+		s.unifiedOrderMu.Unlock()
+		s.pipelineBarrier.RUnlock()
+		return
+	}
+	s.unifiedOrderMu.Unlock()
+}
+
+func (s *Store) PreparedCommandIndex() uint64 {
+	s.unifiedOrderMu.Lock()
+	prepared := s.preparedIndex
+	s.unifiedOrderMu.Unlock()
+	return prepared
+}
+
 func (s *Store) BeginUnifiedTransaction(commandIndex uint64) error {
+	if s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are enabled")
+	}
 	if err := s.SealBootstrap(); err != nil {
 		return err
 	}
@@ -753,6 +878,9 @@ func (s *Store) ApplyUnifiedMutation(
 	ctx context.Context,
 	mutation account.Mutation,
 ) error {
+	if s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are enabled")
+	}
 	if !s.unifiedActive {
 		return errors.New("account durable: unified transaction is not active")
 	}
@@ -771,6 +899,13 @@ func (s *Store) ApplyUnifiedMutations(
 	mutations []account.Mutation,
 ) []error {
 	results := make([]error, len(mutations))
+	if s.pipelineEnabled.Load() {
+		err := errors.New("account durable: pipelined transactions are enabled")
+		for i := range results {
+			results[i] = err
+		}
+		return results
+	}
 	if !s.unifiedActive {
 		err := errors.New("account durable: unified transaction is not active")
 		for i := range results {
@@ -803,6 +938,9 @@ func (s *Store) applyUnifiedMutation(
 }
 
 func (s *Store) FinishUnifiedTransaction(commandIndex uint64) error {
+	if s.pipelineEnabled.Load() {
+		return errors.New("account durable: pipelined transactions are enabled")
+	}
 	if !s.unifiedActive {
 		return errors.New("account durable: unified transaction is not active")
 	}
@@ -836,6 +974,9 @@ func (s *Store) FinishUnifiedTransaction(commandIndex uint64) error {
 }
 
 func (s *Store) AbortUnifiedTransaction() {
+	if s.pipelineEnabled.Load() {
+		return
+	}
 	if !s.unifiedActive {
 		return
 	}
@@ -979,6 +1120,10 @@ func (s *Store) captureAndPublishSnapshot(ctx context.Context) error {
 	// one publisher cannot rename the other publisher's temporary file.
 	s.snapshotMu.Lock()
 	defer s.snapshotMu.Unlock()
+	if s.pipelineEnabled.Load() {
+		s.pipelineBarrier.Lock()
+		defer s.pipelineBarrier.Unlock()
+	}
 
 	s.unifiedMu.Lock()
 	snapshot := snapshotEnvelope{
@@ -1025,6 +1170,12 @@ func (s *Store) close() error {
 
 	s.unifiedOrderMu.Lock()
 	s.wakeAllUnifiedWaitersLocked()
+	if s.pipelineEnabled.Load() {
+		for commandIndex := range s.pipelineActive {
+			delete(s.pipelineActive, commandIndex)
+			s.pipelineBarrier.RUnlock()
+		}
+	}
 	s.unifiedOrderMu.Unlock()
 	<-s.snapshotDone
 

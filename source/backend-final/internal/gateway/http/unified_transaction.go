@@ -19,6 +19,7 @@ type unifiedAccountApplier struct {
 	books               map[Market]*engine.Orderbook
 	publishBalance      func(account.BalanceSnapshot)
 	waitTradeProjection func(context.Context, engine.Event) error
+	pipeline            account.PipelinedTransactionManager
 }
 
 func newUnifiedAccountApplier(
@@ -39,6 +40,16 @@ func newUnifiedAccountApplier(
 		publishBalance:      publishBalance,
 		waitTradeProjection: waitTradeProjection,
 	}, nil
+}
+
+func (a *unifiedAccountApplier) EnablePipelinedTransactions() bool {
+	manager, ok := a.accounts.PipelinedTransactions()
+	if !ok {
+		return false
+	}
+	manager.EnablePipelinedTransactions()
+	a.pipeline = manager
+	return true
 }
 
 func (a *unifiedAccountApplier) Prepare(
@@ -94,6 +105,162 @@ func (a *unifiedAccountApplier) Prepare(
 	}
 	manager.AbortUnifiedTransaction()
 	return err
+}
+
+// PrepareStage begins an account transaction and applies reservation/deposit
+// effects without waiting for the command's market match. The sequencer calls
+// it in WAL order and may keep multiple staged transactions in flight.
+func (a *unifiedAccountApplier) PrepareStage(
+	ctx context.Context,
+	commandIndex uint64,
+	tx command.Transaction,
+) error {
+	manager := a.pipeline
+	if manager == nil {
+		return errors.New("gateway: pipelined unified account transactions are unavailable")
+	}
+	var accountMutations []account.Mutation
+	if command.IsAccountOnlyTransaction(tx) {
+		var err error
+		accountMutations, err = decodeUnifiedAccountEffects(tx.AccountEffects)
+		if err != nil {
+			return err
+		}
+	}
+	if err := manager.BeginPipelinedTransaction(commandIndex); err != nil {
+		return err
+	}
+	if len(accountMutations) > 0 {
+		err := manager.ApplyPipelinedMutation(ctx, commandIndex, accountMutations[0])
+		if err == nil {
+			return nil
+		}
+		if account.IsDomainError(err) {
+			return sequencer.MarkTransactionDomainError(err)
+		}
+		manager.AbortPipelinedTransaction(commandIndex)
+		return fmt.Errorf("gateway: pipelined account prepare: %w", err)
+	}
+	if tx.Reservation == nil {
+		return nil
+	}
+	err := manager.ApplyPipelinedMutation(ctx, commandIndex, account.Mutation{
+		Kind:          account.MutationReserve,
+		UserID:        tx.Reservation.UserID,
+		Currency:      tx.Reservation.Currency,
+		ReservationID: tx.Reservation.ReservationID,
+		Amount:        account.Amount(tx.Reservation.Amount),
+		CreatedAt:     tx.Reservation.CreatedAt,
+	})
+	if err == nil {
+		return nil
+	}
+	if account.IsDomainError(err) {
+		return sequencer.MarkTransactionDomainError(err)
+	}
+	manager.AbortPipelinedTransaction(commandIndex)
+	return fmt.Errorf("gateway: pipelined account prepare: %w", err)
+}
+
+// FinalizeStage applies settlement/release effects in global finish order and
+// releases the account snapshot barrier for the command.
+func (a *unifiedAccountApplier) FinalizeStage(
+	ctx context.Context,
+	commandIndex uint64,
+	tx command.Transaction,
+	trades []engine.TradeEvent,
+	commandErr error,
+	orderOpen bool,
+	orderStateKnown bool,
+) error {
+	manager := a.pipeline
+	if manager == nil {
+		return errors.New("gateway: pipelined unified account transactions are unavailable")
+	}
+	if command.IsAccountOnlyTransaction(tx) {
+		mutations, err := decodeUnifiedAccountEffects(tx.AccountEffects)
+		if err != nil {
+			manager.AbortPipelinedTransaction(commandIndex)
+			return err
+		}
+		if err := manager.FinishPipelinedTransaction(commandIndex); err != nil {
+			return fmt.Errorf("gateway: finish pipelined account transaction: %w", err)
+		}
+		a.publishBalances(ctx, tx, mutations, nil, nil)
+		return nil
+	}
+	cmd := tx.Command
+	var mutationBuf [2]account.Mutation
+	mutations := mutationBuf[:0]
+	var settlements []account.TradeSettlement
+	if len(trades) > 0 {
+		var err error
+		settlements, err = clearing.BuildTradeSettlements(
+			cmd.Market,
+			cmd.QtyScale,
+			cmd.QuoteScale,
+			trades,
+		)
+		if err != nil {
+			manager.AbortPipelinedTransaction(commandIndex)
+			return err
+		}
+		mutations = append(mutations, account.Mutation{
+			Kind:        account.MutationSettleTrades,
+			Settlements: settlements,
+			CreatedAt:   unifiedMutationTime(cmd.Timestamp),
+		})
+	}
+	if reservationID := a.releaseReservationIDObserved(
+		tx,
+		trades,
+		commandErr,
+		orderOpen,
+		orderStateKnown,
+	); reservationID != "" {
+		mutations = append(mutations, account.Mutation{
+			Kind:          account.MutationReleaseReservation,
+			ReservationID: reservationID,
+			CreatedAt:     unifiedMutationTime(cmd.Timestamp),
+		})
+	}
+	for _, mutation := range mutations {
+		err := manager.ApplyPipelinedMutation(ctx, commandIndex, mutation)
+		if err == nil ||
+			errors.Is(err, account.ErrReservationNotFound) ||
+			errors.Is(err, account.ErrOperationNotFound) {
+			continue
+		}
+		manager.AbortPipelinedTransaction(commandIndex)
+		return fmt.Errorf("gateway: pipelined account finalize: %w", err)
+	}
+	if err := manager.FinishPipelinedTransaction(commandIndex); err != nil {
+		return fmt.Errorf("gateway: finish pipelined account transaction: %w", err)
+	}
+	a.publishBalances(ctx, tx, mutations, settlements, trades)
+	return nil
+}
+
+func (a *unifiedAccountApplier) RejectStage(
+	ctx context.Context,
+	commandIndex uint64,
+	tx command.Transaction,
+	prepareErr error,
+) error {
+	manager := a.pipeline
+	if manager == nil {
+		return prepareErr
+	}
+	if err := manager.FinishPipelinedTransaction(commandIndex); err != nil {
+		return fmt.Errorf("gateway: finish rejected pipelined account transaction: %w", err)
+	}
+	return sequencer.MarkTransactionDomainError(prepareErr)
+}
+
+func (a *unifiedAccountApplier) AbortStage(commandIndex uint64) {
+	if a.pipeline != nil {
+		a.pipeline.AbortPipelinedTransaction(commandIndex)
+	}
 }
 
 func (a *unifiedAccountApplier) Finalize(
@@ -296,6 +463,52 @@ func configureUnifiedAccountMutations(
 	return nil
 }
 
+func (a *unifiedAccountApplier) releaseReservationIDObserved(
+	tx command.Transaction,
+	trades []engine.TradeEvent,
+	commandErr error,
+	orderOpen bool,
+	orderStateKnown bool,
+) string {
+	cmd := tx.Command
+	if cmd.Kind == command.KindCancel {
+		if commandErr != nil {
+			return ""
+		}
+		return clearing.OrderReservationID(cmd.OrderID)
+	}
+	if tx.Reservation == nil {
+		return ""
+	}
+	if commandErr != nil {
+		return tx.Reservation.ReservationID
+	}
+	for _, trade := range trades {
+		if trade.BidOrder.ID == cmd.OrderID &&
+			trade.BidOrder.Status == engine.OrderStatusFilled {
+			return ""
+		}
+		if trade.AskOrder.ID == cmd.OrderID &&
+			trade.AskOrder.Status == engine.OrderStatusFilled {
+			return ""
+		}
+	}
+	if orderStateKnown {
+		if !orderOpen {
+			return tx.Reservation.ReservationID
+		}
+		return ""
+	}
+	book := a.books[Market(cmd.Market)]
+	if book == nil {
+		return tx.Reservation.ReservationID
+	}
+	if _, open := book.OpenOrder(cmd.OrderID); !open {
+		return tx.Reservation.ReservationID
+	}
+	return ""
+}
+
 func (a *unifiedAccountApplier) releaseReservationID(
 	tx command.Transaction,
 	trades []engine.TradeEvent,
@@ -342,3 +555,4 @@ func unifiedMutationTime(timestamp int64) int64 {
 }
 
 var _ sequencer.TransactionApplier = (*unifiedAccountApplier)(nil)
+var _ sequencer.StagedTransactionApplier = (*unifiedAccountApplier)(nil)
