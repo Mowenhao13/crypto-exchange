@@ -136,3 +136,62 @@ The user-count comparison is intentionally deferred while the environment
 remains `EXCHANGE_SOAK_USER_COUNT=1`. Once multiuser account sharding is
 enabled, the required comparison points are 64 and 256 users, preferably at a
 multiple of the 16 available CPUs.
+
+
+## Stage 2 Follow-up: Completion, Allocation, and Order-Index Sharding
+
+The second allocation pass keeps the WAL/account ordering invariants unchanged
+while removing recurring work from the single-user hot path:
+
+- sharded batches switch completion objects to deferred completion, so the
+  ordered coordinator closes one completion per UDS batch instead of
+  decrementing an atomic counter once per command;
+- market-worker position slices are counted, acquired from a bounded
+  `sync.Pool`, and reused instead of growing a new slice for every worker on
+  every committed batch;
+- `Exchange.AppendBatch` stores reservation effects in a caller-batch arena,
+  eliminating one heap allocation per placed order;
+- order indexes are sharded only by order ID; the ID and per-user indexes now
+  share one lock, removing the single-user lock convoy on every cancel while
+  keeping `UserOrders` as an infrequent 64-shard scan;
+- market-data fanout skips ticker/depth/trade message allocation when a market
+  has no WebSocket subscriber, without changing snapshot state;
+- order reservation IDs use a one-allocation canonical formatter, avoiding an
+  intermediate `OrderID.String()` allocation on the ingest and clearing paths.
+
+The allocation profile for a 500K-target, one-user stage dropped from about
+`17.95 GB` to `13.13 GB` over the same 45-second run (about 27%). The largest
+removed entries were the per-event market-data ticker escape (`2.69 GB`) and the
+per-order `ReservationEffect` pointer (`724 MB`).
+
+### Measured Result
+
+Environment: 16 vCPU, one NASDAQ user, 64 ordered lanes, 2048/2048 replay
+batches, 16 apply shards, `GOMEMLIMIT=4GiB`.
+
+| Run | Final actual commands/s | Final run-average | Peak run-average | RSS | CPU | Projection lag | Errors |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before Stage 2, 500K target | 335.4K | 345.2K | 353.3K | 3.43 GiB | 6.24 cores | ~257 ms | 0 |
+| Stage 2, 500K target | 344.1K | 350.9K | 377.3K (warm) / 360.7K (sample) | 3.38 GiB | 5.26 cores | ~141 ms | 0 |
+
+The final sample is still source-phase dependent. The repeatable planning range
+is now **350K-365K run-average commands/s**, with short windows reaching about
+**377K**. Active cancels were about `123K/s` and passive eviction cancels about
+`49K/s` in the final sample.
+
+### Next Estimate
+
+`EXCHANGE_SOAK_USER_COUNT=1` remains the limiting case: every reservation and
+settlement touches the same user/currency state, so a multi-user account shard
+map cannot parallelize this workload. The next safe Plan A iteration is expected
+to produce:
+
+| Workload | Expected sustained run-average |
+| --- | ---: |
+| One user, further event/account fanout | 360K-380K |
+| 64-256 users, account-sharded Prepare/Finalize | 400K-450K |
+
+The 400K+ estimate requires moving account work off the single ordered
+coordinator and fanning out market-data/outbox by market or account shard. It is
+not attainable by adding more replay lanes alone at the current four-lane-per-
+CPU setting.

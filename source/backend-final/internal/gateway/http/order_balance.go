@@ -45,7 +45,7 @@ func assetsForMarket(market Market) (marketAssets, error) {
 }
 
 func orderReservationID(id engine.OrderID) string {
-	return "order:" + id.String()
+	return id.ReservationID()
 }
 
 func orderResponse(snapshot engine.OrderSnapshot, rules engine.MarketRules) Order {

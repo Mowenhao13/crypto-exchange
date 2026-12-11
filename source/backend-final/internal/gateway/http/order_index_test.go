@@ -48,3 +48,28 @@ func TestOrderIndexShardsConcurrentOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestOrderIndexSameUserConcurrentRemove(t *testing.T) {
+	index := newOrderIndex()
+	const userID int64 = 7
+	const orders = 1024
+	for i := 0; i < orders; i++ {
+		index.Add(engine.OrderID(i+1), userID, "NVDA-USDT")
+	}
+
+	var wait sync.WaitGroup
+	wait.Add(16)
+	for worker := 0; worker < 16; worker++ {
+		worker := worker
+		go func() {
+			defer wait.Done()
+			for orderID := worker + 1; orderID <= orders; orderID += 16 {
+				index.Remove(engine.OrderID(orderID), userID)
+			}
+		}()
+	}
+	wait.Wait()
+	if got := len(index.UserOrders(userID)); got != 0 {
+		t.Fatalf("same-user orders retained=%d want=0", got)
+	}
+}

@@ -101,27 +101,55 @@ func (o Options) normalized() Options {
 
 type batchCompletion struct {
 	results   []BatchResult
+	written   []bool
 	remaining atomic.Int32
 	done      chan struct{}
+	deferred  atomic.Bool
+	closeOnce sync.Once
 }
 
 func newBatchCompletion(results []BatchResult) *batchCompletion {
 	completion := &batchCompletion{
 		results: results,
+		written: make([]bool, len(results)),
 		done:    make(chan struct{}),
 	}
 	completion.remaining.Store(int32(len(results)))
 	if len(results) == 0 {
-		close(completion.done)
+		completion.close()
 	}
 	return completion
 }
 
 func (c *batchCompletion) finish(position int, result Result, err error) {
 	c.results[position] = BatchResult{Result: result, Err: err}
-	if c.remaining.Add(-1) == 0 {
-		close(c.done)
+	c.written[position] = true
+	if !c.deferred.Load() && c.remaining.Add(-1) == 0 {
+		c.close()
 	}
+}
+
+func (c *batchCompletion) deferCompletion() {
+	c.deferred.Store(true)
+}
+
+// completeDeferred is called by the ordered sharded apply coordinator after it
+// has written every result for the committed batch. It avoids one contended
+// atomic decrement per command in the hot path.
+func (c *batchCompletion) completeDeferred(fallback error) {
+	for i := range c.results {
+		if !c.written[i] {
+			c.results[i] = BatchResult{Err: fallback}
+			c.written[i] = true
+		}
+	}
+	c.close()
+}
+
+func (c *batchCompletion) close() {
+	c.closeOnce.Do(func() {
+		close(c.done)
+	})
 }
 
 type submitRequest struct {
@@ -136,8 +164,14 @@ type submitRequest struct {
 func (r *submitRequest) finish(result Result, err error) {
 	if r.completion != nil {
 		r.completion.finish(r.position, result, err)
+		if !r.completion.deferred.Load() && r.inFlight != nil {
+			atomic.AddInt64(r.inFlight, -1)
+		}
+		return
 	}
-	atomic.AddInt64(r.inFlight, -1)
+	if r.inFlight != nil {
+		atomic.AddInt64(r.inFlight, -1)
+	}
 }
 
 type sequenceRequest struct {
@@ -290,6 +324,7 @@ type Sequencer struct {
 
 	batchPool        sync.Pool
 	requestPool      sync.Pool
+	positionPool     sync.Pool
 	shardedStatePool sync.Pool
 	applyWorkers     []*marketApplyWorker
 	applyWorkersDone sync.WaitGroup
@@ -902,7 +937,14 @@ func (s *Sequencer) applySharded(
 	batch []submitRequest,
 	indexes []uint64,
 	maxIndex uint64,
-) error {
+) (err error) {
+	// The sharded coordinator writes every result for this committed batch
+	// itself. Suppress the per-command completion atomic and close each owning
+	// batch completion once, after the coordinator has produced all results.
+	s.deferShardedCompletion(batch)
+	defer func() {
+		s.completeShardedCompletion(batch, err)
+	}()
 	staged, ok := s.options.TransactionApplier.(StagedTransactionApplier)
 	if !ok {
 		return errors.New("sequencer: sharded apply requires a staged transaction applier")
@@ -915,21 +957,6 @@ func (s *Sequencer) applySharded(
 	states := s.acquireShardedStates(len(batch))
 	defer s.releaseShardedStates(states)
 	doneCh := make(chan struct{}, len(s.applyWorkers))
-	positionsByWorker := make([][]int, len(s.applyWorkers))
-	dispatchBatch := func() {
-		for workerID, positions := range positionsByWorker {
-			if len(positions) == 0 {
-				continue
-			}
-			s.applyWorkers[workerID].tasks <- applyMatchBatch{
-				positions: positions,
-				requests:  batch,
-				indexes:   indexes,
-				states:    states,
-				done:      doneCh,
-			}
-		}
-	}
 	abortRemaining := func(from int) {
 		for i := from; i < len(batch); i++ {
 			if states[i].prepared {
@@ -937,19 +964,15 @@ func (s *Sequencer) applySharded(
 			}
 		}
 	}
-	addMarketPosition := func(position int) {
-		market := batch[position].transaction.Command.Market
-		workerID := marketApplyWorkerID(market, len(s.applyWorkers))
-		positionsByWorker[workerID] = append(positionsByWorker[workerID], position)
-	}
-
 	// Prepare reservations in global order. Successful reservations may be
 	// prepared ahead of matching because finalization only releases/credits
 	// balances for the current command.
+	preparedCount := len(batch)
 	for i := range batch {
 		err := staged.PrepareStage(context.Background(), indexes[i], batch[i].transaction)
 		if err != nil {
 			if IsTransactionDomainError(err) {
+				preparedCount = i
 				break
 			}
 			staged.AbortStage(indexes[i])
@@ -961,11 +984,22 @@ func (s *Sequencer) applySharded(
 		states[i].prepared = true
 		if command.IsAccountOnlyTransaction(batch[i].transaction) {
 			states[i].done.Store(true)
+		}
+	}
+	positionsByWorker := s.buildWorkerPositions(batch, preparedCount)
+	defer s.releaseWorkerPositions(positionsByWorker)
+	for workerID, positions := range positionsByWorker {
+		if len(positions) == 0 {
 			continue
 		}
-		addMarketPosition(i)
+		s.applyWorkers[workerID].tasks <- applyMatchBatch{
+			positions: positions,
+			requests:  batch,
+			indexes:   indexes,
+			states:    states,
+			done:      doneCh,
+		}
 	}
-	dispatchBatch()
 	for i := range batch {
 		request := &batch[i]
 		if !states[i].prepared {
@@ -1042,6 +1076,80 @@ func (s *Sequencer) applySharded(
 	return nil
 }
 
+func (s *Sequencer) deferShardedCompletion(batch []submitRequest) {
+	for i := range batch {
+		if completion := batch[i].completion; completion != nil {
+			completion.deferCompletion()
+		}
+	}
+}
+
+func (s *Sequencer) completeShardedCompletion(batch []submitRequest, fallback error) {
+	var previous *batchCompletion
+	for i := range batch {
+		completion := batch[i].completion
+		if completion == nil {
+			// Requests without a completion release admission in finish.
+			continue
+		}
+		if completion != previous {
+			completion.completeDeferred(fallback)
+			previous = completion
+		}
+		if batch[i].inFlight != nil {
+			atomic.AddInt64(batch[i].inFlight, -1)
+		}
+	}
+}
+
+func (s *Sequencer) buildWorkerPositions(batch []submitRequest, limit int) [][]int {
+	if limit > len(batch) {
+		limit = len(batch)
+	}
+	positionsByWorker := make([][]int, len(s.applyWorkers))
+	counts := make([]int, len(s.applyWorkers))
+	for i := 0; i < limit; i++ {
+		if command.IsAccountOnlyTransaction(batch[i].transaction) {
+			continue
+		}
+		workerID := marketApplyWorkerID(batch[i].transaction.Command.Market, len(s.applyWorkers))
+		counts[workerID]++
+	}
+	for workerID, count := range counts {
+		if count == 0 {
+			continue
+		}
+		positionsByWorker[workerID] = s.acquireWorkerPositions(count)
+	}
+	for i := 0; i < limit; i++ {
+		if command.IsAccountOnlyTransaction(batch[i].transaction) {
+			continue
+		}
+		workerID := marketApplyWorkerID(batch[i].transaction.Command.Market, len(s.applyWorkers))
+		positionsByWorker[workerID] = append(positionsByWorker[workerID], i)
+	}
+	return positionsByWorker
+}
+
+func (s *Sequencer) releaseWorkerPositions(positions [][]int) {
+	for _, workerPositions := range positions {
+		if cap(workerPositions) == 0 || cap(workerPositions) > maxPooledSubmitRequests {
+			continue
+		}
+		s.positionPool.Put(workerPositions[:0])
+	}
+}
+
+func (s *Sequencer) acquireWorkerPositions(size int) []int {
+	if value := s.positionPool.Get(); value != nil {
+		positions := value.([]int)
+		if cap(positions) >= size {
+			return positions[:0]
+		}
+	}
+	return make([]int, 0, size)
+}
+
 func (s *Sequencer) applyShardedBatch(
 	applier StagedBatchTransactionApplier,
 	batch []submitRequest,
@@ -1077,15 +1185,8 @@ func (s *Sequencer) applyShardedBatch(
 		return err
 	}
 	doneCh := make(chan struct{}, len(s.applyWorkers))
-	positionsByWorker := make([][]int, len(s.applyWorkers))
-	for i := 0; i < preparedCount; i++ {
-		if command.IsAccountOnlyTransaction(txs[i]) {
-			continue
-		}
-		market := txs[i].Command.Market
-		workerID := marketApplyWorkerID(market, len(s.applyWorkers))
-		positionsByWorker[workerID] = append(positionsByWorker[workerID], i)
-	}
+	positionsByWorker := s.buildWorkerPositions(batch, preparedCount)
+	defer s.releaseWorkerPositions(positionsByWorker)
 	for workerID, positions := range positionsByWorker {
 		if len(positions) == 0 {
 			continue

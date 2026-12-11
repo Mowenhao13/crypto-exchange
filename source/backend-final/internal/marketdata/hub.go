@@ -55,6 +55,12 @@ func (h *hub) publish(market string, message Message) {
 	}
 }
 
+func (h *hub) hasSubscribers(market string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.subscribers[market]) > 0
+}
+
 func (h *hub) unsubscribe(subscription *Subscription) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

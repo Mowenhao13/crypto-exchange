@@ -405,7 +405,7 @@ func releasesTerminalReservation(status engine.OrderStatus) bool {
 }
 
 func OrderReservationID(id engine.OrderID) string {
-	return "order:" + id.String()
+	return id.ReservationID()
 }
 
 func tradeSettlementReference(event engine.Event) string {

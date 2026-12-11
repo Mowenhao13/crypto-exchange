@@ -166,6 +166,7 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 			ScaleVersion: event.ScaleVersion,
 		}
 	}
+	emit := a.hub.hasSubscribers(event.Market)
 
 	var (
 		depthDeltas []DepthDelta
@@ -173,13 +174,19 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 	)
 	switch event.Kind {
 	case engine.EventKindOrderState:
-		depthDeltas = state.applyOrderLocked(event.Order.Order)
+		depthDeltas = state.applyOrderLocked(event.Order.Order, emit)
 	case engine.EventKindTrade:
 		if err := state.applyTradeLocked(event.Trade, a.options.Now, a.options.MaxCandles); err != nil {
 			marketState.mu.Unlock()
 			return false, err
 		}
-		trade = publicTrade(event.Trade, timestamp)
+		if emit {
+			trade = publicTrade(event.Trade, timestamp)
+		}
+	}
+	if !emit {
+		marketState.mu.Unlock()
+		return true, nil
 	}
 
 	ticker := state.currentTickerLocked()
@@ -286,7 +293,7 @@ func newMarketState(market string, timestamp int64) *marketState {
 	}
 }
 
-func (s *marketState) applyOrderLocked(order engine.OrderSnapshot) []DepthDelta {
+func (s *marketState) applyOrderLocked(order engine.OrderSnapshot, collectDeltas bool) []DepthDelta {
 	if order.ID == 0 {
 		return nil
 	}
@@ -310,6 +317,9 @@ func (s *marketState) applyOrderLocked(order engine.OrderSnapshot) []DepthDelta 
 			return nil
 		}
 		s.adjustLevelLocked(newSide, order.Price, order.Size-oldOrder.quantity)
+		if !collectDeltas {
+			return nil
+		}
 		return []DepthDelta{{
 			Side:     newSide,
 			Price:    order.Price,
@@ -330,6 +340,9 @@ func (s *marketState) applyOrderLocked(order engine.OrderSnapshot) []DepthDelta 
 		s.adjustLevelLocked(newSide, order.Price, order.Size)
 	}
 
+	if !collectDeltas {
+		return nil
+	}
 	var deltas []DepthDelta
 	if existed {
 		deltas = append(deltas, DepthDelta{

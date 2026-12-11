@@ -33,6 +33,7 @@ type batchAccountKey struct {
 type batchIngestState struct {
 	prepared               []preparedBatchCommand
 	transactions           []command.Transaction
+	reservations           []command.ReservationEffect
 	submitIndexes          []int
 	sequencerResults       []sequencer.BatchResult
 	successful             []int
@@ -59,6 +60,12 @@ func (ex *Exchange) acquireBatchIngestState(size int) *batchIngestState {
 		state.transactions = make([]command.Transaction, 0, size)
 	} else {
 		state.transactions = state.transactions[:0]
+	}
+	clear(state.reservations)
+	if cap(state.reservations) < size {
+		state.reservations = make([]command.ReservationEffect, size)
+	} else {
+		state.reservations = state.reservations[:size]
 	}
 	if cap(state.submitIndexes) < size {
 		state.submitIndexes = make([]int, 0, size)
@@ -112,6 +119,8 @@ func (ex *Exchange) releaseBatchIngestState(state *batchIngestState) {
 	state.prepared = state.prepared[:0]
 	clear(state.transactions)
 	state.transactions = state.transactions[:0]
+	clear(state.reservations)
+	state.reservations = state.reservations[:0]
 	state.submitIndexes = state.submitIndexes[:0]
 	state.successful = state.successful[:0]
 	clear(state.sequencerResults)
@@ -221,13 +230,15 @@ func (ex *Exchange) AppendBatch(
 		}
 		transaction := command.Transaction{Command: entry.command}
 		if entry.hasPlan && entry.plan.amount > 0 {
-			transaction.Reservation = &command.ReservationEffect{
+			reservation := &state.reservations[i]
+			*reservation = command.ReservationEffect{
 				ReservationID: entry.plan.reservationID,
 				UserID:        entry.plan.userID,
 				Currency:      entry.plan.currency,
 				Amount:        int64(entry.plan.amount),
 				CreatedAt:     createdAt,
 			}
+			transaction.Reservation = reservation
 		}
 		transactions = append(transactions, transaction)
 		submitIndexes = append(submitIndexes, i)

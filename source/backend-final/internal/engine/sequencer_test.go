@@ -61,6 +61,12 @@ func TestOrderIDSnowflakeLayoutAndJSON(t *testing.T) {
 	assert(t, parsed, first)
 }
 
+func TestOrderIDReservationID(t *testing.T) {
+	if got := OrderID(42).ReservationID(); got != "order:42" {
+		t.Fatalf("reservation id=%q want=%q", got, "order:42")
+	}
+}
+
 func TestOrderIDSequencerSequenceRolloverWaitsForNextMillisecond(t *testing.T) {
 	clockMillis := OrderIDEpochMillis + 1_000
 	sequencer, err := NewOrderIDSequencerWithConfig(OrderIDSequencerConfig{

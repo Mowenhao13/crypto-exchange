@@ -62,6 +62,15 @@ func (id OrderID) String() string {
 	return strconv.FormatUint(uint64(id), 10)
 }
 
+// ReservationID returns the canonical order reservation identifier without
+// allocating an intermediate decimal string.
+func (id OrderID) ReservationID() string {
+	var buffer [32]byte
+	offset := copy(buffer[:], "order:")
+	offset += len(strconv.AppendUint(buffer[offset:offset], uint64(id), 10))
+	return string(buffer[:offset])
+}
+
 func (id OrderID) Uint64() uint64 {
 	return uint64(id)
 }
