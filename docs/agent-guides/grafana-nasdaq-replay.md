@@ -5,16 +5,18 @@
 
 更完整的指标说明见：
 
-```text
-docs/architecture/market-data/nasdaq-multisymbol-dashboard.md
-docs/architecture/market-data/ordered-batch-ingest.md
-docs/architecture/market-data/submission-latency-p99-diagnosis.md
-docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md
-docs/architecture/market-data/projection-backpressure-p99-diagnosis.md
-docs/architecture/storage/sharded-full-persistence-design.md
-docs/architecture/market-data/sharded-soak-8h-diagnosis-and-speedup.md
-docs/architecture/storage/unified-wal-merge-and-lowrate-p99-diagnosis.md
-```
+- [当前 dashboard 逐项指标说明](../monitoring/soak-dashboard-metrics.md)
+- `docs/architecture/market-data/nasdaq-multisymbol-dashboard.md`
+- `docs/architecture/market-data/ordered-batch-ingest.md`
+- `docs/architecture/market-data/submission-latency-p99-diagnosis.md`
+- `docs/architecture/market-data/p2-soak-remaining-bottlenecks-diagnosis.md`
+- `docs/architecture/market-data/projection-backpressure-p99-diagnosis.md`
+- `docs/architecture/storage/sharded-full-persistence-design.md`
+- `docs/architecture/market-data/sharded-soak-8h-diagnosis-and-speedup.md`
+- `docs/architecture/storage/unified-wal-merge-and-lowrate-p99-diagnosis.md`
+
+这些文档分别说明架构、存储和故障诊断背景；本文档是当前 dashboard 的逐项操作说明。
+
 
 ## Quick Facts
 

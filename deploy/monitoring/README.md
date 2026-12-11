@@ -3,6 +3,9 @@
 This directory contains both a Docker Compose reference and the native systemd
 deployment used on the current host. The current host does not use containers.
 
+For a panel-by-panel explanation of the provisioned Grafana dashboard, see
+[`docs/monitoring/soak-dashboard-metrics.md`](../../docs/monitoring/soak-dashboard-metrics.md).
+
 ## Components
 
 | Component | Unit | Bind address | Persistent storage |
