@@ -393,6 +393,7 @@ func (w *replayWorker) handleCancel(ctx context.Context, message itchreplay.Mess
 		}
 	}
 	w.state.cancels.Add(1)
+	w.state.activeCancels.Add(1)
 	return nil
 }
 
@@ -407,6 +408,7 @@ func (w *replayWorker) handleDelete(ctx context.Context, message itchreplay.Mess
 		return err
 	}
 	w.state.cancels.Add(1)
+	w.state.activeCancels.Add(1)
 	return nil
 }
 
@@ -417,7 +419,10 @@ func (w *replayWorker) handleReplace(ctx context.Context, message itchreplay.Mes
 		return nil
 	}
 	w.removeOrder(message.OrderRef)
-	_ = w.cancel(ctx, old)
+	if err := w.cancel(ctx, old); err == nil {
+		w.state.cancels.Add(1)
+		w.state.activeCancels.Add(1)
+	}
 	price := old.price
 	if message.Price > 0 {
 		price = priceTicks(message.Price)
@@ -586,6 +591,7 @@ func (w *replayWorker) evictOne(ctx context.Context, market string) bool {
 			w.recordError(err, itchreplay.Message{})
 		} else {
 			w.state.cancels.Add(1)
+			w.state.passiveCancels.Add(1)
 		}
 		return true
 	}
@@ -748,6 +754,7 @@ func (w *replayWorker) cancelAll(ctx context.Context) error {
 			}
 			w.removeOrder(ref)
 			w.state.cancels.Add(1)
+			w.state.cleanupCancels.Add(1)
 		}
 	}
 	w.compactLiveRefs()

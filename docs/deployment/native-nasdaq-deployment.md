@@ -196,3 +196,23 @@ Post-change fixed-rate results:
 The full race test and `go vet` pass. The remaining secondary bottleneck is the
 MySQL compact projection lag; the next architectural step is a lower-cost
 per-market replay eviction queue and a truly sharded unified account writer.
+
+## 10. Cancel Mix Observation
+
+After adding separate replay counters, a 100K target run with `512/512` batches
+for 180 seconds produced:
+
+| Metric | Value |
+| --- | ---: |
+| active cancels | 8,215,495 |
+| passive cancels | 613,231 |
+| active cancel rate | 45,634/s |
+| passive cancel rate | 3,406/s |
+| active share | 93.05% |
+| passive share | 6.95% |
+| replacements | 614,347 |
+| errors | 0 |
+
+Active means an ITCH `Cancel`, `Delete`, or `Replace` initiated the cancel.
+Passive means the replay adapter evicted a live order to respect outstanding
+order limits.

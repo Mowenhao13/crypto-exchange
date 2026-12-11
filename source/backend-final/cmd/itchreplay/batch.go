@@ -689,6 +689,7 @@ func (w *replayWorker) applyBatchActions(
 			w.removeOrder(action.ref)
 			if ok {
 				w.state.cancels.Add(1)
+				w.state.passiveCancels.Add(1)
 			}
 		case batchActionAdd:
 			if !ok {
@@ -712,6 +713,7 @@ func (w *replayWorker) applyBatchActions(
 			}
 			w.removeOrder(action.ref)
 			w.state.cancels.Add(1)
+			w.state.activeCancels.Add(1)
 			if success(action.replacementIdx) {
 				w.addOrder(action.ref, action.order)
 				w.state.placements.Add(1)
@@ -722,10 +724,12 @@ func (w *replayWorker) applyBatchActions(
 			}
 			w.removeOrder(action.ref)
 			w.state.cancels.Add(1)
+			w.state.activeCancels.Add(1)
 		case batchActionReplace:
 			w.removeOrder(action.ref)
 			if ok {
 				w.state.cancels.Add(1)
+				w.state.activeCancels.Add(1)
 			}
 			if success(action.replacementIdx) {
 				w.addOrder(action.newRef, action.order)
