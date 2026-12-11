@@ -2,7 +2,6 @@ package sequencer
 
 import (
 	"fmt"
-	"sync"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 )
@@ -12,7 +11,7 @@ type applyMatchBatch struct {
 	requests  []submitRequest
 	indexes   []uint64
 	states    []shardedCommandState
-	done      *sync.WaitGroup
+	done      chan<- struct{}
 }
 
 type applyMatchCompletion struct {
@@ -71,7 +70,7 @@ func (w *marketApplyWorker) run() {
 			}
 			task.states[position].done = true
 		}
-		task.done.Done()
+		task.done <- struct{}{}
 	}
 }
 

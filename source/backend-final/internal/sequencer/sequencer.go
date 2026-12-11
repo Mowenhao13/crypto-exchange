@@ -914,20 +914,19 @@ func (s *Sequencer) applySharded(
 	}
 	states := s.acquireShardedStates(len(batch))
 	defer s.releaseShardedStates(states)
-	var matchWG sync.WaitGroup
+	doneCh := make(chan struct{}, len(s.applyWorkers))
 	positionsByWorker := make([][]int, len(s.applyWorkers))
 	dispatchBatch := func() {
 		for workerID, positions := range positionsByWorker {
 			if len(positions) == 0 {
 				continue
 			}
-			matchWG.Add(1)
 			s.applyWorkers[workerID].tasks <- applyMatchBatch{
 				positions: positions,
 				requests:  batch,
 				indexes:   indexes,
 				states:    states,
-				done:      &matchWG,
+				done:      doneCh,
 			}
 		}
 	}
@@ -967,8 +966,6 @@ func (s *Sequencer) applySharded(
 		addMarketPosition(i)
 	}
 	dispatchBatch()
-	matchWG.Wait()
-
 	for i := range batch {
 		request := &batch[i]
 		if !states[i].prepared {
@@ -1012,6 +1009,9 @@ func (s *Sequencer) applySharded(
 				}
 			}
 			states[i].done = true
+		}
+		for !states[i].done {
+			<-doneCh
 		}
 		completion := states[i].completion
 		if err := staged.FinalizeStage(
@@ -1076,7 +1076,7 @@ func (s *Sequencer) applyShardedBatch(
 		finishBatch(batch[i+1:], err)
 		return err
 	}
-	var matchWG sync.WaitGroup
+	doneCh := make(chan struct{}, len(s.applyWorkers))
 	positionsByWorker := make([][]int, len(s.applyWorkers))
 	for i := 0; i < preparedCount; i++ {
 		if command.IsAccountOnlyTransaction(txs[i]) {
@@ -1090,19 +1090,19 @@ func (s *Sequencer) applyShardedBatch(
 		if len(positions) == 0 {
 			continue
 		}
-		matchWG.Add(1)
 		s.applyWorkers[workerID].tasks <- applyMatchBatch{
 			positions: positions,
 			requests:  batch,
 			indexes:   indexes,
 			states:    states,
-			done:      &matchWG,
+			done:      doneCh,
 		}
 	}
-	matchWG.Wait()
-
 	if preparedCount > 0 {
 		for i := 0; i < preparedCount; i++ {
+			for !states[i].done {
+				<-doneCh
+			}
 			completion := states[i].completion
 			if err := applier.FinalizeStage(
 				context.Background(),

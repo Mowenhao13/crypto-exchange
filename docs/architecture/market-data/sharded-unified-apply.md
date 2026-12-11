@@ -84,8 +84,10 @@ The sequencer now commits WAL batches and applies them in separate goroutines:
   the previous committed batch;
 - `committed` is bounded to four outstanding batches;
 - market match work is dispatched once per worker per batch, workers write
-  disjoint state positions, and one WaitGroup wait replaces per-command
-  channel traffic;
+  disjoint state positions, and one notification per worker batch replaces
+  per-command channel traffic;
+- the ordered account finalizer advances as soon as the next WAL position is
+  complete, overlapping account finalization with later market matches;
 - UDS submissions use one batch completion object and one wait per UDS batch,
   rather than one response channel per command;
 - replay `max-inflight-commands` is 16384 and batch delay is 1ms in the high-rate
@@ -99,13 +101,19 @@ Current A/B measurements for a 350K target, 16 apply shards, one user:
 | 3072/3072 | 306.8K | 306.8K | 2.47 GiB | 5.25 cores | ~243 ms |
 | 4096/4096 | 304.3K | 306.5K | 2.48 GiB | 5.23 cores | ~244 ms |
 
-The measured current ceiling is about **300K-330K run-average** with one user:
-16 prepartitioned lanes reached about 306K; 32 oversubscribed ordered lanes
-reached about 321K; 64 lanes (four ordered lanes per CPU) reached about 329K at
-a 350K target with 2048/2048 batches and `max-inflight-commands=16384`.
-The 64-lane run used 3.18 GiB RSS and had a higher batch p99 (~492ms), so the
-default rollout should use the smallest lane count that satisfies the target;
-32 lanes are the safer latency/throughput compromise.
+The measured current ceiling is about **345K-353K run-average** with one user
+at a 500K target, 64 ordered lanes (four per CPU), 2048/2048 replay batches,
+16 apply shards, and `max-inflight-commands=16384`:
+
+| Target | Actual command peak | Run-average peak | RSS | CPU | Batch p99 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 350K | 349.9K | 346.9K | 2.50 GiB | 5.52 cores | ~810 ms |
+| 500K | 344.6K | 353.3K | 2.86 GiB | 6.24 cores | ~495 ms |
+
+The 500K stage ended around 345K run-average after the source phase changed;
+the stable planning range is therefore **345K-353K**, not the original
+350K-450K upper band. Reaching a sustained 400K+ requires the next account/
+event fanout iteration rather than more replay lanes.
 
 ## Account Batch A/B
 
