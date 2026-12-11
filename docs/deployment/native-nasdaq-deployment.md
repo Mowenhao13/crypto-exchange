@@ -216,3 +216,21 @@ for 180 seconds produced:
 Active means an ITCH `Cancel`, `Delete`, or `Replace` initiated the cancel.
 Passive means the replay adapter evicted a live order to respect outstanding
 order limits.
+
+## 11. Per-Market Eviction Queue Result
+
+The replay planner now uses intrusive per-market and global FIFO nodes. In a
+150K short stage (`60s` warmup plus `120s` sampling, batch `512/512`):
+
+```text
+actual average: 134,077 cmd/s
+last 2 minutes: 146,140 cmd/s
+total UDS p99: 97.7 ms
+active cancels: 9,568,207 (45,556/s)
+passive cancels: 4,328,054 (20,606/s)
+errors: 0
+```
+
+`planEviction` is no longer a top replay CPU frame; `batchPlanner.lookup`
+dropped to roughly 9% cumulative. The remaining replay costs are UDS I/O,
+action application, and scheduler activity.

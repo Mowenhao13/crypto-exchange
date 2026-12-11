@@ -303,10 +303,7 @@ func TestBatchPlannerResetClearsReusableOverlay(t *testing.T) {
 
 	planner.reset()
 	if len(planner.overlay) != 0 ||
-		len(planner.pendingRefs) != 0 ||
-		len(planner.pendingRefSet) != 0 ||
 		len(planner.marketDelta) != 0 ||
-		len(planner.marketEvictAt) != 0 ||
 		len(planner.commands) != 0 ||
 		len(planner.actions) != 0 {
 		t.Fatalf("planner retained stale state after reset: %+v", planner)
@@ -351,7 +348,7 @@ func TestCompactLiveRefsDropsDeadReferences(t *testing.T) {
 	}
 }
 
-func TestBatchPlannerPreservesEvictionCursorsAcrossReset(t *testing.T) {
+func TestBatchPlannerEvictionQueueIsFIFOPerMarket(t *testing.T) {
 	worker, err := newReplayWorker(0, config{
 		markets:                 []string{"AAPL-USDT"},
 		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
@@ -370,14 +367,73 @@ func TestBatchPlannerPreservesEvictionCursorsAcrossReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner := newBatchPlanner(worker)
-	planner.evictAt = 7
-	planner.marketEvictAt["AAPL-USDT"] = 3
-	planner.reset()
-	if planner.evictAt != 7 {
-		t.Fatalf("global eviction cursor=%d want=7", planner.evictAt)
+	for ref := uint64(1); ref <= 2; ref++ {
+		worker.addOrder(ref, liveOrder{
+			exchangeID: engine.OrderID(ref),
+			userID:     7,
+			market:     "AAPL-USDT",
+			price:      1_000_000,
+			remaining:  10,
+			bid:        true,
+			stock:      "AAPL",
+		})
 	}
-	if got := planner.marketEvictAt["AAPL-USDT"]; got != 3 {
-		t.Fatalf("market eviction cursor=%d want=3", got)
+	planner := newBatchPlanner(worker)
+	if !planner.planEviction("AAPL-USDT") {
+		t.Fatal("first market eviction failed")
+	}
+	if got := planner.actions[0].ref; got != 1 {
+		t.Fatalf("first eviction ref=%d want=1", got)
+	}
+	if !planner.planEviction("AAPL-USDT") {
+		t.Fatal("second market eviction failed")
+	}
+	if got := planner.actions[1].ref; got != 2 {
+		t.Fatalf("second eviction ref=%d want=2", got)
+	}
+	if planner.planEviction("AAPL-USDT") {
+		t.Fatal("eviction queue returned an exhausted market")
+	}
+}
+
+func TestBatchPlannerReinsertedOrderMovesToFIFOTail(t *testing.T) {
+	worker, err := newReplayWorker(0, config{
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref := uint64(1); ref <= 2; ref++ {
+		worker.addOrder(ref, liveOrder{
+			exchangeID: engine.OrderID(ref),
+			userID:     7,
+			market:     "AAPL-USDT",
+			price:      1_000_000,
+			remaining:  10,
+			bid:        true,
+			stock:      "AAPL",
+		})
+	}
+	planner := newBatchPlanner(worker)
+	order, _ := worker.orders[1]
+	planner.remove(1)
+	planner.set(1, order)
+	if !planner.planEviction("AAPL-USDT") {
+		t.Fatal("market eviction failed")
+	}
+	if got := planner.actions[0].ref; got != 2 {
+		t.Fatalf("reinserted ref evicted before older ref: got=%d want=2", got)
 	}
 }

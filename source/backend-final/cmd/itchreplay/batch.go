@@ -41,15 +41,102 @@ type pendingOrder struct {
 	exists bool
 }
 
+type evictionNode struct {
+	ref    uint64
+	market string
+
+	marketPrev *evictionNode
+	marketNext *evictionNode
+	globalPrev *evictionNode
+	globalNext *evictionNode
+}
+
+type evictionQueue struct {
+	head *evictionNode
+	tail *evictionNode
+}
+
+func appendGlobal(q *evictionQueue, node *evictionNode) {
+	if q == nil || node == nil {
+		return
+	}
+	node.globalPrev = q.tail
+	node.globalNext = nil
+	if q.tail == nil {
+		q.head = node
+	} else {
+		q.tail.globalNext = node
+	}
+	q.tail = node
+}
+
+func removeGlobal(q *evictionQueue, node *evictionNode) {
+	if q == nil || node == nil {
+		return
+	}
+	if node.globalPrev == nil {
+		if q.head == node {
+			q.head = node.globalNext
+		}
+	} else {
+		node.globalPrev.globalNext = node.globalNext
+	}
+	if node.globalNext == nil {
+		if q.tail == node {
+			q.tail = node.globalPrev
+		}
+	} else {
+		node.globalNext.globalPrev = node.globalPrev
+	}
+	node.globalPrev = nil
+	node.globalNext = nil
+}
+
+func appendMarket(q *evictionQueue, node *evictionNode) {
+	if q == nil || node == nil {
+		return
+	}
+	node.marketPrev = q.tail
+	node.marketNext = nil
+	if q.tail == nil {
+		q.head = node
+	} else {
+		q.tail.marketNext = node
+	}
+	q.tail = node
+}
+
+func removeMarket(q *evictionQueue, node *evictionNode) {
+	if q == nil || node == nil {
+		return
+	}
+	if node.marketPrev == nil {
+		if q.head == node {
+			q.head = node.marketNext
+		}
+	} else {
+		node.marketPrev.marketNext = node.marketNext
+	}
+	if node.marketNext == nil {
+		if q.tail == node {
+			q.tail = node.marketPrev
+		}
+	} else {
+		node.marketNext.marketPrev = node.marketPrev
+	}
+	node.marketPrev = nil
+	node.marketNext = nil
+}
+
 type batchPlanner struct {
-	worker        *replayWorker
-	overlay       map[uint64]pendingOrder
-	pendingRefs   []uint64
-	pendingRefSet map[uint64]struct{}
-	evictAt       int
-	live          int
-	marketDelta   map[string]int
-	marketEvictAt map[string]int
+	worker      *replayWorker
+	overlay     map[uint64]pendingOrder
+	live        int
+	marketDelta map[string]int
+
+	globalQueue  evictionQueue
+	marketQueues map[string]*evictionQueue
+	nodes        map[uint64]*evictionNode
 
 	commands []command.Command
 	actions  []batchAction
@@ -61,26 +148,100 @@ func newBatchPlanner(worker *replayWorker) *batchPlanner {
 		commandCapacity = 1
 	}
 	planner := &batchPlanner{
-		worker:        worker,
-		overlay:       make(map[uint64]pendingOrder, commandCapacity),
-		pendingRefSet: make(map[uint64]struct{}),
-		live:          len(worker.orders),
-		marketDelta:   make(map[string]int, min(len(worker.marketCounts), 32)),
-		marketEvictAt: make(map[string]int),
-		commands:      make([]command.Command, 0, commandCapacity),
-		actions:       make([]batchAction, 0, commandCapacity),
+		worker:       worker,
+		overlay:      make(map[uint64]pendingOrder, commandCapacity),
+		live:         len(worker.orders),
+		marketDelta:  make(map[string]int, min(len(worker.marketCounts), 32)),
+		marketQueues: make(map[string]*evictionQueue, min(len(worker.marketCounts), 32)),
+		nodes:        make(map[uint64]*evictionNode, len(worker.orders)),
+		commands:     make([]command.Command, 0, commandCapacity),
+		actions:      make([]batchAction, 0, commandCapacity),
+	}
+	for _, ref := range worker.liveRefs {
+		if _, exists := planner.nodes[ref]; exists {
+			continue
+		}
+		order, ok := worker.orders[ref]
+		if !ok {
+			continue
+		}
+		planner.ensureNode(ref, order.market, false)
+	}
+	// The liveRefs slice is normally complete, but append any order inserted
+	// through a path that did not update it so the queue cannot lose a live ref.
+	for ref, order := range worker.orders {
+		planner.ensureNode(ref, order.market, false)
 	}
 	return planner
 }
 
 func (p *batchPlanner) reset() {
 	clear(p.overlay)
-	p.pendingRefs = p.pendingRefs[:0]
-	clear(p.pendingRefSet)
 	p.live = len(p.worker.orders)
 	clear(p.marketDelta)
 	p.commands = p.commands[:0]
 	p.actions = p.actions[:0]
+}
+
+func (p *batchPlanner) marketQueue(market string) *evictionQueue {
+	queue := p.marketQueues[market]
+	if queue == nil {
+		queue = &evictionQueue{}
+		p.marketQueues[market] = queue
+	}
+	return queue
+}
+
+func (p *batchPlanner) appendNode(node *evictionNode) {
+	appendGlobal(&p.globalQueue, node)
+	appendMarket(p.marketQueue(node.market), node)
+	p.nodes[node.ref] = node
+}
+
+func (p *batchPlanner) detachNode(node *evictionNode) {
+	if node == nil {
+		return
+	}
+	removeGlobal(&p.globalQueue, node)
+	removeMarket(p.marketQueues[node.market], node)
+}
+
+func (p *batchPlanner) removeNode(ref uint64) {
+	node := p.nodes[ref]
+	if node == nil {
+		return
+	}
+	p.detachNode(node)
+	delete(p.nodes, ref)
+}
+
+func (p *batchPlanner) ensureNode(ref uint64, market string, moveToTail bool) {
+	node := p.nodes[ref]
+	if node == nil {
+		node = &evictionNode{ref: ref, market: market}
+		p.appendNode(node)
+		return
+	}
+	if node.market != market {
+		removeMarket(p.marketQueues[node.market], node)
+		node.market = market
+		appendMarket(p.marketQueue(market), node)
+	}
+	if moveToTail {
+		removeMarket(p.marketQueues[node.market], node)
+		appendMarket(p.marketQueue(node.market), node)
+		removeGlobal(&p.globalQueue, node)
+		appendGlobal(&p.globalQueue, node)
+	}
+}
+
+func (p *batchPlanner) syncRef(ref uint64) {
+	order, ok := p.worker.orders[ref]
+	if !ok {
+		p.removeNode(ref)
+		return
+	}
+	p.ensureNode(ref, order.market, false)
 }
 
 func (p *batchPlanner) lookup(ref uint64) (liveOrder, bool) {
@@ -96,15 +257,11 @@ func (p *batchPlanner) set(ref uint64, order liveOrder) {
 	if !ok {
 		p.live++
 		p.marketDelta[order.market]++
-		if _, base := p.worker.orders[ref]; !base {
-			if _, pending := p.pendingRefSet[ref]; !pending {
-				p.pendingRefSet[ref] = struct{}{}
-				p.pendingRefs = append(p.pendingRefs, ref)
-			}
-		}
+		p.ensureNode(ref, order.market, true)
 	} else if existing.market != order.market {
 		p.marketDelta[existing.market]--
 		p.marketDelta[order.market]++
+		p.ensureNode(ref, order.market, true)
 	}
 	p.overlay[ref] = pendingOrder{order: order, exists: true}
 }
@@ -120,17 +277,6 @@ func (p *batchPlanner) remove(ref uint64) bool {
 	return true
 }
 
-func (p *batchPlanner) liveRefCount() int {
-	return len(p.worker.liveRefs) + len(p.pendingRefs)
-}
-
-func (p *batchPlanner) liveRefAt(index int) uint64 {
-	if index < len(p.worker.liveRefs) {
-		return p.worker.liveRefs[index]
-	}
-	return p.pendingRefs[index-len(p.worker.liveRefs)]
-}
-
 func (p *batchPlanner) marketLive(market string) int {
 	return p.worker.marketCounts[market] + p.marketDelta[market]
 }
@@ -142,27 +288,22 @@ func (p *batchPlanner) appendCommand(cmd command.Command) int {
 }
 
 func (p *batchPlanner) planEviction(market string) bool {
-	cursor := &p.evictAt
+	queue := &p.globalQueue
 	if market != "" {
-		value := p.marketEvictAt[market]
-		cursor = &value
-		defer func() { p.marketEvictAt[market] = value }()
+		queue = p.marketQueues[market]
+		if queue == nil {
+			return false
+		}
 	}
-	totalRefs := p.liveRefCount()
-	for attempts := 0; attempts < totalRefs; attempts++ {
-		if *cursor >= totalRefs {
-			*cursor = 0
-		}
-		ref := p.liveRefAt(*cursor)
-		(*cursor)++
-		order, ok := p.lookup(ref)
-		if !ok {
+	for queue.head != nil {
+		node := queue.head
+		order, ok := p.lookup(node.ref)
+		if !ok || (market != "" && order.market != market) {
+			p.removeNode(node.ref)
 			continue
 		}
-		if market != "" && order.market != market {
-			continue
-		}
-		p.remove(ref)
+		p.removeNode(node.ref)
+		p.remove(node.ref)
 		index := p.appendCommand(command.Command{
 			Kind:    command.KindCancel,
 			Market:  order.market,
@@ -171,7 +312,7 @@ func (p *batchPlanner) planEviction(market string) bool {
 		})
 		p.actions = append(p.actions, batchAction{
 			kind:         batchActionEvict,
-			ref:          ref,
+			ref:          node.ref,
 			order:        order,
 			commandIndex: index,
 		})
@@ -450,7 +591,7 @@ func (w *replayWorker) flushPlanner(ctx context.Context, planner *batchPlanner) 
 	if err != nil {
 		return err
 	}
-	w.applyBatchActions(planner.actions, results)
+	w.applyBatchActions(planner, planner.actions, results)
 	return nil
 }
 
@@ -676,13 +817,19 @@ func isExpectedLifecycleDrift(err error) bool {
 }
 
 func (w *replayWorker) applyBatchActions(
+	planner *batchPlanner,
 	actions []batchAction,
 	results []ingest.AppendResult,
 ) {
 	success := func(index int) bool {
 		return index >= 0 && index < len(results) && results[index].Err == nil
 	}
+	affected := make(map[uint64]struct{}, len(actions)*2)
 	for _, action := range actions {
+		affected[action.ref] = struct{}{}
+		if action.newRef != 0 {
+			affected[action.newRef] = struct{}{}
+		}
 		ok := success(action.commandIndex)
 		switch action.kind {
 		case batchActionEvict:
@@ -739,6 +886,11 @@ func (w *replayWorker) applyBatchActions(
 		}
 	}
 	w.compactLiveRefs()
+	if planner != nil {
+		for ref := range affected {
+			planner.syncRef(ref)
+		}
+	}
 }
 
 func (p *batchPlanner) String() string {
