@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-STATE_ROOT="${1:-/var/lib/crypto-exchange/soak}"
+STATE_ROOT="${1:-/data/crypto-exchange-data/soak}"
 DURATION_SECONDS="${2:-28800}"
 SAMPLE_SECONDS="${3:-30}"
 APP_UNIT="crypto-exchange.service"
@@ -48,11 +48,21 @@ http_code() {
 }
 
 load_values() {
-  awk '{printf "%s %s %s\n", $1, $2, $3}' /proc/loadavg
+  awk '{printf "%s %s %s\n", $1, $2, $3}' /proc/loadavg 2>/dev/null || printf '0 0 0\n'
+}
+
+json_or_default() {
+  local value="$1"
+  local fallback="$2"
+  if [[ -n "$value" ]] && jq -e . >/dev/null 2>&1 <<<"$value"; then
+    printf '%s' "$value"
+  else
+    printf '%s' "$fallback"
+  fi
 }
 
 disk_usage() {
-  df -P /var/lib/crypto-exchange | awk 'NR==2 {gsub("%", "", $5); printf "%s %s %s %s\n", $2, $3, $4, $5}'
+  df -P /data/crypto-exchange-data | awk 'NR==2 {gsub("%", "", $5); printf "%s %s %s %s\n", $2, $3, $4, $5}'
 }
 
 capture_profiles() {
@@ -103,9 +113,9 @@ while (( $(date +%s) < deadline )); do
   journal_errors="$(
     journalctl --since "$last_journal_ts" -u "$APP_UNIT" -u "$SOAK_UNIT" \
       --no-pager -p warning -o json 2>/dev/null |
-      jq -sc 'map({unit: ._SYSTEMD_UNIT, timestamp: .__REALTIME_TIMESTAMP, message: .MESSAGE}) | .[-50:]' 2>/dev/null ||
-      printf '[]'
+      jq -sc 'map({unit: ._SYSTEMD_UNIT, timestamp: .__REALTIME_TIMESTAMP, message: .MESSAGE}) | .[-50:]' 2>/dev/null
   )"
+  journal_errors="$(json_or_default "$journal_errors" '[]')"
   last_journal_ts="$timestamp"
 
   jq -cn \

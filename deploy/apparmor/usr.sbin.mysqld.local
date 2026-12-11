@@ -1,0 +1,11 @@
+# Persistent crypto-exchange MySQL state and logs under /data.
+# AppArmor resolves /data through its symlink to /home/ubuntu/data on this host,
+# so allow both spellings.
+/data/crypto-exchange-data/mysql/ r,
+/data/crypto-exchange-data/mysql/** rwk,
+/data/crypto-exchange-data/logs/mysql/ rw,
+/data/crypto-exchange-data/logs/mysql/** rw,
+/home/ubuntu/data/crypto-exchange-data/mysql/ r,
+/home/ubuntu/data/crypto-exchange-data/mysql/** rwk,
+/home/ubuntu/data/crypto-exchange-data/logs/mysql/ rw,
+/home/ubuntu/data/crypto-exchange-data/logs/mysql/** rw,

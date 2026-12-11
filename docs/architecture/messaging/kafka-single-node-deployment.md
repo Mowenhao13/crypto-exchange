@@ -2,9 +2,9 @@
 
 ## 1. 部署范围
 
-- 部署方式：Apache Kafka 4.3.2 tarball，Ubuntu 24.04 systemd 管理，不使用容器。
+- 部署方式：Apache Kafka 4.3.2 tarball，Ubuntu 20.04 systemd 管理，不使用容器。
 - 运行模式：单节点 KRaft broker + controller，不依赖 ZooKeeper。
-- Java：OpenJDK 17。
+- Java：OpenJDK 17+；当前主机使用 OpenJDK 21 运行。
 - 客户端监听：`127.0.0.1:9092`。
 - 控制器监听：`127.0.0.1:9093`。
 - 仅用于课程、本地联调和 staging 前置验证，不是高可用部署。
@@ -16,9 +16,9 @@
 | Kafka 安装目录 | `/opt/kafka_2.13-4.3.2` |
 | 稳定软链接 | `/opt/kafka` |
 | 主配置 | `/etc/kafka/kafka.properties` |
-| KRaft metadata | `/var/lib/kafka/metadata` |
-| Topic 数据 | `/var/lib/kafka/data` |
-| Kafka 日志与 GC 日志 | `/var/log/kafka/` |
+| KRaft metadata | `/data/crypto-exchange-data/kafka/metadata` |
+| Topic 数据 | `/data/crypto-exchange-data/kafka/data` |
+| Kafka 日志与 GC 日志 | `/data/crypto-exchange-data/logs/kafka/` |
 | 应用环境文件 | `/etc/crypto-exchange/kafka.env` |
 | systemd 服务 | `/etc/systemd/system/crypto-exchange-kafka.service` |
 | log4j2 配置 | `/opt/kafka/config/log4j2.yaml` |
@@ -53,15 +53,15 @@ sudo ln -s /opt/kafka_2.13-4.3.2 /opt/kafka
 sudo groupadd --system kafka
 sudo useradd --system \
   --gid kafka \
-  --home-dir /var/lib/kafka \
+  --home-dir /data/crypto-exchange-data/kafka \
   --shell /usr/sbin/nologin \
   kafka
 
 sudo install -d -m 0750 -o kafka -g kafka \
-  /var/lib/kafka \
-  /var/lib/kafka/data \
-  /var/lib/kafka/metadata \
-  /var/log/kafka
+  /data/crypto-exchange-data/kafka \
+  /data/crypto-exchange-data/kafka/data \
+  /data/crypto-exchange-data/kafka/metadata \
+  /data/crypto-exchange-data/logs/kafka
 
 sudo install -d -m 0755 /etc/kafka
 sudo install -m 0644 deploy/kafka/kafka.properties /etc/kafka/kafka.properties
@@ -70,7 +70,7 @@ sudo install -m 0644 \
   /etc/systemd/system/crypto-exchange-kafka.service
 ```
 
-服务使用固定 1 GiB JVM heap、G1 GC 和 `LOG_DIR=/var/log/kafka`。Kafka 自身的
+服务使用固定 1 GiB JVM heap、G1 GC 和 `LOG_DIR=/data/crypto-exchange-data/logs/kafka`。Kafka 自身的
 `log4j2.yaml` 继续使用发行包默认配置。
 
 ## 4. KRaft 初始化

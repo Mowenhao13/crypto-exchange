@@ -25,7 +25,10 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-const defaultSource = "/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz"
+const (
+	defaultStateRoot = "/data/crypto-exchange-data/nasdaq-multisymbol-soak"
+	defaultSource    = "/data/nasdaq/2025-11-28/S112825-v50.txt.gz"
+)
 
 type config struct {
 	source                  string
@@ -111,7 +114,7 @@ func parseConfig() (config, error) {
 		userIDsRaw string
 	)
 	flag.StringVar(&cfg.source, "source", defaultSource, "Nasdaq TotalView-ITCH gzip or plain source")
-	flag.StringVar(&cfg.socket, "socket", "/var/lib/crypto-exchange/nasdaq-multisymbol-soak/ingest.sock", "exchange UDS ingress socket")
+	flag.StringVar(&cfg.socket, "socket", defaultStateRoot+"/ingest.sock", "exchange UDS ingress socket")
 	flag.StringVar(&marketsRaw, "markets", "", "comma-separated exchange markets; empty derives from symbols")
 	flag.StringVar(&cfg.marketsFile, "markets-file", "", "newline-separated exchange market list")
 	flag.StringVar(&cfg.partitionPlanPath, "partition-plan", "", "static weighted stock partition plan JSON")
@@ -155,7 +158,7 @@ func parseConfig() (config, error) {
 	flag.BoolVar(&cfg.loop, "loop", false, "restart source after EOF")
 	flag.StringVar(&cfg.metricsAddr, "metrics-addr", "127.0.0.1:39091", "OpenTelemetry/Prometheus listener")
 	flag.StringVar(&cfg.runDir, "run-dir", "", "artifact directory")
-	flag.StringVar(&cfg.stateRoot, "state-root", "/var/lib/crypto-exchange/nasdaq-multisymbol-soak", "state root")
+	flag.StringVar(&cfg.stateRoot, "state-root", defaultStateRoot, "state root")
 	flag.DurationVar(&cfg.statusEvery, "status-interval", 30*time.Second, "status sample interval")
 	flag.DurationVar(&cfg.requestTimeout, "request-timeout", 15*time.Second, "per-command UDS timeout")
 	flag.BoolVar(&cfg.cleanupOnExit, "cleanup-on-exit", true, "cancel live replay orders after exit or duration deadline")

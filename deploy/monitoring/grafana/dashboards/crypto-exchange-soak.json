@@ -17,7 +17,7 @@
       "title": "Replay Control",
       "tooltip": "Open replay status and controls",
       "type": "link",
-      "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/"
+      "url": "http://mowenhao.tailb3fb0f.ts.net:39092/"
     },
     {
       "asDropdown": false,
@@ -29,7 +29,7 @@
       "title": "Start Replay",
       "tooltip": "Rotate state and start one full NASDAQ ITCH replay",
       "type": "link",
-      "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/start"
+      "url": "http://mowenhao.tailb3fb0f.ts.net:39092/start"
     },
     {
       "asDropdown": false,
@@ -41,7 +41,7 @@
       "title": "Stop Replay",
       "tooltip": "Stop replay and observer services",
       "type": "link",
-      "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/stop"
+      "url": "http://mowenhao.tailb3fb0f.ts.net:39092/stop"
     }
   ],
   "panels": [
@@ -232,6 +232,13 @@
           "legendFormat": "p99 submission",
           "range": true,
           "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum(rate(crypto_exchange_itch_batch_attempt_duration_seconds_bucket[5m])) by (le)) * 1000 or vector(0)",
+          "legendFormat": "p99 UDS attempt",
+          "range": true,
+          "refId": "B"
         }
       ],
       "title": "Submission Latency p99",
@@ -827,6 +834,13 @@
           "legendFormat": "p99",
           "range": true,
           "refId": "C"
+        },
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum(rate(crypto_exchange_itch_batch_attempt_duration_seconds_bucket[5m])) by (le)) * 1000 or vector(0)",
+          "legendFormat": "p99 UDS attempt",
+          "range": true,
+          "refId": "D"
         }
       ],
       "title": "Submission Latency Quantiles",
@@ -1806,7 +1820,7 @@
             {
               "targetBlank": true,
               "title": "Open Replay Control",
-              "url": "http://halllo-max-studio.tailb3fb0f.ts.net:39092/"
+              "url": "http://mowenhao.tailb3fb0f.ts.net:39092/"
             }
           ],
           "mappings": [
@@ -1960,7 +1974,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "[Open control](http://halllo-max-studio.tailb3fb0f.ts.net:39092/)\n\n[Start full replay](http://halllo-max-studio.tailb3fb0f.ts.net:39092/start)\n\n[Stop replay](http://halllo-max-studio.tailb3fb0f.ts.net:39092/stop)",
+        "content": "[Open control](http://mowenhao.tailb3fb0f.ts.net:39092/)\n\n[Start full replay](http://mowenhao.tailb3fb0f.ts.net:39092/start)\n\n[Stop replay](http://mowenhao.tailb3fb0f.ts.net:39092/stop)",
         "mode": "markdown"
       },
       "pluginVersion": "11.6.0",

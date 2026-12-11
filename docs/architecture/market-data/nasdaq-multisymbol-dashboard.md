@@ -136,14 +136,20 @@ histogram_quantile(
   0.99,
   sum(rate(crypto_exchange_itch_batch_duration_seconds_bucket[5m])) by (le)
 ) * 1000
+
+histogram_quantile(
+  0.99,
+  sum(rate(crypto_exchange_itch_batch_attempt_duration_seconds_bucket[5m])) by (le)
+) * 1000
 ```
 
 含义：
 
-- loader 调用一次 UDS `Append` 的 p99 耗时，单位毫秒。
-- 计时范围覆盖编码、UDS 往返、资金冻结、sequencer admission、WAL
-  durability、撮合以及响应返回。
-- 它不表示纯撮合引擎内部延迟，也不表示网络外部客户端延迟。
+- `batch_duration` 是端到端提交 p99，包含 rate limiter、信号量、编码、UDS
+  往返、资金冻结、sequencer admission、WAL durability、撮合及响应。
+- `batch_attempt_duration` 是实际一次 UDS attempt 的 p99，不计入 rate limiter
+  排队；面板同时展示两者可以区分限速排队和真实 Exchange RPC 延迟。
+- 它仍不表示纯撮合引擎内部延迟，也不表示网络外部客户端延迟。
 
 判读：
 
@@ -433,11 +439,14 @@ sum(rate(crypto_exchange_sequencer_rejected_ingress_full_total[1m])) or vector(0
 histogram_quantile(0.50, ...) * 1000
 histogram_quantile(0.95, ...) * 1000
 histogram_quantile(0.99, ...) * 1000
+histogram_quantile(0.99, ...attempt_duration... ) * 1000
 ```
 
 含义：
 
 - loader 观察到的 UDS Append p50、p95、p99 延迟，单位为毫秒。
+- 面板同时展示纯 UDS attempt p99，避免把 rate limiter 排队误判为 Exchange
+  内部慢路径。
 - 统计窗口为最近 5 分钟。
 
 判读：

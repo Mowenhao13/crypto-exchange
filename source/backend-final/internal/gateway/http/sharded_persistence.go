@@ -735,7 +735,7 @@ func applyUnifiedRecoveryTransaction(
 func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, error) {
 	options := sequencer.Options{InitialIndexes: initial}
 	if len(initial) > 256 {
-		options.ApplyQueueDepth = 16
+		options.ApplyQueueDepth = 256
 	}
 	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_MAX_BATCH")); value != "" {
 		parsed, err := strconv.Atoi(value)

@@ -8,7 +8,7 @@ Type=simple
 User=kafka
 Group=kafka
 UMask=0027
-Environment=LOG_DIR=/var/log/kafka
+Environment=LOG_DIR=/data/crypto-exchange-data/logs/kafka
 Environment="KAFKA_HEAP_OPTS=-Xms1G -Xmx1G"
 ExecStart=/opt/kafka/bin/kafka-server-start.sh /etc/kafka/kafka.properties
 ExecStop=/bin/kill -TERM $MAINPID

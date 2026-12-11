@@ -321,3 +321,101 @@ func assertDurableBalance(
 		)
 	}
 }
+
+func TestConcurrentCaptureSnapshotsSerializesPublish(t *testing.T) {
+	ctx := context.Background()
+	config := testConfig(t, newRecordingProjection())
+	store, err := Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := account.NewService(store)
+	ensureDurableAccount(t, service, 7, "USDT")
+	if _, err := service.Deposit(ctx, 7, "USDT", 100); err != nil {
+		t.Fatal(err)
+	}
+
+	const publishers = 16
+	start := make(chan struct{})
+	errs := make(chan error, publishers)
+	var wg sync.WaitGroup
+	wg.Add(publishers)
+	for i := 0; i < publishers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			// Force every publisher through the write path instead of letting
+			// later callers short-circuit on an unchanged snapshot.
+			store.changeVersion.Add(1)
+			errs <- store.CaptureSnapshot(ctx)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent snapshot: %v", err)
+		}
+	}
+
+	if _, ok, err := loadSnapshot(store.snapshotPath); err != nil {
+		t.Fatalf("load published snapshot: %v", err)
+	} else if !ok {
+		t.Fatal("snapshot was not published")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnifiedTransactionWaitersAdvanceByIndex(t *testing.T) {
+	config := testConfig(t, newRecordingProjection())
+	store, err := Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, ok := account.NewService(store).UnifiedTransactions()
+	if !ok {
+		t.Fatal("durable store does not expose unified transactions")
+	}
+
+	if err := manager.BeginUnifiedTransaction(1); err != nil {
+		t.Fatal(err)
+	}
+	secondDone := make(chan error, 1)
+	go func() {
+		if err := manager.BeginUnifiedTransaction(2); err != nil {
+			secondDone <- err
+			return
+		}
+		secondDone <- manager.FinishUnifiedTransaction(2)
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		store.unifiedOrderMu.Lock()
+		_, waiting := store.unifiedWaiters[2]
+		store.unifiedOrderMu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second unified transaction did not register a waiter")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if err := manager.FinishUnifiedTransaction(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("second unified transaction: %v", err)
+	}
+	if got := manager.UnifiedCommandIndex(); got != 2 {
+		t.Fatalf("unified command index=%d want=2", got)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -47,6 +47,7 @@ type Store struct {
 	projection account.Store
 
 	snapshotPath  string
+	snapshotMu    sync.Mutex
 	stop          chan struct{}
 	projectorDone chan struct{}
 	snapshotDone  chan struct{}
@@ -58,10 +59,11 @@ type Store struct {
 
 	bootstrapMu     sync.Mutex
 	bootstrapActive bool
+	bootstrapSealed atomic.Bool
 
 	unifiedMu      sync.Mutex
 	unifiedOrderMu sync.Mutex
-	unifiedCond    *sync.Cond
+	unifiedWaiters map[uint64]chan struct{}
 	unifiedActive  bool
 	unifiedIndex   atomic.Uint64
 
@@ -164,7 +166,7 @@ func Open(config Config) (*Store, error) {
 		bootstrapActive: true,
 		closeDone:       make(chan struct{}),
 	}
-	store.unifiedCond = sync.NewCond(&store.unifiedOrderMu)
+	store.unifiedWaiters = make(map[uint64]chan struct{})
 	store.unifiedIndex.Store(snapshot.CommandIndex)
 	store.snapshotCommand.Store(snapshot.CommandIndex)
 	store.changeVersion.Store(snapshot.ChangeVersion)
@@ -590,8 +592,14 @@ func (s *Store) CaptureSnapshot(ctx context.Context) error {
 }
 
 func (s *Store) SealBootstrap() error {
+	if s.bootstrapSealed.Load() {
+		return nil
+	}
 	s.bootstrapMu.Lock()
-	s.bootstrapActive = false
+	if s.bootstrapActive {
+		s.bootstrapActive = false
+		s.bootstrapSealed.Store(true)
+	}
 	s.bootstrapMu.Unlock()
 	return nil
 }
@@ -621,7 +629,18 @@ func (s *Store) BeginUnifiedTransaction(commandIndex uint64) error {
 				current,
 			)
 		}
-		s.unifiedCond.Wait()
+		waiter := s.unifiedWaiters[commandIndex]
+		if waiter == nil {
+			waiter = make(chan struct{})
+			s.unifiedWaiters[commandIndex] = waiter
+		}
+		s.unifiedOrderMu.Unlock()
+		select {
+		case <-waiter:
+		case <-s.ctx.Done():
+			return ErrClosed
+		}
+		s.unifiedOrderMu.Lock()
 	}
 	s.unifiedOrderMu.Unlock()
 
@@ -635,6 +654,22 @@ func (s *Store) BeginUnifiedTransaction(commandIndex uint64) error {
 	}
 	s.unifiedActive = true
 	return nil
+}
+
+func (s *Store) wakeUnifiedWaiterLocked(commandIndex uint64) {
+	waiter := s.unifiedWaiters[commandIndex]
+	if waiter == nil {
+		return
+	}
+	delete(s.unifiedWaiters, commandIndex)
+	close(waiter)
+}
+
+func (s *Store) wakeAllUnifiedWaitersLocked() {
+	for commandIndex, waiter := range s.unifiedWaiters {
+		delete(s.unifiedWaiters, commandIndex)
+		close(waiter)
+	}
 }
 
 func (s *Store) ApplyUnifiedMutations(
@@ -674,10 +709,10 @@ func (s *Store) FinishUnifiedTransaction(commandIndex uint64) error {
 	s.unifiedOrderMu.Lock()
 	current := s.unifiedIndex.Load()
 	if commandIndex != current+1 {
+		s.wakeAllUnifiedWaitersLocked()
 		s.unifiedOrderMu.Unlock()
 		s.unifiedActive = false
 		s.unifiedMu.Unlock()
-		s.unifiedCond.Broadcast()
 		return fmt.Errorf(
 			"account durable: finish unified command index %d after %d",
 			commandIndex,
@@ -686,7 +721,7 @@ func (s *Store) FinishUnifiedTransaction(commandIndex uint64) error {
 	}
 	s.unifiedIndex.Store(commandIndex)
 	s.changeVersion.Add(1)
-	s.unifiedCond.Broadcast()
+	s.wakeUnifiedWaiterLocked(commandIndex + 1)
 	s.unifiedOrderMu.Unlock()
 	s.unifiedActive = false
 	s.unifiedMu.Unlock()
@@ -700,7 +735,7 @@ func (s *Store) AbortUnifiedTransaction() {
 	s.unifiedActive = false
 	s.unifiedMu.Unlock()
 	s.unifiedOrderMu.Lock()
-	s.unifiedCond.Broadcast()
+	s.wakeAllUnifiedWaitersLocked()
 	s.unifiedOrderMu.Unlock()
 }
 
@@ -820,6 +855,12 @@ func (s *Store) captureAndPublishSnapshot(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The sharded snapshotter and the account-local ticker both publish the
+	// same snapshot path. Serialize the complete capture/write/publish cycle so
+	// one publisher cannot rename the other publisher's temporary file.
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+
 	s.unifiedMu.Lock()
 	snapshot := snapshotEnvelope{
 		Version:       snapshotVersion,
@@ -864,7 +905,7 @@ func (s *Store) close() error {
 	s.stateMu.Unlock()
 
 	s.unifiedOrderMu.Lock()
-	s.unifiedCond.Broadcast()
+	s.wakeAllUnifiedWaitersLocked()
 	s.unifiedOrderMu.Unlock()
 	<-s.snapshotDone
 

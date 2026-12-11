@@ -1,0 +1,14 @@
+apiVersion: 1
+
+providers:
+  - name: crypto-exchange
+    orgId: 1
+    folder: Crypto Exchange
+    folderUid: crypto-exchange
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /opt/crypto-exchange/monitoring/grafana/dashboards
+      foldersFromFilesStructure: false

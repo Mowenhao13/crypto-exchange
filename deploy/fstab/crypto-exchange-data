@@ -1,0 +1,3 @@
+# Persist the large data disk at the deployment's requested /data path.
+# Install by appending this line to /etc/fstab and running `mount -a`.
+/home/ubuntu/data /data none bind 0 0

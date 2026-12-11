@@ -67,19 +67,28 @@ func readSnapshot(path string) (snapshotEnvelope, error) {
 
 func writeSnapshot(path string, snapshot snapshotEnvelope) error {
 	snapshot.Version = snapshotVersion
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("account durable: create snapshot directory: %w", err)
 	}
-	tempPath := path + ".tmp"
-	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+
+	tempFile, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-")
 	if err != nil {
 		return fmt.Errorf("account durable: create snapshot: %w", err)
 	}
-	encodeErr := gob.NewEncoder(file).Encode(snapshot)
+	tempPath := tempFile.Name()
+	cleanupTemp := true
+	defer func() {
+		if cleanupTemp {
+			_ = os.Remove(tempPath)
+		}
+	}()
+
+	encodeErr := gob.NewEncoder(tempFile).Encode(snapshot)
 	if encodeErr == nil {
-		encodeErr = file.Sync()
+		encodeErr = tempFile.Sync()
 	}
-	closeErr := file.Close()
+	closeErr := tempFile.Close()
 	if encodeErr != nil {
 		return fmt.Errorf("account durable: write snapshot: %w", encodeErr)
 	}
@@ -96,7 +105,8 @@ func writeSnapshot(path string, snapshot snapshotEnvelope) error {
 	if err := os.Rename(tempPath, path); err != nil {
 		return fmt.Errorf("account durable: publish snapshot: %w", err)
 	}
-	return syncDirectory(filepath.Dir(path))
+	cleanupTemp = false
+	return syncDirectory(dir)
 }
 
 func syncDirectory(path string) error {

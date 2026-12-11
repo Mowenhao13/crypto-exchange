@@ -8,7 +8,7 @@ Type=simple
 User=root
 Group=root
 Environment=REPLAYCTL_ADDR=0.0.0.0:39092
-Environment=REPLAYCTL_STATE_ROOT=/var/lib/crypto-exchange/nasdaq-multisymbol-soak
+Environment=REPLAYCTL_STATE_ROOT=/data/crypto-exchange-data/nasdaq-multisymbol-soak
 Environment=REPLAYCTL_START_SCRIPT=/usr/local/libexec/crypto-exchange-replay-safe-start
 Environment=REPLAYCTL_STOP_SCRIPT=/usr/local/libexec/crypto-exchange-replay-stop
 ExecStart=/usr/local/bin/crypto-exchange-replayctl

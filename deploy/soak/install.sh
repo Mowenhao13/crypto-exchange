@@ -3,9 +3,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKEND="$ROOT/source/backend-final"
-STATE_ROOT="/var/lib/crypto-exchange/soak"
-ITCH_STATE_ROOT="/var/lib/crypto-exchange/nasdaq-multisymbol-soak"
-ITCH_SOURCE="${ITCH_SOURCE:-/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz}"
+DATA_ROOT="/data/crypto-exchange-data"
+STATE_ROOT="$DATA_ROOT/soak"
+ITCH_STATE_ROOT="/data/crypto-exchange-data/nasdaq-multisymbol-soak"
+ITCH_SOURCE="${ITCH_SOURCE:-/data/nasdaq/2025-11-28/S112825-v50.txt.gz}"
 ITCH_PARTITION_PLAN="${ITCH_PARTITION_PLAN:-$ITCH_STATE_ROOT/partition-plan.json}"
 ITCH_PREPARTITIONED="${ITCH_PREPARTITIONED:-$ITCH_STATE_ROOT/prepartitioned}"
 ITCH_PARTITION_COUNT="${ITCH_PARTITION_COUNT:-$(nproc)}"
@@ -17,12 +18,37 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
-id crypto-exchange >/dev/null
+if ! id crypto-exchange >/dev/null 2>&1; then
+  useradd --system --create-home --home-dir "$DATA_ROOT" --shell /usr/sbin/nologin crypto-exchange
+fi
+install -d -o root -g crypto-exchange -m 0750 /etc/crypto-exchange
+install -d -o root -g root -m 0755 "$DATA_ROOT" "$DATA_ROOT/logs" "$DATA_ROOT/monitoring" "$DATA_ROOT/backups"
+if id mysql >/dev/null 2>&1; then
+  install -d -o mysql -g adm -m 0750 "$DATA_ROOT/logs/mysql"
+fi
+if id clickhouse >/dev/null 2>&1; then
+  install -d -o clickhouse -g clickhouse -m 0750 "$DATA_ROOT/logs/clickhouse"
+fi
+if id kafka >/dev/null 2>&1; then
+  install -d -o kafka -g kafka -m 0750 "$DATA_ROOT/logs/kafka"
+fi
+install -d -o crypto-exchange -g crypto-exchange -m 0750 \
+  "$DATA_ROOT/monitoring/prometheus" \
+  "$DATA_ROOT/grafana" \
+  "$DATA_ROOT/logs/grafana"
+if [[ -f /etc/apparmor.d/usr.sbin.mysqld ]]; then
+  install -m 0644 "$ROOT/deploy/apparmor/usr.sbin.mysqld.local" /etc/apparmor.d/local/usr.sbin.mysqld
+  apparmor_parser -r /etc/apparmor.d/usr.sbin.mysqld
+fi
 install -d -o crypto-exchange -g crypto-exchange -m 0750 "$STATE_ROOT"
 install -d -o crypto-exchange -g crypto-exchange -m 0750 "$STATE_ROOT/runs" "$STATE_ROOT/exchange"
 install -d -o crypto-exchange -g crypto-exchange -m 0750 "$ITCH_STATE_ROOT"
 install -d -o crypto-exchange -g crypto-exchange -m 0750 "$ITCH_STATE_ROOT/runs" "$ITCH_STATE_ROOT/exchange"
 install -d -m 0755 /usr/local/libexec
+
+if [[ ! -f /etc/crypto-exchange/replay-rate.env ]]; then
+  install -o root -g crypto-exchange -m 0640 "$ROOT/deploy/soak/replay-rate.env.example" /etc/crypto-exchange/replay-rate.env
+fi
 
 if [[ ! -f /etc/crypto-exchange/soak.env ]]; then
   install -o root -g crypto-exchange -m 0640 "$ROOT/deploy/soak/soak.env.example" /etc/crypto-exchange/soak.env
@@ -73,7 +99,7 @@ upsert_env EXCHANGE_SEQUENCER_MAX_DELAY "5ms"
 upsert_env EXCHANGE_SEQUENCER_COMMIT_DELAY "1ms"
 upsert_env EXCHANGE_SEQUENCER_REQUEST_QUEUE_DEPTH "131072"
 upsert_env EXCHANGE_SEQUENCER_MAX_IN_FLIGHT "131072"
-upsert_env EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH "16"
+upsert_env EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH "256"
 upsert_env EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE "true"
 upsert_env EXCHANGE_ORDER_POOL_CAPACITY "0"
 upsert_env GOGC "200"
@@ -107,6 +133,7 @@ sed -i '/^EXCHANGE_OUTBOX_PERSIST_NON_TERMINAL_ORDERS=/d' /etc/crypto-exchange/s
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchpartitions ./cmd/itchpartitions
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-itchsplit ./cmd/itchsplit
   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-replayctl ./cmd/replayctl
+  go build -trimpath -ldflags="-s -w" -o /usr/local/bin/crypto-exchange-trade-reconcile ./cmd/tradereconcile
 )
 
 if [[ ! -s "$ITCH_STATE_ROOT/markets.list" ]]; then
@@ -135,27 +162,37 @@ chown -R crypto-exchange:crypto-exchange "$ITCH_PREPARTITIONED"
 install -m 0755 "$ROOT/deploy/soak/observe.sh" /usr/local/libexec/crypto-exchange-soak-observe
 install -m 0755 "$ROOT/deploy/soak/replay-safe-start.sh" /usr/local/libexec/crypto-exchange-replay-safe-start
 install -m 0755 "$ROOT/deploy/soak/replay-stop.sh" /usr/local/libexec/crypto-exchange-replay-stop
+install -m 0755 "$ROOT/deploy/soak/run-rate-sweep.sh" /usr/local/libexec/crypto-exchange-rate-sweep
+install -m 0755 "$ROOT/deploy/verify-stack.sh" /usr/local/libexec/crypto-exchange-verify-stack
+install -m 0750 "$ROOT/deploy/mysql/backup.sh" /usr/local/sbin/crypto-exchange-mysql-backup
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange.service" "$SYSTEMD_ROOT/crypto-exchange.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-soakload.service" "$SYSTEMD_ROOT/crypto-exchange-soakload.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-soak-observer.service" "$SYSTEMD_ROOT/crypto-exchange-soak-observer.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-itchreplay.service" "$SYSTEMD_ROOT/crypto-exchange-itchreplay.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-itch-observer.service" "$SYSTEMD_ROOT/crypto-exchange-itch-observer.service"
 install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-replayctl.service" "$SYSTEMD_ROOT/crypto-exchange-replayctl.service"
+install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-mysql-backup.service" "$SYSTEMD_ROOT/crypto-exchange-mysql-backup.service"
+install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-mysql-backup.timer" "$SYSTEMD_ROOT/crypto-exchange-mysql-backup.timer"
+install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-trade-reconcile.service" "$SYSTEMD_ROOT/crypto-exchange-trade-reconcile.service"
+install -m 0644 "$ROOT/deploy/systemd/crypto-exchange-trade-reconcile.timer" "$SYSTEMD_ROOT/crypto-exchange-trade-reconcile.timer"
 
 install -d "$MONITORING_ROOT/prometheus/rules"
 install -d "$MONITORING_ROOT/grafana/dashboards"
-install -m 0644 "$ROOT/deploy/monitoring/compose.yaml" "$MONITORING_ROOT/compose.yaml"
+install -d "$MONITORING_ROOT/grafana/provisioning/datasources" "$MONITORING_ROOT/grafana/provisioning/dashboards"
 install -m 0644 "$ROOT/deploy/monitoring/prometheus/prometheus.yml" "$MONITORING_ROOT/prometheus/prometheus.yml"
 install -m 0644 "$ROOT/deploy/monitoring/prometheus/rules/crypto-exchange.yml" "$MONITORING_ROOT/prometheus/rules/crypto-exchange.yml"
 install -m 0644 "$ROOT/deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json" "$MONITORING_ROOT/grafana/dashboards/crypto-exchange-soak.json"
+install -m 0644 "$ROOT/deploy/monitoring/grafana/grafana.ini" /etc/grafana/grafana.ini
+install -m 0644 "$ROOT/deploy/monitoring/grafana/provisioning/datasources/prometheus.yml" "$MONITORING_ROOT/grafana/provisioning/datasources/prometheus.yml"
+install -m 0644 "$ROOT/deploy/monitoring/grafana/provisioning/dashboards/crypto-exchange.yml" "$MONITORING_ROOT/grafana/provisioning/dashboards/crypto-exchange.yml"
+
+"$ROOT/deploy/monitoring/install-native.sh"
 
 systemctl daemon-reload
-systemctl enable crypto-exchange.service
+systemctl enable crypto-exchange.service crypto-exchange-itchreplay.service crypto-exchange-itch-observer.service crypto-exchange-replayctl.service
 systemctl disable --now crypto-exchange-soakload.service crypto-exchange-soak-observer.service 2>/dev/null || true
-systemctl enable crypto-exchange-itchreplay.service
-systemctl enable crypto-exchange-itch-observer.service
-systemctl enable crypto-exchange-replayctl.service
+systemctl enable --now crypto-exchange-mysql-backup.timer crypto-exchange-trade-reconcile.timer
 systemctl restart crypto-exchange-replayctl.service
-systemctl restart crypto-exchange-monitoring.service
+systemctl restart crypto-exchange-kafka-exporter.service crypto-exchange-prometheus.service crypto-exchange-grafana.service
 
 echo "installed crypto-exchange observability and soak units"

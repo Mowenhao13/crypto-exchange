@@ -77,10 +77,8 @@ func (p *batchPlanner) reset() {
 	clear(p.overlay)
 	p.pendingRefs = p.pendingRefs[:0]
 	clear(p.pendingRefSet)
-	p.evictAt = 0
 	p.live = len(p.worker.orders)
 	clear(p.marketDelta)
-	clear(p.marketEvictAt)
 	p.commands = p.commands[:0]
 	p.actions = p.actions[:0]
 }

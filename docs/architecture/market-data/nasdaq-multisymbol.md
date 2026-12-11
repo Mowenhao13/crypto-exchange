@@ -34,18 +34,18 @@ to avoid collisions:
 
 ```text
 crypto-exchange-itchmarkets \
-  -source /var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz \
-  -output /var/lib/crypto-exchange/nasdaq-multisymbol-soak/markets.list
+  -source /data/nasdaq/2025-11-28/S112825-v50.txt.gz \
+  -output /data/crypto-exchange-data/nasdaq-multisymbol-soak/markets.list
 ```
 
 Then start the exchange with:
 
 ```text
 EXCHANGE_MARKETS=
-EXCHANGE_MARKETS_FILE=/var/lib/crypto-exchange/nasdaq-multisymbol-soak/markets.list
+EXCHANGE_MARKETS_FILE=/data/crypto-exchange-data/nasdaq-multisymbol-soak/markets.list
 EXCHANGE_ORDER_POOL_CAPACITY=0
 EXCHANGE_SEED_MARKET_ASSETS=false
-EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH=16
+EXCHANGE_SEQUENCER_APPLY_QUEUE_DEPTH=256
 EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE=true
 ```
 
@@ -53,7 +53,7 @@ and replay with:
 
 ```text
 crypto-exchange-itchreplay -all-symbols \
-  -markets-file /var/lib/crypto-exchange/nasdaq-multisymbol-soak/markets.list \
+  -markets-file /data/crypto-exchange-data/nasdaq-multisymbol-soak/markets.list \
   ...
 ```
 

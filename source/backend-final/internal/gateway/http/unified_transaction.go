@@ -125,7 +125,8 @@ func (a *unifiedAccountApplier) Finalize(
 		return nil
 	}
 	cmd := tx.Command
-	mutations := make([]account.Mutation, 0, 2)
+	var mutationBuf [2]account.Mutation
+	mutations := mutationBuf[:0]
 	var settlements []account.TradeSettlement
 	if len(trades) > 0 {
 		var err error

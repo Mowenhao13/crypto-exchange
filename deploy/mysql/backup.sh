@@ -3,7 +3,7 @@ set -euo pipefail
 
 umask 077
 
-backup_dir="${MYSQL_BACKUP_DIR:-/var/backups/crypto-exchange/mysql}"
+backup_dir="${MYSQL_BACKUP_DIR:-/data/crypto-exchange-data/backups/mysql}"
 database="${MYSQL_BACKUP_DATABASE:-crypto_exchange}"
 retention_days="${MYSQL_BACKUP_RETENTION_DAYS:-7}"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"

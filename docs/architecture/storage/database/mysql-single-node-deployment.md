@@ -2,33 +2,33 @@
 
 ## 1. 部署范围
 
-- 部署方式：Ubuntu 24.04 apt 原生安装，systemd 管理，不使用容器。
-- 数据库：MySQL Community Server 8.0.46。
+- 部署方式：Ubuntu 20.04 apt 原生安装，systemd 管理，不使用容器。
+- 数据库：MySQL Community Server 8.0.42。
 - 服务监听：`127.0.0.1:3306`，仅允许本机应用连接。
 - 数据库：`crypto_exchange`，字符集 `utf8mb4`。
 - 应用账号：`crypto_exchange@127.0.0.1`，权限仅限 `crypto_exchange.*`。
-- 应用连接串：保存在 `/etc/crypto-exchange/mysql.env`，文件权限 `0600`，不得提交到 Git。
+- 应用连接串：保存在 `/etc/crypto-exchange/mysql.env`，文件权限 `0640 root:crypto-exchange`，不得提交到 Git。
 
 ## 2. 物理磁盘与日志
 
-参考机器使用 QEMU 虚拟磁盘 `/dev/sda`，系统分区为 `/dev/sda2`，挂载在 `/`。
+参考机器将大容量数据盘 `/dev/sdb2` 持久 bind mount 到 `/data`，系统盘 `/` 只保留程序与系统文件。bind mount 写入 `/etc/fstab`，重启后仍生效。
 
 | 内容 | 路径 | 物理磁盘 |
 | --- | --- | --- |
-| 数据文件 | `/var/lib/mysql/` | `/dev/sda2` |
-| redo log | `/var/lib/mysql/#innodb_redo/` | `/dev/sda2` |
-| binlog | `/var/lib/mysql/binlog.*` | `/dev/sda2` |
-| 错误日志 | `/var/log/mysql/error.log` | `/dev/sda2` |
-| 慢查询日志 | `/var/log/mysql/slow.log` | `/dev/sda2` |
-| 临时文件 | `/tmp/` | `/dev/sda2` |
+| 数据文件 | `/data/crypto-exchange-data/mysql/` | `/dev/sdb2` |
+| redo log | `/data/crypto-exchange-data/mysql/#innodb_redo/` | `/dev/sdb2` |
+| binlog | `/data/crypto-exchange-data/mysql/binlog.*` | `/dev/sdb2` |
+| 错误日志 | `/data/crypto-exchange-data/logs/mysql/error.log` | `/dev/sdb2` |
+| 慢查询日志 | `/data/crypto-exchange-data/logs/mysql/slow.log` | `/dev/sdb2` |
+| 临时文件 | `/tmp/` | `/dev/sdb2` |
 
-单机备份也位于 `/dev/sda2`，因此只能防止逻辑误删，不能防止整块磁盘损坏。生产环境必须把全量备份和 binlog 复制到另一台机器或对象存储。
+单机备份也位于 `/dev/sdb2`，因此只能防止逻辑误删，不能防止整块磁盘损坏。生产环境必须把全量备份和 binlog 复制到另一台机器或对象存储。
 
 ## 3. 内核与 MySQL 配置
 
 仓库内提供可复现配置：
 
-- `deploy/mysql/99-crypto-exchange.cnf`
+- `deploy/mysql/zz-crypto-exchange.cnf`
 - `deploy/sysctl/99-crypto-exchange-db.conf`
 
 关键策略：
@@ -46,8 +46,8 @@
 安装系统配置：
 
 ```sh
-sudo install -m 0644 deploy/mysql/99-crypto-exchange.cnf \
-  /etc/mysql/mysql.conf.d/99-crypto-exchange.cnf
+sudo install -m 0644 deploy/mysql/zz-crypto-exchange.cnf \
+  /etc/mysql/mysql.conf.d/zz-crypto-exchange.cnf
 sudo install -m 0644 deploy/sysctl/99-crypto-exchange-db.conf \
   /etc/sysctl.d/99-crypto-exchange-db.conf
 sudo sysctl --system
@@ -87,8 +87,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
 连接串写入仅当前用户可读的环境文件：
 
 ```sh
-sudo install -d -m 0750 -o "$USER" -g "$USER" /etc/crypto-exchange
-sudo install -m 0600 -o "$USER" -g "$USER" /dev/null \
+sudo install -d -m 0750 -o root -g crypto-exchange /etc/crypto-exchange
+sudo install -m 0640 -o root -g crypto-exchange /dev/null \
   /etc/crypto-exchange/mysql.env
 ```
 
@@ -204,7 +204,7 @@ sudo systemctl enable --now crypto-exchange-mysql-backup.timer
 
 ```sh
 sudo systemctl start crypto-exchange-mysql-backup.service
-sudo ls -lh /var/backups/crypto-exchange/mysql/
+sudo ls -lh /data/crypto-exchange-data/backups/mysql/
 sudo systemctl status crypto-exchange-mysql-backup.service
 ```
 

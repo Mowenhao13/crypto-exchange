@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-STATE_ROOT="${REPLAY_STATE_ROOT:-/var/lib/crypto-exchange/nasdaq-multisymbol-soak}"
+STATE_ROOT="${REPLAY_STATE_ROOT:-/data/crypto-exchange-data/nasdaq-multisymbol-soak}"
 EXCHANGE_UNIT="crypto-exchange.service"
 REPLAY_UNIT="crypto-exchange-itchreplay.service"
 OBSERVER_UNIT="crypto-exchange-itch-observer.service"

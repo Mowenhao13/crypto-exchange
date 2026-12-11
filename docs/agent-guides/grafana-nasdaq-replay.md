@@ -20,15 +20,16 @@ docs/architecture/storage/unified-wal-merge-and-lowrate-p99-diagnosis.md
 
 | 项目 | 值 |
 | --- | --- |
-| NASDAQ state root | `/var/lib/crypto-exchange/nasdaq-multisymbol-soak` |
-| ITCH source | `/var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz` |
-| Market list | `/var/lib/crypto-exchange/nasdaq-multisymbol-soak/markets.list` |
+| NASDAQ state root | `/data/crypto-exchange-data/nasdaq-multisymbol-soak` |
+| ITCH source | `/data/nasdaq/2025-11-28/S112825-v50.txt.gz` |
+| Market list | `/data/crypto-exchange-data/nasdaq-multisymbol-soak/markets.list` |
 | Exchange metrics | `http://127.0.0.1:39090/metrics` |
 | Replay metrics | `http://127.0.0.1:39091/metrics` |
-| Replay control | `http://halllo-max-studio.tailb3fb0f.ts.net:39092/` |
+| Replay control | `http://mowenhao.tailb3fb0f.ts.net:39092/` |
 | Prometheus | `http://127.0.0.1:9090` |
-| Grafana | `http://127.0.0.1:3001` |
-| Dashboard | `http://127.0.0.1:3001/d/crypto-exchange-soak` |
+| Grafana | `http://mowenhao.tailb3fb0f.ts.net:3001` |
+| Grafana bind address | `100.110.246.22:3001` (Tailscale only) |
+| Dashboard | `http://mowenhao.tailb3fb0f.ts.net:3001/d/crypto-exchange-soak` |
 | Dashboard UID | `crypto-exchange-soak` |
 | Dashboard source | `deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json` |
 
@@ -39,27 +40,31 @@ Grafana 使用现有管理员账号登录。不要将密码写入仓库或本文
 只启动或检查监控栈时，不需要重启 Exchange 或 replay。
 
 ```bash
-sudo systemctl start crypto-exchange-monitoring.service
-systemctl is-active crypto-exchange-monitoring.service
+sudo systemctl start \
+  crypto-exchange-kafka-exporter.service \
+  crypto-exchange-prometheus.service \
+  crypto-exchange-grafana.service
+systemctl is-active \
+  crypto-exchange-kafka-exporter.service \
+  crypto-exchange-prometheus.service \
+  crypto-exchange-grafana.service
 
-curl -fsS http://127.0.0.1:3001/api/health | jq
+curl -fsS http://mowenhao.tailb3fb0f.ts.net:3001/api/health | jq
 curl -fsS http://127.0.0.1:9090/-/ready
 ```
 
-检查容器：
+检查端口：
 
 ```bash
-sudo docker ps \
-  --filter name=crypto-exchange-prometheus \
-  --filter name=crypto-exchange-grafana \
-  --filter name=crypto-exchange-kafka-exporter
+ss -ltnp | grep -E ':(3001|9090|9308)\b'
 ```
 
-监控编排文件：
+监控配置来源：
 
 ```text
-deploy/monitoring/compose.yaml
-/opt/crypto-exchange/monitoring/compose.yaml
+deploy/monitoring/compose.yaml              # 可选 Docker 参考，不作为本机部署方式
+deploy/monitoring/install-native.sh          # 本机原生安装器
+/opt/crypto-exchange/monitoring/             # 已安装配置和 dashboard
 ```
 
 如需完整重新安装监控、二进制和 systemd unit：
@@ -76,10 +81,11 @@ other soak binaries，并更新 `/etc/crypto-exchange/soak.env`。
 直接打开：
 
 ```text
-http://127.0.0.1:3001/d/crypto-exchange-soak
+http://mowenhao.tailb3fb0f.ts.net:3001/d/crypto-exchange-soak
 ```
 
-默认首页是 Kafka dashboard，因此应使用上面的 direct URL，而不是只打开 Grafana 根地址。
+Grafana 只监听 Tailscale 地址，Mac 可直接通过该 MagicDNS 名称访问。管理员密码
+保存在 `/etc/crypto-exchange/grafana.env`，请使用 `sudo` 读取，不要写入仓库。
 
 检查 Prometheus 是否成功抓取 Exchange、replay 和 replayctl：
 
@@ -131,7 +137,9 @@ systemctl is-active \
   crypto-exchange.service \
   crypto-exchange-itchreplay.service \
   crypto-exchange-itch-observer.service \
-  crypto-exchange-monitoring.service
+  crypto-exchange-kafka-exporter.service \
+  crypto-exchange-prometheus.service \
+  crypto-exchange-grafana.service
 ```
 
 ## Run Replay From Grafana
@@ -147,7 +155,7 @@ Stop Replay
 控制服务：
 
 ```text
-http://halllo-max-studio.tailb3fb0f.ts.net:39092/
+http://mowenhao.tailb3fb0f.ts.net:39092/
 systemd: crypto-exchange-replayctl.service
 source: cmd/replayctl
 ```
@@ -170,7 +178,7 @@ source: cmd/replayctl
 不要硬编码时间戳，通过 `current` symlink 获取当前 run：
 
 ```bash
-run=$(sudo readlink -f /var/lib/crypto-exchange/nasdaq-multisymbol-soak/current)
+run=$(sudo readlink -f /data/crypto-exchange-data/nasdaq-multisymbol-soak/current)
 echo "$run"
 ```
 
@@ -189,7 +197,7 @@ $run/profiles/
 实时查看：
 
 ```bash
-run=$(sudo readlink -f /var/lib/crypto-exchange/nasdaq-multisymbol-soak/current)
+run=$(sudo readlink -f /data/crypto-exchange-data/nasdaq-multisymbol-soak/current)
 sudo tail -f "$run/status.jsonl"
 sudo tail -f "$run/itch-replay.log"
 ```
@@ -197,7 +205,7 @@ sudo tail -f "$run/itch-replay.log"
 只查看最新状态：
 
 ```bash
-run=$(sudo readlink -f /var/lib/crypto-exchange/nasdaq-multisymbol-soak/current)
+run=$(sudo readlink -f /data/crypto-exchange-data/nasdaq-multisymbol-soak/current)
 sudo tail -1 "$run/status.jsonl" | jq
 ```
 
@@ -216,7 +224,7 @@ sudo systemctl stop crypto-exchange-itchreplay.service
 sudo systemctl stop crypto-exchange.service
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-state=/var/lib/crypto-exchange/nasdaq-multisymbol-soak
+state=/data/crypto-exchange-data/nasdaq-multisymbol-soak
 
 old_run=$(sudo readlink -f "$state/current")
 printf '%s\n' "$old_run" |
@@ -249,16 +257,19 @@ deploy/systemd/crypto-exchange-itchreplay.service
 -duration 8h
 -speed 100000
 -loop=false
--prepartition-dir /var/lib/crypto-exchange/nasdaq-multisymbol-soak/prepartitioned
--partition-plan /var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
+-state-root /data/crypto-exchange-data/nasdaq-multisymbol-soak
+-prepartition-dir /data/crypto-exchange-data/nasdaq-multisymbol-soak/prepartitioned
+-partition-plan /data/crypto-exchange-data/nasdaq-multisymbol-soak/partition-plan.json
 -pin-cpus
 -queue-depth 262144
--batch-size 2048
--max-batch-commands 1024
--batch-delay 5ms
+-batch-size ${REPLAY_BATCH_SIZE}
+-max-batch-commands ${REPLAY_MAX_BATCH_COMMANDS}
+-batch-delay 10ms
 -max-inflight-commands 4096
 -adaptive-rate
--initial-rate 100000
+-initial-rate ${REPLAY_RATE}
+-min-rate ${REPLAY_RATE}
+-max-rate ${REPLAY_RATE}
 -max-outstanding 65536
 -max-outstanding-per-worker 65536
 -max-outstanding-per-market 32768
@@ -278,7 +289,7 @@ Exchange 统一使用分片完整持久化，不再支持 lightweight 分支：
 
 ```text
 EXCHANGE_PERSISTENCE_SHARDS=32
-EXCHANGE_PARTITION_PLAN=/var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
+EXCHANGE_PARTITION_PLAN=/data/crypto-exchange-data/nasdaq-multisymbol-soak/partition-plan.json
 EXCHANGE_ACCOUNT_BALANCE_PROJECTION_INTERVAL=250ms
 EXCHANGE_OUTBOX_WRITE_BATCH_SIZE=1024
 EXCHANGE_PRIVATE_DATA_ENABLED=false
@@ -293,22 +304,22 @@ MySQL，Kafka Dispatcher 继续按 shard 独立 cursor 推进。
 分区计划由安装脚本生成：
 
 ```text
-/var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json
+/data/crypto-exchange-data/nasdaq-multisymbol-soak/partition-plan.json
 ```
 
 预分区 replay 文件由安装脚本生成：
 
 ```text
-/var/lib/crypto-exchange/nasdaq-multisymbol-soak/prepartitioned
+/data/crypto-exchange-data/nasdaq-multisymbol-soak/prepartitioned
 ```
 
 手工生成：
 
 ```bash
 sudo -u crypto-exchange /usr/local/bin/crypto-exchange-itchsplit \
-  -source /var/lib/crypto-exchange/market-data/nasdaq/itch/2025-11-28/S112825-v50.txt.gz \
-  -partition-plan /var/lib/crypto-exchange/nasdaq-multisymbol-soak/partition-plan.json \
-  -output /var/lib/crypto-exchange/nasdaq-multisymbol-soak/prepartitioned
+  -source /data/nasdaq/2025-11-28/S112825-v50.txt.gz \
+  -partition-plan /data/crypto-exchange-data/nasdaq-multisymbol-soak/partition-plan.json \
+  -output /data/crypto-exchange-data/nasdaq-multisymbol-soak/prepartitioned
 ```
 
 预分区 manifest 的 `partition_messages` 总和必须等于完整 ITCH 消息数。
@@ -329,6 +340,36 @@ docs/architecture/market-data/replay-partitioning.md
 
 ```text
 /etc/crypto-exchange/soak.env
+/etc/crypto-exchange/replay-rate.env
+```
+
+固定速率回放：
+
+```bash
+sudo env \
+  RATES="15000 30000 60000 100000" \
+  WARMUP_SECONDS=90 \
+  STAGE_SECONDS=180 \
+  BATCH_SIZE=128 \
+  MAX_BATCH_COMMANDS=64 \
+  /usr/local/libexec/crypto-exchange-rate-sweep
+```
+
+高速 batch profile：
+
+```bash
+sudo env \
+  RATES="60000 100000 150000" \
+  BATCH_SIZE=512 \
+  MAX_BATCH_COMMANDS=512 \
+  /usr/local/libexec/crypto-exchange-rate-sweep
+```
+
+结果与瓶颈分析：
+
+```text
+docs/deployment/native-nasdaq-deployment.md
+docs/testing/2026-12-11-native-nasdaq-deploy/rate-sweep-analysis.md
 ```
 
 查看生效参数：
@@ -389,9 +430,9 @@ sudo install -m 0644 \
   deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json \
   /opt/crypto-exchange/monitoring/grafana/dashboards/crypto-exchange-soak.json
 
-sudo docker restart crypto-exchange-grafana
+sudo systemctl restart crypto-exchange-grafana
 
-curl -fsS http://127.0.0.1:3001/api/health
+curl -fsS http://mowenhao.tailb3fb0f.ts.net:3001/api/health
 ```
 
 确认部署文件和仓库文件一致：
@@ -486,7 +527,9 @@ max(rate(
 systemctl is-active \
   crypto-exchange.service \
   crypto-exchange-itchreplay.service \
-  crypto-exchange-monitoring.service
+  crypto-exchange-kafka-exporter.service \
+  crypto-exchange-prometheus.service \
+  crypto-exchange-grafana.service
 
 curl -fsS http://127.0.0.1:39090/readyz
 curl -fsS http://127.0.0.1:39091/readyz

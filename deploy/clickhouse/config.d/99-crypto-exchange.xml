@@ -4,6 +4,20 @@
   Install at /etc/clickhouse-server/config.d/99-crypto-exchange.xml.
 -->
 <clickhouse>
+    <path>/data/crypto-exchange-data/clickhouse/</path>
+    <tmp_path>/data/crypto-exchange-data/clickhouse/tmp/</tmp_path>
+    <user_files_path>/data/crypto-exchange-data/clickhouse/user_files/</user_files_path>
+    <format_schema_path>/data/crypto-exchange-data/clickhouse/format_schemas/</format_schema_path>
+    <access_control_path>/data/crypto-exchange-data/clickhouse/access/</access_control_path>
+
+    <logger>
+        <level>information</level>
+        <log>/data/crypto-exchange-data/logs/clickhouse/clickhouse-server.log</log>
+        <errorlog>/data/crypto-exchange-data/logs/clickhouse/clickhouse-server.err.log</errorlog>
+        <size>256M</size>
+        <count>4</count>
+    </logger>
+
     <listen_host>127.0.0.1</listen_host>
     <listen_host>::1</listen_host>
 

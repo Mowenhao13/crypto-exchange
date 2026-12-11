@@ -2,7 +2,7 @@
 
 ## 1. 部署范围
 
-- 部署方式：Ubuntu 24.04 apt 原生安装，systemd 管理，不使用容器。
+- 部署方式：Ubuntu 20.04 原生 `.deb` 安装，systemd 管理，不使用容器。
 - 节点角色：单机、无副本，用于课程项目和后续 staging 压测。
 - 服务监听：`127.0.0.1:8123`（HTTP）和 `127.0.0.1:9000`（native TCP）。
 - 数据库：`crypto_exchange`。
@@ -17,9 +17,9 @@
 | 主配置 | `/etc/clickhouse-server/config.xml` |
 | 项目服务配置 | `/etc/clickhouse-server/config.d/99-crypto-exchange.xml` |
 | 应用用户配置 | `/etc/clickhouse-server/users.d/99-crypto-exchange.xml` |
-| 数据目录 | `/var/lib/clickhouse/` |
-| 服务和查询日志 | `/var/log/clickhouse-server/clickhouse-server.log` |
-| 错误日志 | `/var/log/clickhouse-server/clickhouse-server.err.log` |
+| 数据目录 | `/data/crypto-exchange-data/clickhouse/` |
+| 服务和查询日志 | `/data/crypto-exchange-data/logs/clickhouse/clickhouse-server.log` |
+| 错误日志 | `/data/crypto-exchange-data/logs/clickhouse/clickhouse-server.err.log` |
 | PID 文件 | `/var/run/clickhouse-server/clickhouse-server.pid` |
 | 应用环境文件 | `/etc/crypto-exchange/clickhouse.env` |
 | systemd 服务 | `/usr/lib/systemd/system/clickhouse-server.service` |
@@ -94,8 +94,8 @@ printf '%s\n' "$CLICKHOUSE_PASSWORD"
 创建仅当前用户可读的环境文件：
 
 ```sh
-sudo install -d -m 0750 -o "$USER" -g "$USER" /etc/crypto-exchange
-sudo install -m 0600 -o "$USER" -g "$USER" /dev/null \
+sudo install -d -m 0750 -o root -g crypto-exchange /etc/crypto-exchange
+sudo install -m 0640 -o root -g crypto-exchange /dev/null \
   /etc/crypto-exchange/clickhouse.env
 ```
 
@@ -111,7 +111,7 @@ CLICKHOUSE_PASSWORD='<random-password>'
 ```
 
 渲染用户配置。密码只以 SHA-256 摘要写入 ClickHouse 配置，明文只保存在本地
-`0600` 环境文件：
+`0640 root:crypto-exchange` 环境文件：
 
 ```sh
 set -a
@@ -231,8 +231,8 @@ sudo systemctl show clickhouse-server \
   -p MemoryPeak \
   -p CPUUsageNSec
 
-sudo tail -n 100 /var/log/clickhouse-server/clickhouse-server.err.log
-sudo tail -n 100 /var/log/clickhouse-server/clickhouse-server.log
+sudo tail -n 100 /data/crypto-exchange-data/logs/clickhouse/clickhouse-server.err.log
+sudo tail -n 100 /data/crypto-exchange-data/logs/clickhouse/clickhouse-server.log
 ```
 
 检查后台合并和 part 数量：

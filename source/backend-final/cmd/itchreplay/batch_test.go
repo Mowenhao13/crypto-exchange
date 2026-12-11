@@ -350,3 +350,34 @@ func TestCompactLiveRefsDropsDeadReferences(t *testing.T) {
 		t.Fatalf("liveRefs=%d want=0", len(worker.liveRefs))
 	}
 }
+
+func TestBatchPlannerPreservesEvictionCursorsAcrossReset(t *testing.T) {
+	worker, err := newReplayWorker(0, config{
+		markets:                 []string{"AAPL-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 1,
+		queueDepth:              16,
+		batchSize:               16,
+		maxBatchCommands:        128,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          8,
+		maxOutstandingPerWorker: 8,
+		maxOutstandingPerMarket: 8,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}, newRunState(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planner := newBatchPlanner(worker)
+	planner.evictAt = 7
+	planner.marketEvictAt["AAPL-USDT"] = 3
+	planner.reset()
+	if planner.evictAt != 7 {
+		t.Fatalf("global eviction cursor=%d want=7", planner.evictAt)
+	}
+	if got := planner.marketEvictAt["AAPL-USDT"]; got != 3 {
+		t.Fatalf("market eviction cursor=%d want=3", got)
+	}
+}
