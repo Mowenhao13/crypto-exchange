@@ -226,3 +226,9 @@ commands/s**.
 The remaining 450K+ work is in the parallel side of the pipeline rather than the
 ordered account stage: market-data aggregation, event-router fanout, large
 ring-buffer value copies, and the remaining batch-ingest decode/slice overhead.
+
+The follow-up ingest buffer/result reuse change (`7d8b290`) passed the full
+non-race suite plus targeted ingest/gateway race tests. Its full-stack rerun was
+not used for a throughput claim because ClickHouse/Kafka consumer lag caused
+outbox backpressure during that window; the 400K-435K planning range above is
+from the clean A/B runs.
