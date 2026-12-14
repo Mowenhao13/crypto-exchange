@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
+	cpK8s "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/k8s"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
@@ -21,9 +21,9 @@ func main() {
 	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	httpAddr := envOrDefault("PRIVATEDATA_HTTP_ADDR", "127.0.0.1:13004")
-	metricsAddr := envOrDefault("PRIVATEDATA_METRICS_ADDR", "127.0.0.1:39195")
-	instanceID := envOrDefault("INSTANCE_ID", "privatedata-1")
+	httpAddr := envOrDefault("PRIVATEDATA_HTTP_ADDR", "0.0.0.0:13004")
+	metricsAddr := envOrDefault("PRIVATEDATA_METRICS_ADDR", "0.0.0.0:39195")
+	configPath := strings.TrimSpace(os.Getenv("EXCHANGE_CONFIG_PATH"))
 
 	telemetry, err := observability.Setup(appCtx, observability.Config{
 		ServiceName:    "crypto-exchange-privatedata",
@@ -40,33 +40,13 @@ func main() {
 		_ = telemetry.Shutdown(ctx)
 	}()
 
-	cli, err := cpEtcd.NewClient(cpEtcd.ConfigFromEnv())
-	if err != nil {
-		log.Fatalf("connect etcd control plane: %v", err)
+	cfgStore := cpK8s.NewConfigStore(nil)
+	if configPath != "" {
+		if err := cfgStore.StartFileWatcher(appCtx, configPath, time.Second); err != nil {
+			log.Fatalf("start config file watcher: %v", err)
+		}
+		defer cfgStore.Close()
 	}
-	defer cli.Close()
-
-	routeCache := cpEtcd.NewRouteCache(cli)
-	if err := routeCache.Start(appCtx); err != nil {
-		log.Fatalf("start route cache: %v", err)
-	}
-	defer routeCache.Close()
-
-	reg := cpEtcd.NewServiceRegistry(cli)
-	lease, err := reg.Register(appCtx, cpEtcd.ServiceInfo{
-		Role:       "privatedata",
-		InstanceID: instanceID,
-		Endpoint:   httpAddr,
-		Version:    os.Getenv("BUILD_VERSION"),
-	}, 10)
-	if err != nil {
-		log.Fatalf("register privatedata in etcd: %v", err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = lease.Deregister(ctx)
-	}()
 
 	telemetry.SetChecks(func() error { return nil }, func() error { return nil })
 
@@ -74,7 +54,7 @@ func main() {
 	e.GET("/livez", func(c echo.Context) error { return c.String(http.StatusOK, "ok\n") })
 	e.GET("/readyz", func(c echo.Context) error { return c.String(http.StatusOK, "ready\n") })
 	e.GET("/shards", func(c echo.Context) error {
-		return c.JSON(http.StatusOK, routeCache.Snapshot().Shards)
+		return c.JSON(http.StatusOK, cfgStore.Snapshot().Shards)
 	})
 
 	srv := &http.Server{

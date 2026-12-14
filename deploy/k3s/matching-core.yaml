@@ -1,0 +1,206 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: matching-hs
+  namespace: crypto-exchange
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: matching-core
+  ports:
+    - name: rpc
+      port: 41001
+      targetPort: 41001
+    - name: repl
+      port: 42001
+      targetPort: 42001
+    - name: metrics
+      port: 39191
+      targetPort: 39191
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: matching-s0
+  namespace: crypto-exchange
+spec:
+  serviceName: matching-hs
+  replicas: 2
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels:
+      app: matching-core
+      shard: shard-0
+  template:
+    metadata:
+      labels:
+        app: matching-core
+        shard: shard-0
+    spec:
+      serviceAccountName: exchange-controlplane
+      terminationGracePeriodSeconds: 30
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: ["gpu3", "halllo-max-studio"]
+      containers:
+        - name: matching-core
+          image: crypto-exchange/matching-core:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MATCHING_SHARD_ID
+              value: "shard-0"
+            - name: MATCHING_SYMBOLS
+              value: "BTC-USDT"
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: K8S_LEASE_NAME
+              value: "matching-shard-0-leader"
+            - name: EXCHANGE_CONFIG_PATH
+              value: "/etc/exchange/config/config.json"
+            - name: MATCHING_WAL_DIR
+              value: "/var/lib/exchange/wal"
+          ports:
+            - containerPort: 41001
+              name: rpc
+            - containerPort: 42001
+              name: repl
+            - containerPort: 39191
+              name: metrics
+          resources:
+            requests:
+              cpu: "4"
+              memory: "8Gi"
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 39191
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 39191
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          volumeMounts:
+            - name: wal-data
+              mountPath: /var/lib/exchange/wal
+            - name: cp-config
+              mountPath: /etc/exchange/config
+              readOnly: true
+      volumes:
+        - name: cp-config
+          configMap:
+            name: exchange-control-plane
+  volumeClaimTemplates:
+    - metadata:
+        name: wal-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 50Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: matching-s1
+  namespace: crypto-exchange
+spec:
+  serviceName: matching-hs
+  replicas: 2
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels:
+      app: matching-core
+      shard: shard-1
+  template:
+    metadata:
+      labels:
+        app: matching-core
+        shard: shard-1
+    spec:
+      serviceAccountName: exchange-controlplane
+      terminationGracePeriodSeconds: 30
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: ["gpu3", "halllo-max-studio"]
+      containers:
+        - name: matching-core
+          image: crypto-exchange/matching-core:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MATCHING_SHARD_ID
+              value: "shard-1"
+            - name: MATCHING_SYMBOLS
+              value: "ETH-USDT"
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: K8S_LEASE_NAME
+              value: "matching-shard-1-leader"
+            - name: EXCHANGE_CONFIG_PATH
+              value: "/etc/exchange/config/config.json"
+            - name: MATCHING_WAL_DIR
+              value: "/var/lib/exchange/wal"
+          ports:
+            - containerPort: 41001
+              name: rpc
+            - containerPort: 42001
+              name: repl
+            - containerPort: 39191
+              name: metrics
+          resources:
+            requests:
+              cpu: "4"
+              memory: "8Gi"
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+          volumeMounts:
+            - name: wal-data
+              mountPath: /var/lib/exchange/wal
+            - name: cp-config
+              mountPath: /etc/exchange/config
+              readOnly: true
+      volumes:
+        - name: cp-config
+          configMap:
+            name: exchange-control-plane
+  volumeClaimTemplates:
+    - metadata:
+        name: wal-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 50Gi

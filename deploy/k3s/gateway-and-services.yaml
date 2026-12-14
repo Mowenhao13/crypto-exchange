@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: crypto-exchange
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      serviceAccountName: exchange-controlplane
+      containers:
+        - name: gateway
+          image: crypto-exchange/gateway:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: EXCHANGE_CONFIG_PATH
+              value: "/etc/exchange/config/config.json"
+          ports:
+            - containerPort: 13002
+              name: http
+            - containerPort: 39190
+              name: metrics
+          volumeMounts:
+            - name: cp-config
+              mountPath: /etc/exchange/config
+              readOnly: true
+      volumes:
+        - name: cp-config
+          configMap:
+            name: exchange-control-plane
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: crypto-exchange
+spec:
+  selector:
+    app: gateway
+  ports:
+    - name: http
+      port: 13002
+      targetPort: 13002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: marketdata
+  namespace: crypto-exchange
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: marketdata
+  template:
+    metadata:
+      labels:
+        app: marketdata
+    spec:
+      containers:
+        - name: marketdata
+          image: crypto-exchange/marketdata:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: EXCHANGE_CONFIG_PATH
+              value: "/etc/exchange/config/config.json"
+          ports:
+            - containerPort: 13003
+              name: http
+          volumeMounts:
+            - name: cp-config
+              mountPath: /etc/exchange/config
+              readOnly: true
+      volumes:
+        - name: cp-config
+          configMap:
+            name: exchange-control-plane
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: privatedata
+  namespace: crypto-exchange
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: privatedata
+  template:
+    metadata:
+      labels:
+        app: privatedata
+    spec:
+      containers:
+        - name: privatedata
+          image: crypto-exchange/privatedata:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: EXCHANGE_CONFIG_PATH
+              value: "/etc/exchange/config/config.json"
+          ports:
+            - containerPort: 13004
+              name: http
+          volumeMounts:
+            - name: cp-config
+              mountPath: /etc/exchange/config
+              readOnly: true
+      volumes:
+        - name: cp-config
+          configMap:
+            name: exchange-control-plane
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trade-consumers
+  namespace: crypto-exchange
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: trade-consumers
+  template:
+    metadata:
+      labels:
+        app: trade-consumers
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: mowenhao
+      containers:
+        - name: trade-consumers
+          image: crypto-exchange/trade-consumers:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 39193
+              name: metrics

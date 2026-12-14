@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -15,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
+	cpK8s "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/k8s"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/matchingrpc"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
@@ -31,12 +30,15 @@ func main() {
 	defer stop()
 
 	shardID := envOrDefault("MATCHING_SHARD_ID", "shard-0")
-	nodeID := envOrDefault("MATCHING_NODE_ID", shardID+"-node-1")
-	rpcAddr := envOrDefault("MATCHING_RPC_ADDR", "127.0.0.1:41001")
-	replAddr := envOrDefault("MATCHING_REPL_ADDR", "127.0.0.1:42001")
-	metricsAddr := envOrDefault("MATCHING_METRICS_ADDR", "127.0.0.1:39191")
-	walDir := envOrDefault("MATCHING_WAL_DIR", filepath.Join("data", "matching-core", shardID, nodeID, "wal"))
+	podName := envOrDefault("K8S_POD_NAME", envOrDefault("MATCHING_NODE_ID", "matching-s0-0"))
+	namespace := envOrDefault("K8S_NAMESPACE", "crypto-exchange")
+	leaseName := envOrDefault("K8S_LEASE_NAME", "matching-"+shardID+"-leader")
+	rpcAddr := envOrDefault("MATCHING_RPC_ADDR", "0.0.0.0:41001")
+	replAddr := envOrDefault("MATCHING_REPL_ADDR", "0.0.0.0:42001")
+	metricsAddr := envOrDefault("MATCHING_METRICS_ADDR", "0.0.0.0:39191")
+	walDir := envOrDefault("MATCHING_WAL_DIR", filepath.Join("data", "matching-core", shardID, podName, "wal"))
 	symbols := parseCSV(envOrDefault("MATCHING_SYMBOLS", "BTC-USDT,ETH-USDT"))
+	configPath := strings.TrimSpace(os.Getenv("EXCHANGE_CONFIG_PATH"))
 
 	telemetry, err := observability.Setup(appCtx, observability.Config{
 		ServiceName:    "crypto-exchange-matching-core",
@@ -78,7 +80,14 @@ func main() {
 		log.Fatalf("create order id sequencer: %v", err)
 	}
 
-	var routeCache *cpEtcd.RouteCache
+	cfgStore := cpK8s.NewConfigStore(nil)
+	if configPath != "" {
+		if err := cfgStore.StartFileWatcher(appCtx, configPath, time.Second); err != nil {
+			log.Fatalf("start config file watcher (%s): %v", configPath, err)
+		}
+		defer cfgStore.Close()
+	}
+
 	var ready atomic.Bool
 	var idemMu sync.Mutex
 	idemCache := make(map[string]matchingrpc.Response)
@@ -97,14 +106,12 @@ func main() {
 
 	var rpcServer *matchingrpc.Server
 	rpcServer = matchingrpc.NewServer(4096, func(ctx context.Context, req matchingrpc.Request) matchingrpc.Response {
-		if routeCache != nil {
-			mode := routeCache.TradingMode()
-			if mode == cpEtcd.TradingModeHalted {
-				return matchingrpc.Response{Status: matchingrpc.StatusRejected, Error: "trading halted by control plane"}
-			}
-			if mode == cpEtcd.TradingModeCancelOnly && req.Type != matchingrpc.CmdCancelOrder {
-				return matchingrpc.Response{Status: matchingrpc.StatusRejected, Error: "cancel-only mode active"}
-			}
+		mode := cfgStore.TradingMode()
+		if mode == cpK8s.TradingModeHalted {
+			return matchingrpc.Response{Status: matchingrpc.StatusRejected, Error: "trading halted by control plane"}
+		}
+		if mode == cpK8s.TradingModeCancelOnly && req.Type != matchingrpc.CmdCancelOrder {
+			return matchingrpc.Response{Status: matchingrpc.StatusRejected, Error: "cancel-only mode active"}
 		}
 
 		if req.ClientOrderID != "" {
@@ -228,116 +235,96 @@ func main() {
 		},
 	)
 
-	if strings.EqualFold(os.Getenv("ETCD_DISABLED"), "true") {
+	if strings.EqualFold(os.Getenv("K8S_DISABLED"), "true") {
 		rpcServer.SetLeadership(true, 1)
 		ready.Store(true)
-		logrus.WithFields(logrus.Fields{"shard": shardID, "rpc": rpcAddr}).Info("matching-core running standalone (etcd disabled)")
+		logrus.WithFields(logrus.Fields{"shard": shardID, "pod": podName, "rpc": rpcAddr}).Info("matching-core running standalone (K8S_DISABLED=true)")
 		<-appCtx.Done()
 		return
 	}
 
-	cli, err := cpEtcd.NewClient(cpEtcd.ConfigFromEnv())
+	k8sClient, err := cpK8s.NewClientFromEnv()
 	if err != nil {
-		log.Fatalf("connect etcd control plane: %v", err)
+		log.Fatalf("initialize k8s client: %v", err)
 	}
-	defer cli.Close()
 
-	routeCache = cpEtcd.NewRouteCache(cli)
-	if err := routeCache.Start(appCtx); err != nil {
-		log.Fatalf("start route cache: %v", err)
-	}
-	defer routeCache.Close()
+	var standbyCancelMu sync.Mutex
+	var standbyCancel context.CancelFunc
 
-	// Publish static symbol -> shard metadata (idempotent control-plane metadata).
-	for _, sym := range symbols {
-		metaBytes, _ := json.Marshal(cpEtcd.MarketMeta{
-			Symbol:  sym,
-			ShardID: shardID,
-			Status:  "ACTIVE",
-		})
-		if _, err := cli.Raw().Put(appCtx, cpEtcd.MarketMetaKey(sym), string(metaBytes)); err != nil {
-			log.Fatalf("publish market meta %s: %v", sym, err)
+	startStandby := func() {
+		standbyCancelMu.Lock()
+		defer standbyCancelMu.Unlock()
+		if standbyCancel != nil {
+			return
 		}
+		sCtx, cancel := context.WithCancel(appCtx)
+		standbyCancel = cancel
+		go func() {
+			applier := replication.NewEpochApplier(func(rec replication.Record) error {
+				_, err := seq.Submit(sCtx, command.Command{
+					Kind:    rec.Kind,
+					Market:  rec.Symbol,
+					OrderID: engine.OrderID(rec.OrderID),
+					UserID:  rec.UserID,
+					Bid:     rec.Bid,
+					Size:    engine.QtyLots(rec.QtyLots),
+					Price:   engine.PriceTicks(rec.PriceTicks),
+				})
+				return err
+			})
+			for sCtx.Err() == nil {
+				sc, ok := cfgStore.LookupShard(shardID)
+				if ok {
+					holder, _, err := cpK8s.LookupLeaseHolder(sCtx, k8sClient, namespace, leaseName)
+					if err == nil && holder != "" && holder != podName {
+						if replEndpoint := sc.PodReplEndpoint(holder); replEndpoint != "" {
+							_ = replication.Follow(sCtx, replEndpoint, applier)
+						}
+					}
+				}
+				select {
+				case <-sCtx.Done():
+					return
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+		}()
 	}
 
-	reg := cpEtcd.NewServiceRegistry(cli)
-	svcLease, err := reg.Register(appCtx, cpEtcd.ServiceInfo{
-		Role:       "matching",
-		InstanceID: nodeID,
-		Endpoint:   rpcAddr,
-		Metadata:   map[string]string{"shard_id": shardID},
-	}, 10)
-	if err != nil {
-		log.Fatalf("register matching service: %v", err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = svcLease.Deregister(ctx)
-	}()
-
-	standbyCtx, stopStandby := context.WithCancel(appCtx)
-	standbyDone := make(chan struct{})
-	go func() {
-		defer close(standbyDone)
-		applier := replication.NewEpochApplier(func(rec replication.Record) error {
-			cmd := command.Command{
-				Kind:    rec.Kind,
-				Market:  rec.Symbol,
-				OrderID: engine.OrderID(rec.OrderID),
-				UserID:  rec.UserID,
-				Bid:     rec.Bid,
-				Size:    engine.QtyLots(rec.QtyLots),
-				Price:   engine.PriceTicks(rec.PriceTicks),
-			}
-			_, err := seq.Submit(standbyCtx, cmd)
-			return err
-		})
-		for {
-			if standbyCtx.Err() != nil {
-				return
-			}
-			route, ok := routeCache.LookupShard(shardID)
-			if ok && route.ReplEndpoint != "" && route.PrimaryID != nodeID {
-				_ = replication.Follow(standbyCtx, route.ReplEndpoint, applier)
-			}
-			select {
-			case <-standbyCtx.Done():
-				return
-			case <-time.After(150 * time.Millisecond):
-			}
+	stopStandby := func() {
+		standbyCancelMu.Lock()
+		if standbyCancel != nil {
+			standbyCancel()
+			standbyCancel = nil
 		}
-	}()
-
-	elector := cpEtcd.NewShardElector(cli)
-	leadership, err := elector.CampaignWithRepl(appCtx, shardID, nodeID, rpcAddr, replAddr, 10)
-	stopStandby()
-	<-standbyDone
-	if err != nil {
-		log.Fatalf("campaign shard %s: %v", shardID, err)
+		standbyCancelMu.Unlock()
 	}
-	rpcServer.SetLeadership(true, leadership.Epoch())
-	ready.Store(true)
-	logrus.WithFields(logrus.Fields{
-		"shard":   shardID,
-		"node":    nodeID,
-		"epoch":   leadership.Epoch(),
-		"rpc":     rpcAddr,
-		"repl":    replAddr,
-		"symbols": strings.Join(symbols, ","),
-	}).Info("matching-core elected shard primary")
 
-	select {
-	case <-appCtx.Done():
-		rpcServer.SetLeadership(false, leadership.Epoch())
-		ready.Store(false)
-		resignCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = leadership.Resign(resignCtx)
-	case <-leadership.Lost():
+	startStandby()
+
+	err = cpK8s.RunLeaderElection(appCtx, k8sClient, cpK8s.LeaseConfig{
+		Namespace: namespace,
+		LeaseName: leaseName,
+		Identity:  podName,
+	}, func(_ context.Context, epoch uint64) {
+		stopStandby()
+		rpcServer.SetLeadership(true, epoch)
+		ready.Store(true)
+		logrus.WithFields(logrus.Fields{
+			"shard":   shardID,
+			"pod":     podName,
+			"epoch":   epoch,
+			"rpc":     rpcAddr,
+			"repl":    replAddr,
+			"symbols": strings.Join(symbols, ","),
+		}).Info("matching-core elected shard primary via K8s Lease")
+	}, func() {
 		rpcServer.SetLeadership(false, 0)
 		ready.Store(false)
-		logrus.Error("etcd leadership lease lost; stepped down to prevent split-brain")
+		logrus.Warn("K8s Lease leadership lost; stepped down to standby")
+	})
+	if err != nil {
+		log.Fatalf("leader election failed: %v", err)
 	}
 }
 

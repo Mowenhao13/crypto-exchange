@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	clickhousestorage "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse"
@@ -24,7 +23,7 @@ func main() {
 	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	metricsAddr := envOrDefault("TRADE_CONSUMERS_METRICS_ADDR", "127.0.0.1:39193")
+	metricsAddr := envOrDefault("TRADE_CONSUMERS_METRICS_ADDR", "0.0.0.0:39193")
 	telemetry, err := observability.Setup(appCtx, observability.Config{
 		ServiceName:    "crypto-exchange-trade-consumers",
 		ServiceVersion: os.Getenv("BUILD_VERSION"),
@@ -39,32 +38,6 @@ func main() {
 		defer cancel()
 		_ = telemetry.Shutdown(ctx)
 	}()
-
-	var lease *cpEtcd.LeaseHandle
-	if !strings.EqualFold(os.Getenv("ETCD_DISABLED"), "true") {
-		cli, err := cpEtcd.NewClient(cpEtcd.ConfigFromEnv())
-		if err != nil {
-			log.Fatalf("connect etcd control plane: %v", err)
-		}
-		defer cli.Close()
-
-		instanceID := envOrDefault("INSTANCE_ID", "trade-consumers-1")
-		reg := cpEtcd.NewServiceRegistry(cli)
-		lease, err = reg.Register(appCtx, cpEtcd.ServiceInfo{
-			Role:       "consumers",
-			InstanceID: instanceID,
-			Endpoint:   metricsAddr,
-			Version:    os.Getenv("BUILD_VERSION"),
-		}, 10)
-		if err != nil {
-			log.Fatalf("register trade-consumers in etcd: %v", err)
-		}
-		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_ = lease.Deregister(ctx)
-		}()
-	}
 
 	dbCtx, cancel := context.WithTimeout(appCtx, 10*time.Second)
 	db, err := mysqlstorage.OpenFromEnv(dbCtx)

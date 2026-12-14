@@ -120,7 +120,7 @@
   - 只有 `OnStartedLeading` 回调触发后，`matching-core` 才开启 `matchingrpc` 写服务；一旦 `OnStoppedLeading` 触发，立即停止接单并摘流。
 - **结合 `Epoch Fencing` 防脑裂（关键）**：
   - K8s `Lease` 是粗粒度选主（秒级租约，如 `LeaseDuration=10s`、`RenewDeadline=7s`、`RetryPeriod=2s`），**不能**靠它物理阻止卡顿后苏醒的旧主向客户端或备节点发包。
-  - 因此，每次 `OnStartedLeading` 生效时，读取当前 `Lease.spec.leaderTransitions`（单调递增的切主次数 + 1，或叠加当前时间戳高位）作为严格单调递增的 **`Epoch`**，并在数据面 `matchingrpc` 协议头、WAL 复制流与网关请求中强制执行 **Epoch Fencing**。
+  - 因此，每次 `OnStartedLeading` 生效时，读取当前 `Lease.spec.leaseTransitions`（单调递增的切主次数 + 1，或叠加当前时间戳高位）作为严格单调递增的 **`Epoch`**，并在数据面 `matchingrpc` 协议头、WAL 复制流与网关请求中强制执行 **Epoch Fencing**。
 - **网关路由收敛**：`gateway` 无需高频轮询 K8s API；本地缓存已知的 `matching-s0-0` / `matching-s0-1` 域名列表，正常只走直连 TCP；仅在初始化或收到 `NOT_LEADER` / 断连时，向 K8s `Lease`（或对端探测）确认当前 `holderIdentity` 并切换直连域名。
 
 ### 3.4 `ConfigMap` / `Secret` 配置管理与热更新
@@ -177,7 +177,7 @@
 | **CPU 调度与 CFS 限流** | 非整数或普通 `cpu limits` 会触发 CFS quota throttling，引发毫秒级调度毛刺；跨 NUMA 漂移破坏缓存局部性。 | 1. Pod 设为 **Guaranteed QoS**（`requests == limits`，整数核）。<br>2. Kubelet 开启 `CPUManager=static` 与 `TopologyManager=single-numa-node`。<br>3. `gpu3` 上通过节点污点/核预留避开 GPU 计算负载。 |
 | **WAL 磁盘 I/O 抖动** | 远程网络存储卷尾延迟极高，拖垮 `fdatasync`。 | 严禁网络存储挂载 WAL；使用 K3s **Local Path Provisioner / Local PV** 绑定本地直连 NVMe SSD。 |
 | **网络转发开销** | Overlay 网络与 `kube-proxy` iptables 转发增加路径长度。 | 通过 **Headless Service + CoreDNS** 直连 Pod IP；高并发场景可选开启 `hostNetwork: true` + `dnsPolicy: ClusterFirstWithHostNet`。 |
-| **单写者与防脑裂** | `Deployment` 会导致新旧 Pod 并存双写；粗粒度 `Lease` 存在租约过期窗口。 | 1. 强制使用 **`StatefulSet`**（有序启停）+ `PodDisruptionBudget`。<br>2. 叠加数据面 **`Epoch Fencing`**（基于 `Lease.spec.leaderTransitions`）+ `SIGTERM` 优雅排空。 |
+| **单写者与防脑裂** | `Deployment` 会导致新旧 Pod 并存双写；粗粒度 `Lease` 存在租约过期窗口。 | 1. 强制使用 **`StatefulSet`**（有序启停）+ `PodDisruptionBudget`。<br>2. 叠加数据面 **`Epoch Fencing`**（基于 `Lease.spec.leaseTransitions`）+ `SIGTERM` 优雅排空。 |
 
 ---
 

@@ -13,39 +13,110 @@ import (
 	"syscall"
 	"time"
 
-	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
+	cpK8s "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/k8s"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/matchingrpc"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/risk"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/sirupsen/logrus"
+	"k8s.io/client-go/kubernetes"
 )
 
-type shardClientPool struct {
-	mu      sync.Mutex
-	clients map[string]*matchingrpc.Client
+type cachedShardRoute struct {
+	endpoint string
+	epoch    uint64
 }
 
-func newShardClientPool() *shardClientPool {
-	return &shardClientPool{clients: make(map[string]*matchingrpc.Client)}
+type shardRouter struct {
+	mu        sync.RWMutex
+	routes    map[string]cachedShardRoute
+	clients   map[string]*matchingrpc.Client
+	cfgStore  *cpK8s.ConfigStore
+	k8sClient kubernetes.Interface
+	namespace string
 }
 
-func (p *shardClientPool) get(endpoint string) *matchingrpc.Client {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if cli, ok := p.clients[endpoint]; ok {
+func newShardRouter(cfgStore *cpK8s.ConfigStore, k8sClient kubernetes.Interface, namespace string) *shardRouter {
+	return &shardRouter{
+		routes:    make(map[string]cachedShardRoute),
+		clients:   make(map[string]*matchingrpc.Client),
+		cfgStore:  cfgStore,
+		k8sClient: k8sClient,
+		namespace: namespace,
+	}
+}
+
+func (r *shardRouter) clientFor(endpoint string) *matchingrpc.Client {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cli, ok := r.clients[endpoint]; ok {
 		return cli
 	}
 	cli := matchingrpc.NewClient("tcp", endpoint, 3*time.Second)
-	p.clients[endpoint] = cli
+	r.clients[endpoint] = cli
 	return cli
 }
 
-func (p *shardClientPool) closeAll() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, cli := range p.clients {
+func (r *shardRouter) resolve(ctx context.Context, symbol string, forceRefresh bool) (cpK8s.ShardConfig, cachedShardRoute, error) {
+	sc, ok := r.cfgStore.LookupMarketShard(symbol)
+	if !ok {
+		return cpK8s.ShardConfig{}, cachedShardRoute{}, errors.New("no shard configured for symbol")
+	}
+
+	if !forceRefresh {
+		r.mu.RLock()
+		cached, ok := r.routes[sc.ShardID]
+		r.mu.RUnlock()
+		if ok && cached.endpoint != "" {
+			return sc, cached, nil
+		}
+	}
+
+	// Control-plane lookup only on initial miss or failover (never on normal per-order hot path).
+	if r.k8sClient != nil && sc.LeaseName != "" {
+		ns := sc.Namespace
+		if ns == "" {
+			ns = r.namespace
+		}
+		holder, epoch, err := cpK8s.LookupLeaseHolder(ctx, r.k8sClient, ns, sc.LeaseName)
+		if err == nil && holder != "" {
+			if ep := sc.PodRPCEndpoint(holder); ep != "" {
+				route := cachedShardRoute{endpoint: ep, epoch: epoch}
+				r.mu.Lock()
+				r.routes[sc.ShardID] = route
+				r.mu.Unlock()
+				return sc, route, nil
+			}
+		}
+	}
+
+	// Deterministic CoreDNS / Static fallback to pod-0 (or round-robin candidate on refresh).
+	candidates := sc.CandidatePodNames()
+	if len(candidates) == 0 {
+		return sc, cachedShardRoute{}, errors.New("no candidate pods configured for shard")
+	}
+	r.mu.Lock()
+	cur := r.routes[sc.ShardID]
+	nextEp := sc.PodRPCEndpoint(candidates[0])
+	if forceRefresh && len(candidates) > 1 {
+		for i, pod := range candidates {
+			if sc.PodRPCEndpoint(pod) == cur.endpoint {
+				nextEp = sc.PodRPCEndpoint(candidates[(i+1)%len(candidates)])
+				break
+			}
+		}
+	}
+	route := cachedShardRoute{endpoint: nextEp, epoch: cur.epoch}
+	r.routes[sc.ShardID] = route
+	r.mu.Unlock()
+	return sc, route, nil
+}
+
+func (r *shardRouter) closeAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, cli := range r.clients {
 		_ = cli.Close()
 	}
 }
@@ -64,9 +135,10 @@ func main() {
 	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	httpAddr := envOrDefault("GATEWAY_HTTP_ADDR", "127.0.0.1:13002")
-	metricsAddr := envOrDefault("GATEWAY_METRICS_ADDR", "127.0.0.1:39190")
-	instanceID := envOrDefault("INSTANCE_ID", "gateway-1")
+	httpAddr := envOrDefault("GATEWAY_HTTP_ADDR", "0.0.0.0:13002")
+	metricsAddr := envOrDefault("GATEWAY_METRICS_ADDR", "0.0.0.0:39190")
+	namespace := envOrDefault("K8S_NAMESPACE", "crypto-exchange")
+	configPath := strings.TrimSpace(os.Getenv("EXCHANGE_CONFIG_PATH"))
 
 	telemetry, err := observability.Setup(appCtx, observability.Config{
 		ServiceName:    "crypto-exchange-gateway",
@@ -83,36 +155,25 @@ func main() {
 		_ = telemetry.Shutdown(ctx)
 	}()
 
-	cli, err := cpEtcd.NewClient(cpEtcd.ConfigFromEnv())
-	if err != nil {
-		log.Fatalf("connect etcd control plane: %v", err)
+	cfgStore := cpK8s.NewConfigStore(nil)
+	if configPath != "" {
+		if err := cfgStore.StartFileWatcher(appCtx, configPath, time.Second); err != nil {
+			log.Fatalf("start config file watcher (%s): %v", configPath, err)
+		}
+		defer cfgStore.Close()
 	}
-	defer cli.Close()
 
-	routeCache := cpEtcd.NewRouteCache(cli)
-	if err := routeCache.Start(appCtx); err != nil {
-		log.Fatalf("start route cache: %v", err)
+	var k8sClient kubernetes.Interface
+	if !strings.EqualFold(os.Getenv("K8S_DISABLED"), "true") {
+		if cli, err := cpK8s.NewClientFromEnv(); err == nil {
+			k8sClient = cli
+		} else {
+			logrus.WithError(err).Warn("k8s client unavailable; using ConfigMap CoreDNS candidates only")
+		}
 	}
-	defer routeCache.Close()
 
-	reg := cpEtcd.NewServiceRegistry(cli)
-	lease, err := reg.Register(appCtx, cpEtcd.ServiceInfo{
-		Role:       "gateway",
-		InstanceID: instanceID,
-		Endpoint:   httpAddr,
-		Version:    os.Getenv("BUILD_VERSION"),
-	}, 10)
-	if err != nil {
-		log.Fatalf("register gateway in etcd: %v", err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = lease.Deregister(ctx)
-	}()
-
-	pool := newShardClientPool()
-	defer pool.closeAll()
+	router := newShardRouter(cfgStore, k8sClient, namespace)
+	defer router.closeAll()
 
 	ledger := risk.NewShardedLedger(16)
 	telemetry.SetChecks(func() error { return nil }, func() error { return nil })
@@ -120,15 +181,10 @@ func main() {
 	e := echo.New()
 	e.Use(middleware.Recover())
 
-	e.GET("/livez", func(c echo.Context) error {
-		return c.String(http.StatusOK, "ok\n")
-	})
-	e.GET("/readyz", func(c echo.Context) error {
-		return c.String(http.StatusOK, "ready\n")
-	})
+	e.GET("/livez", func(c echo.Context) error { return c.String(http.StatusOK, "ok\n") })
+	e.GET("/readyz", func(c echo.Context) error { return c.String(http.StatusOK, "ready\n") })
 	e.GET("/routes", func(c echo.Context) error {
-		// Pure lock-free local RouteSnapshot read (zero etcd RPC).
-		return c.JSON(http.StatusOK, routeCache.Snapshot())
+		return c.JSON(http.StatusOK, cfgStore.Snapshot())
 	})
 	e.POST("/accounts/:userID/credit", func(c echo.Context) error {
 		uid, err := strconv.ParseInt(c.Param("userID"), 10, 64)
@@ -157,11 +213,11 @@ func main() {
 	})
 
 	e.POST("/order", func(c echo.Context) error {
-		mode := routeCache.TradingMode()
-		if mode == cpEtcd.TradingModeHalted {
+		mode := cfgStore.TradingMode()
+		if mode == cpK8s.TradingModeHalted {
 			return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "trading halted"})
 		}
-		if mode == cpEtcd.TradingModeCancelOnly {
+		if mode == cpK8s.TradingModeCancelOnly {
 			return c.JSON(http.StatusConflict, map[string]string{"error": "cancel-only mode"})
 		}
 
@@ -178,7 +234,6 @@ func main() {
 			cmdType = matchingrpc.CmdPlaceMarket
 		}
 
-		// Optional pre-trade sharded risk freeze when client_order_id + user_id are supplied and balance exists.
 		var reserveKey string
 		if body.ClientOrderID != "" && body.UserID > 0 {
 			parts := strings.SplitN(body.Symbol, "-", 2)
@@ -197,26 +252,19 @@ func main() {
 			}
 		}
 
-		// Dynamic routing with bounded failover retry on NOT_LEADER / EPOCH_MISMATCH / dial error.
 		var resp matchingrpc.Response
 		var sendErr error
-		var lastEpoch uint64
 		for attempt := 0; attempt < 5; attempt++ {
-			route, ok := routeCache.LookupMarketRoute(body.Symbol)
-			if !ok {
-				sendErr = errors.New("no active shard route for symbol")
+			sc, route, err := router.resolve(c.Request().Context(), body.Symbol, attempt > 0)
+			if err != nil {
+				sendErr = err
 				time.Sleep(100 * time.Millisecond)
 				continue
 			}
-			if attempt > 0 && route.Epoch == lastEpoch {
-				time.Sleep(150 * time.Millisecond)
-				continue
-			}
-			lastEpoch = route.Epoch
 
-			resp, sendErr = pool.get(route.Endpoint).Send(c.Request().Context(), matchingrpc.Request{
-				ShardID:       route.ShardID,
-				ExpectedEpoch: route.Epoch,
+			resp, sendErr = router.clientFor(route.endpoint).Send(c.Request().Context(), matchingrpc.Request{
+				ShardID:       sc.ShardID,
+				ExpectedEpoch: route.epoch,
 				Symbol:        body.Symbol,
 				Type:          cmdType,
 				UserID:        body.UserID,
@@ -230,6 +278,7 @@ func main() {
 			}
 			time.Sleep(150 * time.Millisecond)
 		}
+
 		if sendErr != nil {
 			if reserveKey != "" {
 				_ = ledger.Release(reserveKey, body.UserID)
@@ -257,13 +306,13 @@ func main() {
 		if symbol == "" || err != nil || orderID == 0 {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "valid id and symbol query param required"})
 		}
-		route, ok := routeCache.LookupMarketRoute(symbol)
-		if !ok {
-			return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "no active shard route for symbol"})
+		sc, route, err := router.resolve(c.Request().Context(), symbol, false)
+		if err != nil {
+			return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		}
-		resp, err := pool.get(route.Endpoint).Send(c.Request().Context(), matchingrpc.Request{
-			ShardID:       route.ShardID,
-			ExpectedEpoch: route.Epoch,
+		resp, err := router.clientFor(route.endpoint).Send(c.Request().Context(), matchingrpc.Request{
+			ShardID:       sc.ShardID,
+			ExpectedEpoch: route.epoch,
 			Symbol:        symbol,
 			Type:          matchingrpc.CmdCancelOrder,
 			OrderID:       orderID,

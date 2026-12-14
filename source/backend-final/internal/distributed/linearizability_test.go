@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
+	cpK8s "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/k8s"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/matchingrpc"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
@@ -23,6 +23,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/risk"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	"github.com/anishathalye/porcupine"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 type opKind uint8
@@ -388,66 +389,67 @@ func TestPorcupineFailoverAndEpochFencingLinearizability(t *testing.T) {
 	t.Logf("Porcupine linearizability PASSED across %d concurrent operations and Epoch 1->2 failover", len(ops))
 }
 
-func TestToxiproxyT4T5ControlPlanePartitionAndDataPlaneReset(t *testing.T) {
-	rawEndpoints := strings.TrimSpace(os.Getenv("ETCD_TEST_ENDPOINTS"))
-	toxiAPI := strings.TrimSpace(os.Getenv("TOXIPROXY_API"))
-	if rawEndpoints == "" || toxiAPI == "" {
-		t.Skip("set ETCD_TEST_ENDPOINTS and TOXIPROXY_API to run Toxiproxy T4/T5 integration test")
-	}
+func TestK8sLeaseFailoverAndToxiproxyT5WeakNet(t *testing.T) {
+	k8sClient := fake.NewSimpleClientset()
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
 
-	// T4: Control-plane partition (blackhole node-a's etcd client proxy while node-a remains reachable)
-	cliA, err := cpEtcd.NewClient(cpEtcd.Config{Endpoints: []string{"127.0.0.1:23891"}, DialTimeout: 2 * time.Second})
-	if err != nil {
-		t.Fatalf("cliA: %v", err)
-	}
-	defer cliA.Close()
-
-	cliB, err := cpEtcd.NewClient(cpEtcd.Config{Endpoints: []string{"127.0.0.1:23892", "127.0.0.1:23893"}, DialTimeout: 2 * time.Second})
-	if err != nil {
-		t.Fatalf("cliB: %v", err)
-	}
-	defer cliB.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-
-	shardID := "shard-t4-btc"
-	electorA := cpEtcd.NewShardElector(cliA)
-	leadA, err := electorA.CampaignWithRepl(ctx, shardID, "node-a", "127.0.0.1:41101", "127.0.0.1:42101", 3)
-	if err != nil {
-		t.Fatalf("Campaign node-a: %v", err)
-	}
-	epochA := leadA.Epoch()
-
-	// Partition node-a from etcd via Toxiproxy blackhole on etcd-client-1
-	addToxiproxyTimeout(t, toxiAPI, "etcd-client-1", "t4_bh_up", "upstream")
-	addToxiproxyTimeout(t, toxiAPI, "etcd-client-1", "t4_bh_down", "downstream")
-	defer func() {
-		removeToxiproxyToxic(toxiAPI, "etcd-client-1", "t4_bh_up")
-		removeToxiproxyToxic(toxiAPI, "etcd-client-1", "t4_bh_down")
+	var epochA atomic.Uint64
+	go func() {
+		_ = cpK8s.RunLeaderElection(ctxA, k8sClient, cpK8s.LeaseConfig{
+			Namespace:     "crypto-exchange",
+			LeaseName:     "matching-shard-0-leader",
+			Identity:      "matching-s0-0",
+			LeaseDuration: 2 * time.Second,
+			RenewDeadline: 1500 * time.Millisecond,
+			RetryPeriod:   150 * time.Millisecond,
+		}, func(_ context.Context, epoch uint64) {
+			epochA.Store(epoch)
+		}, nil)
 	}()
 
-	// Wait for node-a lease to expire and node-b to win higher Epoch
-	select {
-	case <-leadA.Lost():
-	case <-time.After(8 * time.Second):
-		t.Fatal("expected node-a lease to expire under Toxiproxy blackhole")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && epochA.Load() == 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if epochA.Load() == 0 {
+		t.Fatal("expected matching-s0-0 to acquire K8s Lease")
 	}
 
-	electorB := cpEtcd.NewShardElector(cliB)
-	leadB, err := electorB.CampaignWithRepl(ctx, shardID, "node-b", "127.0.0.1:41102", "127.0.0.1:42102", 5)
-	if err != nil {
-		t.Fatalf("Campaign node-b: %v", err)
-	}
-	defer func() { _ = leadB.Resign(context.Background()) }()
+	// Step down matching-s0-0 and promote matching-s0-1 with strictly higher Epoch
+	cancelA()
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	var epochB atomic.Uint64
+	go func() {
+		_ = cpK8s.RunLeaderElection(ctxB, k8sClient, cpK8s.LeaseConfig{
+			Namespace:     "crypto-exchange",
+			LeaseName:     "matching-shard-0-leader",
+			Identity:      "matching-s0-1",
+			LeaseDuration: 2 * time.Second,
+			RenewDeadline: 1500 * time.Millisecond,
+			RetryPeriod:   150 * time.Millisecond,
+		}, func(_ context.Context, epoch uint64) {
+			epochB.Store(epoch)
+		}, nil)
+	}()
 
-	if leadB.Epoch() <= epochA {
-		t.Fatalf("expected node-b epoch (%d) > node-a epoch (%d)", leadB.Epoch(), epochA)
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && epochB.Load() <= epochA.Load() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if epochB.Load() <= epochA.Load() {
+		t.Fatalf("expected matching-s0-1 epoch (%d) > matching-s0-0 epoch (%d)", epochB.Load(), epochA.Load())
 	}
 
-	// T5: Data-plane weak network (latency + reset_peer) via Toxiproxy on matchingrpc
+	toxiAPI := strings.TrimSpace(os.Getenv("TOXIPROXY_API"))
+	if toxiAPI == "" {
+		return
+	}
+
+	// T5: Data-plane weak network (latency + idempotent retry) via Toxiproxy on matchingrpc
 	nodeB := startTestShardNode(t, t.TempDir())
-	nodeB.srv.SetLeadership(true, leadB.Epoch())
+	nodeB.srv.SetLeadership(true, epochB.Load())
 
 	dpProxy := "dp-shard-t5"
 	createToxiproxyProxy(t, toxiAPI, dpProxy, "127.0.0.1:24102", nodeB.addr)
@@ -457,9 +459,9 @@ func TestToxiproxyT4T5ControlPlanePartitionAndDataPlaneReset(t *testing.T) {
 	client := matchingrpc.NewClient("tcp", "127.0.0.1:24102", 2*time.Second)
 	defer client.Close()
 
-	resp, err := client.Send(ctx, matchingrpc.Request{
-		ShardID:       shardID,
-		ExpectedEpoch: leadB.Epoch(),
+	resp, err := client.Send(ctxB, matchingrpc.Request{
+		ShardID:       "shard-0",
+		ExpectedEpoch: epochB.Load(),
 		Symbol:        "BTC-USDT",
 		Type:          matchingrpc.CmdPlaceLimit,
 		OrderID:       5001,
@@ -473,10 +475,9 @@ func TestToxiproxyT4T5ControlPlanePartitionAndDataPlaneReset(t *testing.T) {
 		t.Fatalf("T5 weaknet request failed: resp=%+v err=%v", resp, err)
 	}
 
-	// Idempotent retry under weaknet must return identical SequenceIndex
-	retryResp, err := client.Send(ctx, matchingrpc.Request{
-		ShardID:       shardID,
-		ExpectedEpoch: leadB.Epoch(),
+	retryResp, err := client.Send(ctxB, matchingrpc.Request{
+		ShardID:       "shard-0",
+		ExpectedEpoch: epochB.Load(),
 		Symbol:        "BTC-USDT",
 		Type:          matchingrpc.CmdPlaceLimit,
 		OrderID:       5001,
