@@ -11,8 +11,8 @@
 | 维度 | 当前宿主机约束 | 落地策略 |
 | :--- | :--- | :--- |
 | **容器权限** | 当前用户未加入 `docker` 组，无法运行 Docker / Docker Compose / kind / minikube | **当前阶段零容器依赖**：全部服务与 5 节点 etcd 均使用普通用户态二进制进程运行 |
-| **系统权限** | 当前用户无 `sudo` 权限，无法写入 `/etc/systemd/system`、`/opt/` 或挂载系统级 Local PV | 二进制安装到 `$HOME/.local/bin`，数据与日志写入用户可写目录，采用独立端口段与用户态脚本/进程管理 |
-| **集群模拟** | 单台宿主机需验证真实分布式拓扑、Quorum 容错、选主切换与脑裂防护 | 单机部署 **5 节点 etcd 集群**（Quorum=3，容忍 2 节点同时失效）+ 多进程分片实例模拟分布式集群 |
+| **系统权限** | 当前用户无 `sudo` 权限，无法写入 `/etc/systemd/system`、`/opt/`、挂载 Local PV，也无法使用需要 `CAP_NET_ADMIN` 的 `tc netem` / `iptables` | 二进制安装到 `$HOME/.local/bin`，数据与日志写入用户可写目录，采用独立端口段与用户态脚本管理；网络故障注入采用纯用户态 **Toxiproxy** |
+| **集群与故障模拟** | 单台宿主机需验证真实分布式拓扑、Quorum 容错、弱网抖动、网络分区、选主切换与脑裂防护 | 单机部署 **5 节点 etcd 集群**（Quorum=3，容忍 2 节点同时失效）+ 多进程分片实例 + **Toxiproxy** TCP 故障代理模拟真实弱网与网络分区 |
 | **远期演进** | 生产环境最终需跨物理机部署并统一运维编排 | 保留第 5 节与第 6 节的容器化/K8s 生产约束清单，确保单机模拟阶段的接口、指标与 Fencing 协议可无缝迁移 |
 
 ### 1.2 核心工程约束
@@ -125,30 +125,34 @@ etcd 基于 Raft 共识且每次写操作均需多数派落盘（`fsync`），�
 ```text
 ~/.local/bin/
   ├── etcd                                          # 固定版本，建议 v3.5.x LTS（如 v3.5.17）
-  └── etcdctl
+  ├── etcdctl
+  ├── toxiproxy-server                              # 用户态 TCP 故障注入代理（弱网/分区测试，无需 sudo/tc/iptables）
+  └── toxiproxy-cli
 ~/.local/share/crypto-exchange/etcd-cluster/        # 可通过 ETCD_CLUSTER_ROOT 重定向到独立数据盘用户目录
   ├── etcd-1/                                       # 节点 1 data-dir
   ├── etcd-2/                                       # 节点 2 data-dir
   ├── etcd-3/                                       # 节点 3 data-dir
   ├── etcd-4/                                       # 节点 4 data-dir
   ├── etcd-5/                                       # 节点 5 data-dir
-  ├── logs/                                         # 各节点标准输出/错误日志与 PID 文件
+  ├── logs/                                         # 各节点与 toxiproxy-server 日志及 PID 文件
   └── snapshots/                                    # 定期 etcdctl snapshot save 备份
 ```
 
 > **磁盘隔离提示**：若本机存在独立磁盘或非撮合 WAL 挂载路径且当前用户可写，优先将 `ETCD_CLUSTER_ROOT` 指向独立存储，避免 5 个 etcd 实例的 `fdatasync` 与 `matching-core` 的 Unified Command WAL 争抢同一块 SSD 的写入队列。
 
-#### 5 节点端口分配表
+#### 5 节点端口分配表（含 Toxiproxy 故障注入代理端口）
 
-避开本机已占用端口（Grafana `3001`、MySQL `3306`、ClickHouse `8123/9000`、Prometheus `9090`、Kafka `9092/9093`、Kafka Exporter `9308`、Exchange/Replay/ReplayCtl `39090–39092`），使用 `23791–23815` 连续端口段，并将 **Metrics HTTP 端口与 Client 端口解耦**（便于将来 Client 启用 mTLS 时 Prometheus 仍可无侵入抓取）：
+避开本机已占用端口（Grafana `3001`、MySQL `3306`、ClickHouse `8123/9000`、Prometheus `9090`、Kafka `9092/9093`、Kafka Exporter `9308`、Exchange/Replay/ReplayCtl `39090–39092`），使用 `23791–23905` 连续端口段；将 **Metrics HTTP 端口与 Client/Peer 端口彻底解耦**，确保 Prometheus 始终直连 `23811..23815`（绕过 Toxiproxy），在注入网络分区与黑洞时仍能完整观测选主与指标变化：
 
-| 节点名 | Client URL | Peer URL | Metrics URL (`--listen-metrics-urls`) | Data Dir |
-| :--- | :--- | :--- | :--- | :--- |
-| `etcd-1` | `http://127.0.0.1:23791` | `http://127.0.0.1:23801` | `http://127.0.0.1:23811` | `$ETCD_CLUSTER_ROOT/etcd-1` |
-| `etcd-2` | `http://127.0.0.1:23792` | `http://127.0.0.1:23802` | `http://127.0.0.1:23812` | `$ETCD_CLUSTER_ROOT/etcd-2` |
-| `etcd-3` | `http://127.0.0.1:23793` | `http://127.0.0.1:23803` | `http://127.0.0.1:23813` | `$ETCD_CLUSTER_ROOT/etcd-3` |
-| `etcd-4` | `http://127.0.0.1:23794` | `http://127.0.0.1:23804` | `http://127.0.0.1:23814` | `$ETCD_CLUSTER_ROOT/etcd-4` |
-| `etcd-5` | `http://127.0.0.1:23795` | `http://127.0.0.1:23805` | `http://127.0.0.1:23815` | `$ETCD_CLUSTER_ROOT/etcd-5` |
+| 节点名 | Client 真实监听 | Client Proxy (Toxiproxy) | Peer 真实监听 | Peer Advertise / Proxy (Toxiproxy) | Metrics 直连 (`--listen-metrics-urls`) | Data Dir |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `etcd-1` | `127.0.0.1:23791` | `127.0.0.1:23891` | `127.0.0.1:23801` | `127.0.0.1:23901` | `127.0.0.1:23811` | `$ETCD_CLUSTER_ROOT/etcd-1` |
+| `etcd-2` | `127.0.0.1:23792` | `127.0.0.1:23892` | `127.0.0.1:23802` | `127.0.0.1:23902` | `127.0.0.1:23812` | `$ETCD_CLUSTER_ROOT/etcd-2` |
+| `etcd-3` | `127.0.0.1:23793` | `127.0.0.1:23893` | `127.0.0.1:23803` | `127.0.0.1:23903` | `127.0.0.1:23813` | `$ETCD_CLUSTER_ROOT/etcd-3` |
+| `etcd-4` | `127.0.0.1:23794` | `127.0.0.1:23894` | `127.0.0.1:23804` | `127.0.0.1:23904` | `127.0.0.1:23814` | `$ETCD_CLUSTER_ROOT/etcd-4` |
+| `etcd-5` | `127.0.0.1:23795` | `127.0.0.1:23895` | `127.0.0.1:23805` | `127.0.0.1:23905` | `127.0.0.1:23815` | `$ETCD_CLUSTER_ROOT/etcd-5` |
+
+- **Toxiproxy 控制 API 端口**：`http://127.0.0.1:8474`（支持 `toxiproxy-cli` 与 Go SDK `github.com/Shopify/toxiproxy/v2/client` 编程控制；性能基线压测时可切换到直连端口 `23791..23795` / `23801..23805`，故障演练模式统一经由 Toxiproxy 端口）。
 
 #### 核心启动参数约定
 
@@ -185,11 +189,42 @@ etcd 基于 Raft 共识且每次写操作均需多数派落盘（`fsync`），�
 ```
 
 **Epoch Fencing 防脑裂机制（关键）：**
-- etcd 的 Lease 过期只能保证“控制面认为旧主已失活并选出新主”，**不能物理阻止因 GC STW 或 OS 调度卡顿的旧主进程在恢复后继续向本地 WAL 或下游发送过期消息**。
+- etcd 的 Lease 过期只能保证“控制面认为旧主已失活并选出新主”，**不能物理阻止因 GC STW、网络分区或 OS 调度卡顿的旧主进程在恢复后继续向本地 WAL 或下游发送过期消息**。
 - 因此，每次分片选主成功时，必须将 etcd 分配的严格单调递增 `Epoch`（`Election` 的 `CreateRevision` 或经事务 CAS 递增的 `epoch` 版本号）嵌入：
   1. `matching-core` 的本地 Sequencer 状态与 WAL Segment/Record Header；
   2. `matching-core` 发往下游（Kafka Outbox / 复制备节点 / Gateway 响应）的协议头；
   3. 备节点/下游在校验到 `msg.Epoch < currentAcceptedEpoch` 时直接拒绝旧主写入，彻底封堵脑裂窗口。
+
+### 3.5 弱网与网络分区测试方案（Toxiproxy）
+
+在无 `sudo` 权限、无法使用 `tc netem` / `iptables` 的宿主机上，引入纯用户态 TCP 故障代理 **Toxiproxy** 作为全链路混沌网络测试引擎，专门用于验证 **Raft 选主稳定性、控制面分区容错与数据面防脑裂**。
+
+#### 代理接入拓扑与观测隔离原则
+
+```text
+  [etcd-1..5 Peer 通信]  --(advertise :23901..23905)-->  [Toxiproxy (:8474)]  --(:23801..23805)-->  [etcd-1..5 Peer 监听]
+  [gateway / matching]   --(client :23891..23895)----->  [Toxiproxy (:8474)]  --(:23791..23795)-->  [etcd-1..5 Client 监听]
+  [gateway / standby]    --(数据面代理端口段)---------->  [Toxiproxy (:8474)]  --(真实监听端口)---->  [matching-core 分片]
+
+  [Prometheus (:9090)]   ============== 直连 :23811..23815（绝不经过 Toxiproxy）==============>  [etcd-1..5 Metrics]
+```
+
+- **观测直连原则**：Prometheus 始终直连 `23811..23815` 抓取 `/metrics`，确保任意节点被 Toxiproxy 注入黑洞或分区时，Grafana 仍可实时捕捉该节点的 `is_leader`、`has_leader`、Peer RTT、Send Failures 与 Failed Proposals。
+- **黑洞 (`timeout`) vs 断连 (`reset_peer` / `disable`)**：
+  - `proxy.Disable()` 或 `reset_peer` 会立刻触发 TCP RST / `ECONNREFUSED`，客户端马上感知断连；
+  - `timeout` toxic（`timeout=0`）会静默吞掉连接上的所有数据而不发送 FIN/RST，**最真实模拟交换机丢包、防火墙 DROP 与单向/双向网络黑洞**，是触发 Raft `election-timeout`、Lease 过期与真实脑裂窗口的关键手段。
+
+#### 核心 Toxiproxy 故障场景与验证矩阵
+
+| 场景编号 | 测试目标 | Toxiproxy 注入方式 | 预期行为与验收判据 |
+| :---: | :--- | :--- | :--- |
+| **T1** | **Leader 网络黑洞与 Raft 自动重选主** | 对当前 etcd Leader 的 Peer proxy（如 `etcd-peer-1`）与 Client proxy 注入 `timeout`（`timeout=0`，upstream+downstream） | 其余 4 节点在 `election-timeout`（~1s）后选出新 Leader，Term 递增；Grafana 中 `Leader Changes (15m)` 准确 +1、`Active Leader Count` 恢复为 `1`；解除 toxic 后旧 Leader 自动降级为 Follower 并追平日志，无分叉 |
+| **T2** | **双节点同时隔离与失 Quorum 保护** | 依次对 2 个节点（含 Leader + 1 Follower）注入 `timeout` 黑洞；随后再隔离第 3 个节点 | 隔离 2 节点时集群维持 Quorum=3 且读写正常；隔离第 3 节点时立刻拒绝写请求并触发 `EtcdClusterQuorumLost` / `EtcdNoLeader` 告警；恢复节点后自动收敛、无已提交数据丢失 |
+| **T3** | **弱网高延迟与抖动（抗误选主边界）** | 对 1–2 个节点或全部 Peer proxies 注入 `latency`（如 `50ms`、`150ms`、`350ms`）+ `jitter`（`50ms`）+ `bandwidth` / `slicer` 拆包 | 量化观测 `etcd_network_peer_round_trip_time_seconds`、`proposals_pending` 与误选主阈值；确认在低于 `election-timeout` 的轻度弱网下不发生选主抖动，超阈值后可预测降级 |
+| **T4** | **控制面分区下的分片防脑裂（核心）** | **仅黑洞**某 `matching-core` Primary 到 etcd 的 Client proxy（保留该旧主与 `gateway` 之间的连通，模拟“旧主活着但失联控制面”） | 旧主 Lease TTL 超时后，etcd 为 Standby 选出新主并分配更高 `Epoch`；在旧主尚未感知或刚恢复的窗口内，并发向旧主与新主发单，旧主残留写入必须被 **Epoch Fencing** 100% 拦截，且 **Porcupine** 判定全历史线性一致 |
+| **T5** | **数据面弱网、半开连接与重试幂等** | 在 `gateway -> matching-core` 及 `Primary -> Standby` WAL 复制代理上注入 `latency`、`timeout`（半开连接）与 `reset_peer` | 验证跨进程提交超时不违背 `Sequencing Point` / `Submission Completion` 语义、客户端重试不产生重复下单、有界队列正确触发背压而不 OOM |
+
+- **测试自动化集成**：在 Go 集成测试与 Porcupine 线性一致性测试套件中直接调用 `github.com/Shopify/toxiproxy/v2/client` 编排 T1–T5 故障注入与恢复，确保每次测试均可复现，且全部测试日志、Prometheus 指标快照与性能对比归档至 `docs/testing/`。
 
 ---
 
@@ -294,15 +329,16 @@ etcd 仅负责控制面的主备选举与 Epoch 分配；单交易对数据面�
 
 按“**单机 5 节点 etcd 模拟先行 -> 全面验证分布式正确性与性能 -> 远期平移 K8s**”拆分为 5 个阶段：
 
-### Phase 0：5 节点 etcd 控制面与监控基线（单机无 Docker / 无 sudo）
+### Phase 0：5 节点 etcd 控制面、Toxiproxy 故障底座与监控基线（单机无 Docker / 无 sudo）
 
 - **任务**：
-  - 用户态安装 `etcd` / `etcdctl` 至 `~/.local/bin`，编写用户态 5 节点集群启停、健康检查、快照与故障注入脚本（支持单节点/双节点停止与 `SIGSTOP`/`SIGCONT` 模拟分区）；
+  - 用户态安装 `etcd`、`etcdctl`、`toxiproxy-server` 与 `toxiproxy-cli` 至 `~/.local/bin`；
+  - 编写用户态 5 节点 etcd 集群启停、健康检查、快照与 Toxiproxy 代理初始化脚本（Peer `23901..23905 -> 23801..23805`、Client `23891..23895 -> 23791..23795`，Metrics `23811..23815` 直连）；
   - 导入 `deploy/monitoring/grafana/dashboards/etcd-control-plane.json` 面板，接入 Prometheus 抓取（`23811..23815`）与告警规则 `rules/etcd-control-plane.yml`。
 - **验收标准**：
   - `etcdctl endpoint status --cluster` 与 `member list` 显示 5 节点健康、存在唯一 Leader；
-  - 依次停掉 1 个和 2 个节点（含强杀当前 Leader），集群保持读写可用、自动选出新主且 Grafana 准确反映选主切换、成员健康、fsync 延迟、Raft 提案与 DB 容量指标；停掉第 3 个节点时准确触发 Quorum 告警，恢复后自动重归一致；
-  - 记录本机 5 节点 etcd 的静默与控制面模拟负载下的 fsync p99、内存 RSS、CPU 消耗与 DB 大小至 `docs/testing/`。
+  - 完成 Toxiproxy **T1（Leader 黑洞选主）、T2（双节点隔离与失 Quorum 恢复）、T3（弱网延迟/抖动）** 演练：隔离 1–2 节点期间集群保持读写可用并自动选出新主，Grafana 准确反映选主切换、成员健康、Peer RTT/失败率、fsync 延迟、Raft 提案与 DB 容量指标；隔离第 3 节点时准确触发 Quorum 告警，解除故障后自动收敛；
+  - 记录本机 5 节点 etcd 在静默、控制面模拟负载及弱网/分区演练下的 fsync p99、选主恢复耗时、内存 RSS、CPU 消耗与 DB 大小至 `docs/testing/`。
 
 ### Phase 1：单体进程拆分与控制面基础接入
 
@@ -328,10 +364,10 @@ etcd 仅负责控制面的主备选举与 Epoch 分配；单交易对数据面�
 - **任务**：
   - 为 `matching-core` 分片增加 Standby 热备节点与 Command WAL 复制流，结合 etcd 选主与数据面 Epoch Fencing 实现自动/受控故障切换；
   - 实现按 `UserID` 分区的预冻结/清算闭环，支持同一用户在多交易对分片同时高频下单；
-  - 搭建混沌故障注入测试（强杀分片主节点、`SIGSTOP` 冻结旧主制造脑裂窗口、同时杀 2 个 etcd 节点）。
+  - 基于 **Toxiproxy Go SDK** 搭建自动化弱网与网络分区混沌测试（覆盖 T4 控制面分区旧主存活、T5 数据面半开连接/重置/延迟抖动，并叠加进程 `SIGSTOP` 与双 etcd 节点隔离）。
 - **验收标准**：
-  - 使用 Porcupine 验证故障转移与并发重试期间全链路订单与资金状态的线性一致性；
-  - 验证旧主被 `SIGSTOP` 后恢复时，其残留写请求被 Epoch Fencing 100% 拦截，零脑裂、零资金超卖；
+  - 使用 Porcupine 验证故障转移、弱网超时重试与并发下单期间全链路订单与资金状态的线性一致性；
+  - 验证旧主在与 etcd 控制面网络分区（Toxiproxy `timeout` 黑洞）或被 `SIGSTOP` 后恢复时，其残留写请求被 **Epoch Fencing** 100% 拦截，零脑裂、零资金超卖；
   - 完整压测与故障恢复日志、内存碎片/GC/CPU profile 归档至 `docs/testing/`。
 
 ### Phase 4（远期）：多机生产部署与容器化 / Kubernetes 迁移

@@ -75,6 +75,16 @@
 
 ---
 
+## Toxiproxy 弱网与网络分区演练观测要点
+
+弱网与分区测试期间，etcd Peer/Client 流量经由 Toxiproxy 代理端口（`23901..23905`、`23891..23895`），而 **Prometheus 始终直连 `23811..23815` 抓取 `/metrics`**，确保故障注入期间监控曲线不中断：
+
+- **Leader 网络黑洞（Toxiproxy `timeout` toxic）**：重点观察 Panel 2（Cluster Has Leader 短暂波动后恢复为 1）、Panel 3（Active Leader Count 回归 1）、Panel 5/6（Leader Changes +1 及新 Leader 切换时间线）、Panel 7（被隔离节点 Peer Send Failures 飙升）以及 Panel 14（旧主在退位前的 Failed Proposals）。
+- **弱网延迟与抖动（`latency` + `jitter` + `bandwidth` / `slicer`）**：重点观察 Panel 7（Peer Network RTT p99 抬升曲线）、Panel 13（Pending Proposals 是否积压）以及 Panel 5（是否因超过 `election-timeout` 触发误选主）。
+- **双节点隔离 / 失 Quorum 验证**：观察 Panel 1（Members Up 降至 3 保持可写，降至 2 触发 `EtcdClusterQuorumLost`）与 Panel 14（Failed Proposals），解除 toxic 后确认全部指标自动回落至稳态基线。
+
+---
+
 ## 导入与校验
 
 ### 1. 校验仓库 JSON、Prometheus 配置与告警规则（无需 sudo）
