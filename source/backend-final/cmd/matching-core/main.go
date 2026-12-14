@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -20,9 +21,9 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/replication"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	"github.com/sirupsen/logrus"
-	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
 func main() {
@@ -32,6 +33,7 @@ func main() {
 	shardID := envOrDefault("MATCHING_SHARD_ID", "shard-0")
 	nodeID := envOrDefault("MATCHING_NODE_ID", shardID+"-node-1")
 	rpcAddr := envOrDefault("MATCHING_RPC_ADDR", "127.0.0.1:41001")
+	replAddr := envOrDefault("MATCHING_REPL_ADDR", "127.0.0.1:42001")
 	metricsAddr := envOrDefault("MATCHING_METRICS_ADDR", "127.0.0.1:39191")
 	walDir := envOrDefault("MATCHING_WAL_DIR", filepath.Join("data", "matching-core", shardID, nodeID, "wal"))
 	symbols := parseCSV(envOrDefault("MATCHING_SYMBOLS", "BTC-USDT,ETH-USDT"))
@@ -78,8 +80,23 @@ func main() {
 
 	var routeCache *cpEtcd.RouteCache
 	var ready atomic.Bool
+	var idemMu sync.Mutex
+	idemCache := make(map[string]matchingrpc.Response)
 
-	rpcServer := matchingrpc.NewServer(4096, func(ctx context.Context, req matchingrpc.Request) matchingrpc.Response {
+	broadcaster := replication.NewBroadcaster()
+	replLn, err := net.Listen("tcp", replAddr)
+	if err != nil {
+		log.Fatalf("listen replication %s: %v", replAddr, err)
+	}
+	go func() {
+		if err := broadcaster.Serve(replLn); err != nil {
+			logrus.WithError(err).Error("replication broadcaster stopped")
+		}
+	}()
+	defer broadcaster.Close()
+
+	var rpcServer *matchingrpc.Server
+	rpcServer = matchingrpc.NewServer(4096, func(ctx context.Context, req matchingrpc.Request) matchingrpc.Response {
 		if routeCache != nil {
 			mode := routeCache.TradingMode()
 			if mode == cpEtcd.TradingModeHalted {
@@ -88,6 +105,15 @@ func main() {
 			if mode == cpEtcd.TradingModeCancelOnly && req.Type != matchingrpc.CmdCancelOrder {
 				return matchingrpc.Response{Status: matchingrpc.StatusRejected, Error: "cancel-only mode active"}
 			}
+		}
+
+		if req.ClientOrderID != "" {
+			idemMu.Lock()
+			if cached, ok := idemCache[req.Symbol+":"+req.ClientOrderID]; ok {
+				idemMu.Unlock()
+				return cached
+			}
+			idemMu.Unlock()
 		}
 
 		if _, ok := books[req.Symbol]; !ok {
@@ -156,12 +182,29 @@ func main() {
 			})
 		}
 
-		return matchingrpc.Response{
+		out := matchingrpc.Response{
 			Status:        matchingrpc.StatusOK,
 			SequenceIndex: res.Index,
 			OrderID:       uint64(cmd.OrderID),
 			Fills:         fills,
 		}
+		if req.ClientOrderID != "" {
+			idemMu.Lock()
+			idemCache[req.Symbol+":"+req.ClientOrderID] = out
+			idemMu.Unlock()
+		}
+		broadcaster.Publish(replication.Record{
+			Epoch:      rpcServer.CurrentEpoch(),
+			SeqIndex:   res.Index,
+			Symbol:     cmd.Market,
+			Kind:       cmd.Kind,
+			OrderID:    uint64(cmd.OrderID),
+			UserID:     cmd.UserID,
+			Bid:        cmd.Bid,
+			PriceTicks: int64(cmd.Price),
+			QtyLots:    int64(cmd.Size),
+		})
+		return out
 	})
 
 	ln, err := net.Listen("tcp", rpcAddr)
@@ -233,8 +276,43 @@ func main() {
 		_ = svcLease.Deregister(ctx)
 	}()
 
+	standbyCtx, stopStandby := context.WithCancel(appCtx)
+	standbyDone := make(chan struct{})
+	go func() {
+		defer close(standbyDone)
+		applier := replication.NewEpochApplier(func(rec replication.Record) error {
+			cmd := command.Command{
+				Kind:    rec.Kind,
+				Market:  rec.Symbol,
+				OrderID: engine.OrderID(rec.OrderID),
+				UserID:  rec.UserID,
+				Bid:     rec.Bid,
+				Size:    engine.QtyLots(rec.QtyLots),
+				Price:   engine.PriceTicks(rec.PriceTicks),
+			}
+			_, err := seq.Submit(standbyCtx, cmd)
+			return err
+		})
+		for {
+			if standbyCtx.Err() != nil {
+				return
+			}
+			route, ok := routeCache.LookupShard(shardID)
+			if ok && route.ReplEndpoint != "" && route.PrimaryID != nodeID {
+				_ = replication.Follow(standbyCtx, route.ReplEndpoint, applier)
+			}
+			select {
+			case <-standbyCtx.Done():
+				return
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+	}()
+
 	elector := cpEtcd.NewShardElector(cli)
-	leadership, err := elector.Campaign(appCtx, shardID, nodeID, rpcAddr, 10)
+	leadership, err := elector.CampaignWithRepl(appCtx, shardID, nodeID, rpcAddr, replAddr, 10)
+	stopStandby()
+	<-standbyDone
 	if err != nil {
 		log.Fatalf("campaign shard %s: %v", shardID, err)
 	}
@@ -245,6 +323,7 @@ func main() {
 		"node":    nodeID,
 		"epoch":   leadership.Epoch(),
 		"rpc":     rpcAddr,
+		"repl":    replAddr,
 		"symbols": strings.Join(symbols, ","),
 	}).Info("matching-core elected shard primary")
 
@@ -260,8 +339,6 @@ func main() {
 		ready.Store(false)
 		logrus.Error("etcd leadership lease lost; stepped down to prevent split-brain")
 	}
-
-	_ = clientv3.ErrNoAvailableEndpoints
 }
 
 func parseCSV(raw string) []string {

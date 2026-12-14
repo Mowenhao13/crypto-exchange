@@ -29,12 +29,13 @@ const (
 )
 
 type ShardRoute struct {
-	ShardID   string     `json:"shard_id"`
-	PrimaryID string     `json:"primary_id"`
-	Endpoint  string     `json:"endpoint"`
-	Epoch     uint64     `json:"epoch"`
-	State     ShardState `json:"state"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ShardID      string     `json:"shard_id"`
+	PrimaryID    string     `json:"primary_id"`
+	Endpoint     string     `json:"endpoint"`
+	ReplEndpoint string     `json:"repl_endpoint,omitempty"`
+	Epoch        uint64     `json:"epoch"`
+	State        ShardState `json:"state"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 type MarketMeta struct {

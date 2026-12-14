@@ -60,6 +60,11 @@ func NewShardElector(client *Client) *ShardElector {
 // Campaign blocks until this node wins primary election for shardID or ctx is cancelled.
 // Upon winning, it atomically increments the shard's fencing epoch and publishes the shard route.
 func (e *ShardElector) Campaign(ctx context.Context, shardID, nodeID, endpoint string, ttlSeconds int) (*Leadership, error) {
+	return e.CampaignWithRepl(ctx, shardID, nodeID, endpoint, "", ttlSeconds)
+}
+
+// CampaignWithRepl is like Campaign but also advertises the Primary's WAL replication endpoint.
+func (e *ShardElector) CampaignWithRepl(ctx context.Context, shardID, nodeID, endpoint, replEndpoint string, ttlSeconds int) (*Leadership, error) {
 	if e == nil || e.client == nil || e.client.raw == nil {
 		return nil, errors.New("controlplane/etcd: nil client")
 	}
@@ -89,12 +94,13 @@ func (e *ShardElector) Campaign(ctx context.Context, shardID, nodeID, endpoint s
 	}
 
 	route := ShardRoute{
-		ShardID:   shardID,
-		PrimaryID: nodeID,
-		Endpoint:  endpoint,
-		Epoch:     epoch,
-		State:     ShardStateActive,
-		UpdatedAt: time.Now().UTC(),
+		ShardID:      shardID,
+		PrimaryID:    nodeID,
+		Endpoint:     endpoint,
+		ReplEndpoint: replEndpoint,
+		Epoch:        epoch,
+		State:        ShardStateActive,
+		UpdatedAt:    time.Now().UTC(),
 	}
 	routePayload, err := json.Marshal(route)
 	if err != nil {

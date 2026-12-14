@@ -16,6 +16,7 @@ import (
 	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/matchingrpc"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/risk"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/sirupsen/logrus"
@@ -113,6 +114,7 @@ func main() {
 	pool := newShardClientPool()
 	defer pool.closeAll()
 
+	ledger := risk.NewShardedLedger(16)
 	telemetry.SetChecks(func() error { return nil }, func() error { return nil })
 
 	e := echo.New()
@@ -127,6 +129,31 @@ func main() {
 	e.GET("/routes", func(c echo.Context) error {
 		// Pure lock-free local RouteSnapshot read (zero etcd RPC).
 		return c.JSON(http.StatusOK, routeCache.Snapshot())
+	})
+	e.POST("/accounts/:userID/credit", func(c echo.Context) error {
+		uid, err := strconv.ParseInt(c.Param("userID"), 10, 64)
+		if err != nil || uid <= 0 {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "valid userID required"})
+		}
+		var req struct {
+			Asset  string `json:"asset"`
+			Amount int64  `json:"amount"`
+		}
+		if err := c.Bind(&req); err != nil || req.Asset == "" || req.Amount <= 0 {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "asset and positive amount required"})
+		}
+		if err := ledger.Credit(uid, req.Asset, req.Amount); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		}
+		return c.JSON(http.StatusOK, ledger.BalanceOf(uid, req.Asset))
+	})
+	e.GET("/accounts/:userID/balance", func(c echo.Context) error {
+		uid, err := strconv.ParseInt(c.Param("userID"), 10, 64)
+		asset := strings.TrimSpace(c.QueryParam("asset"))
+		if err != nil || uid <= 0 || asset == "" {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "valid userID and asset query required"})
+		}
+		return c.JSON(http.StatusOK, ledger.BalanceOf(uid, asset))
 	})
 
 	e.POST("/order", func(c echo.Context) error {
@@ -151,27 +178,68 @@ func main() {
 			cmdType = matchingrpc.CmdPlaceMarket
 		}
 
-		// Hot-path zero-RPC routing via atomic.Pointer RouteCache.
-		route, ok := routeCache.LookupMarketRoute(body.Symbol)
-		if !ok {
-			return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "no active shard route for symbol"})
+		// Optional pre-trade sharded risk freeze when client_order_id + user_id are supplied and balance exists.
+		var reserveKey string
+		if body.ClientOrderID != "" && body.UserID > 0 {
+			parts := strings.SplitN(body.Symbol, "-", 2)
+			if len(parts) == 2 {
+				asset, amount := parts[0], body.QtyLots
+				if body.Bid && body.PriceTicks > 0 {
+					asset = parts[1]
+					amount = body.PriceTicks * body.QtyLots
+				}
+				if b := ledger.BalanceOf(body.UserID, asset); b.Available > 0 || b.Frozen > 0 {
+					reserveKey = body.Symbol + ":" + body.ClientOrderID
+					if err := ledger.Reserve(reserveKey, body.UserID, asset, amount); err != nil {
+						return c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
+					}
+				}
+			}
 		}
 
-		resp, err := pool.get(route.Endpoint).Send(c.Request().Context(), matchingrpc.Request{
-			ShardID:       route.ShardID,
-			ExpectedEpoch: route.Epoch,
-			Symbol:        body.Symbol,
-			Type:          cmdType,
-			UserID:        body.UserID,
-			ClientOrderID: body.ClientOrderID,
-			Bid:           body.Bid,
-			PriceTicks:    body.PriceTicks,
-			QtyLots:       body.QtyLots,
-		})
-		if err != nil {
-			return c.JSON(http.StatusBadGateway, map[string]string{"error": err.Error()})
+		// Dynamic routing with bounded failover retry on NOT_LEADER / EPOCH_MISMATCH / dial error.
+		var resp matchingrpc.Response
+		var sendErr error
+		var lastEpoch uint64
+		for attempt := 0; attempt < 5; attempt++ {
+			route, ok := routeCache.LookupMarketRoute(body.Symbol)
+			if !ok {
+				sendErr = errors.New("no active shard route for symbol")
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+			if attempt > 0 && route.Epoch == lastEpoch {
+				time.Sleep(150 * time.Millisecond)
+				continue
+			}
+			lastEpoch = route.Epoch
+
+			resp, sendErr = pool.get(route.Endpoint).Send(c.Request().Context(), matchingrpc.Request{
+				ShardID:       route.ShardID,
+				ExpectedEpoch: route.Epoch,
+				Symbol:        body.Symbol,
+				Type:          cmdType,
+				UserID:        body.UserID,
+				ClientOrderID: body.ClientOrderID,
+				Bid:           body.Bid,
+				PriceTicks:    body.PriceTicks,
+				QtyLots:       body.QtyLots,
+			})
+			if sendErr == nil && resp.Status != matchingrpc.StatusNotLeader && resp.Status != matchingrpc.StatusEpochMismatch {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		if sendErr != nil {
+			if reserveKey != "" {
+				_ = ledger.Release(reserveKey, body.UserID)
+			}
+			return c.JSON(http.StatusBadGateway, map[string]string{"error": sendErr.Error()})
 		}
 		if resp.Status != matchingrpc.StatusOK {
+			if reserveKey != "" {
+				_ = ledger.Release(reserveKey, body.UserID)
+			}
 			code := http.StatusUnprocessableEntity
 			if resp.Status == matchingrpc.StatusOverloaded {
 				code = http.StatusTooManyRequests
