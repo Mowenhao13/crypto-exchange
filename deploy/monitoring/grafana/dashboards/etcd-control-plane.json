@@ -1,0 +1,1976 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "5-Node etcd Control Plane monitoring: leader election & member health, disk WAL/backend fsync latency, Raft consensus & proposals, storage capacity & DB size, and control-plane boundary guardrails.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Crypto Exchange Soak Dashboard",
+      "tooltip": "Switch to Exchange Soak dashboard",
+      "type": "link",
+      "url": "/d/crypto-exchange-soak"
+    }
+  ],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 100,
+      "panels": [],
+      "title": "1. Cluster Leader Election & Member Health (集群选主与成员健康)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Number of healthy scraped etcd members out of 5. Quorum requires >= 3 members.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3
+              },
+              {
+                "color": "green",
+                "value": 5
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum(up{job=\"etcd-control-plane\"}) or vector(0)",
+          "instant": true,
+          "legendFormat": "Members Up",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Members Up (Quorum >= 3)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Whether every reachable etcd member sees a valid Raft leader (1 = healthy, 0 = leaderless / quorum lost).",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "text": "NO LEADER"
+                },
+                "1": {
+                  "color": "green",
+                  "text": "HAS LEADER"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "min(etcd_server_has_leader{job=\"etcd-control-plane\"}) or vector(0)",
+          "instant": true,
+          "legendFormat": "Has Leader",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Cluster Has Leader",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Total members reporting etcd_server_is_leader == 1. Must be exactly 1 in steady state.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum(etcd_server_is_leader{job=\"etcd-control-plane\"}) or vector(0)",
+          "instant": true,
+          "legendFormat": "Active Leaders",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Active Leader Count",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Scrape liveness of each individual etcd control-plane member (etcd-1..etcd-5).",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "text": "DOWN"
+                },
+                "1": {
+                  "color": "green",
+                  "text": "UP"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "up{job=\"etcd-control-plane\"}",
+          "instant": true,
+          "legendFormat": "{{node}} ({{instance}})",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Member Health (UP / DOWN)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Maximum number of Raft leader changes seen by any member over the last 15 minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(increase(etcd_server_leader_changes_seen_total{job=\"etcd-control-plane\"}[15m])) or vector(0)",
+          "instant": false,
+          "legendFormat": "Leader Changes (15m)",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Leader Changes (15m)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Per-member leadership state (1 = Leader, 0 = Follower) and 5m leader change count.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "decimals": 0,
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "etcd_server_is_leader{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} is_leader",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "increase(etcd_server_leader_changes_seen_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} leader_changes_5m",
+          "refId": "B"
+        }
+      ],
+      "title": "Leader Election Timeline & Changes (5m)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Peer-to-peer Raft network RTT p99 and peer send failure rate.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*failures/s$"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le, node, instance) (rate(etcd_network_peer_round_trip_time_seconds_bucket{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{node}} peer RTT p99",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum by (node, instance) (rate(etcd_network_peer_sent_failures_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m]))",
+          "legendFormat": "{{node}} send failures/s",
+          "refId": "B"
+        }
+      ],
+      "title": "Peer Network RTT (p99) & Send Failures",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 200,
+      "panels": [],
+      "title": "2. Disk Fsync Latency (磁盘落盘延迟 fsync)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Cluster-wide worst-member WAL fsync p99. Healthy < 10ms, warning > 25ms, critical > 100ms.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.025
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 13
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(histogram_quantile(0.99, sum by (le, instance) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job=\"etcd-control-plane\"}[5m]))))",
+          "legendFormat": "Max WAL fsync p99",
+          "refId": "A"
+        }
+      ],
+      "title": "Cluster Max WAL Fsync p99",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Cluster-wide worst-member BoltDB backend commit p99. Healthy < 25ms, warning > 50ms, critical > 250ms.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.05
+              },
+              {
+                "color": "red",
+                "value": 0.25
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 13
+      },
+      "id": 9,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(histogram_quantile(0.99, sum by (le, instance) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job=\"etcd-control-plane\"}[5m]))))",
+          "legendFormat": "Max Backend Commit p99",
+          "refId": "A"
+        }
+      ],
+      "title": "Cluster Max Backend Commit p99",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "WAL write throughput per etcd member (bytes/sec). Sustained high write rate indicates control-plane misuse.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_disk_wal_write_bytes_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} WAL write",
+          "refId": "A"
+        }
+      ],
+      "title": "WAL Write Throughput (Bytes/s)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Per-member WAL fsync latency quantiles (p50, p95, p99). Watch for disk contention with matching-core WAL.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.025
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le, node, instance) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{node}} WAL fsync p99",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le, node, instance) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{node}} WAL fsync p95",
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.50, sum by (le, node, instance) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{node}} WAL fsync p50",
+          "refId": "C"
+        }
+      ],
+      "title": "WAL Fsync Duration by Member (p50 / p95 / p99)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Per-member BoltDB backend commit latency quantiles (p50, p99).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.05
+              },
+              {
+                "color": "red",
+                "value": 0.25
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le, node, instance) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{node}} backend commit p99",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.50, sum by (le, node, instance) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{node}} backend commit p50",
+          "refId": "B"
+        }
+      ],
+      "title": "Backend BoltDB Commit Duration (p50 / p99)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 300,
+      "panels": [],
+      "title": "3. Raft Consensus & Proposal Status (Raft 共识与提案状态)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Maximum pending Raft proposals across all members.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 20
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 25
+      },
+      "id": 13,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(etcd_server_proposals_pending{job=\"etcd-control-plane\"}) or vector(0)",
+          "legendFormat": "Pending Proposals",
+          "refId": "A"
+        }
+      ],
+      "title": "Pending Proposals (Max)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Total failed Raft proposals across the cluster over the last 5 minutes. Any > 0 warrants investigation.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 25
+      },
+      "id": 14,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum(increase(etcd_server_proposals_failed_total{job=\"etcd-control-plane\"}[5m])) or vector(0)",
+          "legendFormat": "Failed Proposals (5m)",
+          "refId": "A"
+        }
+      ],
+      "title": "Failed Proposals (5m)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Maximum difference between committed and applied proposals on any member.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 100
+              },
+              {
+                "color": "red",
+                "value": 500
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 25
+      },
+      "id": 15,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(etcd_server_proposals_committed_total{job=\"etcd-control-plane\"} - etcd_server_proposals_applied_total{job=\"etcd-control-plane\"}) or vector(0)",
+          "legendFormat": "Max Apply Lag",
+          "refId": "A"
+        }
+      ],
+      "title": "Max Apply Lag (Committed - Applied)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Cluster Raft proposal commit throughput (proposals/sec). Control-plane steady state should remain low.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 200
+              },
+              {
+                "color": "red",
+                "value": 500
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 25
+      },
+      "id": 16,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(rate(etcd_server_proposals_committed_total{job=\"etcd-control-plane\"}[5m])) or vector(0)",
+          "legendFormat": "Committed/s",
+          "refId": "A"
+        }
+      ],
+      "title": "Proposal Commit Rate",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Per-member Raft proposals committed and applied per second.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 29
+      },
+      "id": 17,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_server_proposals_committed_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} committed/s",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_server_proposals_applied_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} applied/s",
+          "refId": "B"
+        }
+      ],
+      "title": "Raft Proposals Committed & Applied Rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Raft pending proposals, failed proposal rate, apply lag, and slow apply / slow read index rates.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 29
+      },
+      "id": 18,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "etcd_server_proposals_pending{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} pending",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_server_proposals_failed_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} failed/s",
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "etcd_server_proposals_committed_total{job=\"etcd-control-plane\", instance=~\"$instance\"} - etcd_server_proposals_applied_total{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} apply_lag",
+          "refId": "C"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_server_slow_apply_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} slow_apply/s",
+          "refId": "D"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_server_slow_read_indexes_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} slow_read_index/s",
+          "refId": "E"
+        }
+      ],
+      "title": "Raft Pending, Failed, Apply Lag & Slow Ops",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "id": 400,
+      "panels": [],
+      "title": "4. Storage Capacity & DB Size (存储容量与 DB 大小)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Worst-member BoltDB physical size divided by configured quota_backend_bytes. At 100%, etcd raises NOSPACE alarm and rejects writes.",
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.7
+              },
+              {
+                "color": "red",
+                "value": 0.85
+              }
+            ]
+          },
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 37
+      },
+      "id": 19,
+      "options": {
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(etcd_mvcc_db_total_size_in_bytes{job=\"etcd-control-plane\"} / etcd_server_quota_backend_bytes{job=\"etcd-control-plane\"})",
+          "legendFormat": "Max Quota Usage",
+          "refId": "A"
+        }
+      ],
+      "title": "Max DB Quota Usage",
+      "type": "gauge"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Maximum physical BoltDB file size across the 5 members (counts toward quota).",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1073741824
+              },
+              {
+                "color": "red",
+                "value": 1610612736
+              }
+            ]
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 37
+      },
+      "id": 20,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(etcd_mvcc_db_total_size_in_bytes{job=\"etcd-control-plane\"})",
+          "legendFormat": "Max Physical DB",
+          "refId": "A"
+        }
+      ],
+      "title": "Max Physical DB Size",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Maximum live (in-use) BoltDB size across members. Gap vs Physical Size indicates fragmentation awaiting defrag.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 536870912
+              }
+            ]
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 37
+      },
+      "id": 21,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max(etcd_mvcc_db_total_size_in_use_in_bytes{job=\"etcd-control-plane\"})",
+          "legendFormat": "Max In-Use DB",
+          "refId": "A"
+        }
+      ],
+      "title": "Max In-Use DB Size",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Configured --quota-backend-bytes storage quota limit (default target: 2 GiB).",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 37
+      },
+      "id": 22,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "min(etcd_server_quota_backend_bytes{job=\"etcd-control-plane\"})",
+          "legendFormat": "Quota Limit",
+          "refId": "A"
+        }
+      ],
+      "title": "Backend Quota Limit",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "BoltDB physical allocated size vs live in-use size vs configured backend quota.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "bytes"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*quota_limit$"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    8,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 41
+      },
+      "id": 23,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "etcd_mvcc_db_total_size_in_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} physical_size",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "etcd_mvcc_db_total_size_in_use_in_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} in_use_size",
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "min(etcd_server_quota_backend_bytes{job=\"etcd-control-plane\"})",
+          "legendFormat": "cluster quota_limit",
+          "refId": "C"
+        }
+      ],
+      "title": "DB Physical Size vs In-Use Size vs Quota",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Backend quota utilization ratio and BoltDB fragmentation ratio per member.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "max": 1,
+          "min": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 41
+      },
+      "id": 24,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "etcd_mvcc_db_total_size_in_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"} / etcd_server_quota_backend_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} quota_usage",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "(etcd_mvcc_db_total_size_in_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"} - etcd_mvcc_db_total_size_in_use_in_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"}) / clamp_min(etcd_mvcc_db_total_size_in_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"}, 1)",
+          "legendFormat": "{{node}} fragmentation",
+          "refId": "B"
+        }
+      ],
+      "title": "DB Quota Utilization & Fragmentation Ratio",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "id": 500,
+      "panels": [],
+      "title": "5. Control-Plane Guardrails & Resource Footprint (控制面边界守护与单机资源占用)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Total MVCC keys and active watchers. Guardrail: etcd must remain Control-Plane-only (steady-state keys < 10,000).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "decimals": 0,
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 49
+      },
+      "id": 25,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "etcd_debugging_mvcc_keys_total{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} mvcc_keys",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "etcd_debugging_mvcc_watcher_total{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} active_watchers",
+          "refId": "B"
+        }
+      ],
+      "title": "Control-Plane Key Count & Active Watchers",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "KV Put / Delete / Range operations per second. High sustained Put/Range rate indicates hot-path data-plane traffic leaking into etcd.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 49
+      },
+      "id": 26,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_mvcc_put_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} put/s",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_mvcc_delete_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} delete/s",
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(etcd_mvcc_range_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} range/s",
+          "refId": "C"
+        }
+      ],
+      "title": "Control-Plane KV Operations Rate (Put / Delete / Range)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Process resident memory (RSS) and Go heap alloc per etcd member to track single-host simulation footprint.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
+      "id": 27,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "process_resident_memory_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} RSS",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "go_memstats_alloc_bytes{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} go_heap_alloc",
+          "refId": "B"
+        }
+      ],
+      "title": "etcd Memory RSS & Go Heap (Single-Host Footprint)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "CPU cores consumed, goroutines, and open file descriptors per etcd member.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*cpu_cores$"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*(goroutines|open_fds)$"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 56
+      },
+      "id": 28,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "rate(process_cpu_seconds_total{job=\"etcd-control-plane\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{node}} cpu_cores",
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "go_goroutines{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} goroutines",
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "process_open_fds{job=\"etcd-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{node}} open_fds",
+          "refId": "C"
+        }
+      ],
+      "title": "etcd CPU Cores, Goroutines & Open FDs",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 40,
+  "tags": [
+    "crypto-exchange",
+    "etcd",
+    "control-plane",
+    "distributed"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values(up{job=\"etcd-control-plane\"}, instance)",
+        "includeAll": true,
+        "label": "Member",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": {
+          "qryType": 1,
+          "query": "label_values(up{job=\"etcd-control-plane\"}, instance)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "Asia/Shanghai",
+  "title": "etcd Control Plane (5-Node Cluster)",
+  "uid": "etcd-control-plane",
+  "version": 1,
+  "weekStart": ""
+}

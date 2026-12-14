@@ -3,8 +3,10 @@
 This directory contains both a Docker Compose reference and the native systemd
 deployment used on the current host. The current host does not use containers.
 
-For a panel-by-panel explanation of the provisioned Grafana dashboard, see
-[`docs/monitoring/soak-dashboard-metrics.md`](../../docs/monitoring/soak-dashboard-metrics.md).
+For panel-by-panel explanations of the provisioned Grafana dashboards, see:
+
+- [`docs/monitoring/soak-dashboard-metrics.md`](../../docs/monitoring/soak-dashboard-metrics.md) (`crypto-exchange-soak`)
+- [`docs/monitoring/etcd-control-plane-metrics.md`](../../docs/monitoring/etcd-control-plane-metrics.md) (`etcd-control-plane`, 5-node etcd control plane)
 
 ## Components
 

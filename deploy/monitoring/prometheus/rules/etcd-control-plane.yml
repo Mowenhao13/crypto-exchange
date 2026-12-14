@@ -1,0 +1,122 @@
+groups:
+  - name: etcd-control-plane
+    rules:
+      - alert: EtcdClusterQuorumLost
+        expr: (sum(up{job="etcd-control-plane"}) or vector(0)) < 3
+        for: 30s
+        labels:
+          severity: critical
+          plane: control-plane
+        annotations:
+          summary: etcd 5-node control plane lost quorum (< 3 members up)
+          description: Fewer than 3 etcd members are reachable; shard leader election and metadata writes are unavailable.
+
+      - alert: EtcdMemberDown
+        expr: up{job="etcd-control-plane"} == 0
+        for: 1m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd control-plane member {{ $labels.node }} ({{ $labels.instance }}) is down
+          description: A 5-node etcd member has been unreachable for 1 minute; fault tolerance margin is reduced.
+
+      - alert: EtcdNoLeader
+        expr: etcd_server_has_leader{job="etcd-control-plane"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          plane: control-plane
+        annotations:
+          summary: etcd member {{ $labels.node }} has no Raft leader
+          description: Control-plane consensus cannot commit leader leases or routing updates.
+
+      - alert: EtcdHighLeaderChanges
+        expr: increase(etcd_server_leader_changes_seen_total{job="etcd-control-plane"}[15m]) >= 3
+        for: 1m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd control plane experienced >= 3 leader changes in 15m
+          description: Inspect WAL fsync latency, CPU contention with matching-core, or injected faults on {{ $labels.node }}.
+
+      - alert: EtcdWalFsyncLatencyWarning
+        expr: histogram_quantile(0.99, sum by (le, node, instance) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="etcd-control-plane"}[5m]))) > 0.025
+        for: 3m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd WAL fsync p99 exceeds 25ms on {{ $labels.node }}
+          description: Disk I/O contention is elevating etcd WAL fsync tail latency; verify disk isolation from matching-core WAL.
+
+      - alert: EtcdWalFsyncLatencyCritical
+        expr: histogram_quantile(0.99, sum by (le, node, instance) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="etcd-control-plane"}[5m]))) > 0.1
+        for: 1m
+        labels:
+          severity: critical
+          plane: control-plane
+        annotations:
+          summary: etcd WAL fsync p99 exceeds 100ms on {{ $labels.node }}
+          description: Severe disk stall threatens Raft heartbeat and election stability.
+
+      - alert: EtcdBackendCommitLatencyHigh
+        expr: histogram_quantile(0.99, sum by (le, node, instance) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job="etcd-control-plane"}[5m]))) > 0.05
+        for: 3m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd BoltDB backend commit p99 exceeds 50ms on {{ $labels.node }}
+          description: Backend commit tail latency is elevated; check DB size, compaction, and disk I/O.
+
+      - alert: EtcdProposalsFailed
+        expr: increase(etcd_server_proposals_failed_total{job="etcd-control-plane"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd Raft proposals failed on {{ $labels.node }}
+          description: Control-plane write proposals failed within the last 5 minutes; inspect leader health and fsync latency.
+
+      - alert: EtcdProposalsPendingHigh
+        expr: etcd_server_proposals_pending{job="etcd-control-plane"} > 10
+        for: 2m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd pending Raft proposals > 10 on {{ $labels.node }}
+          description: Raft consensus pipeline is backing up.
+
+      - alert: EtcdDatabaseQuotaUsageWarning
+        expr: (etcd_mvcc_db_total_size_in_bytes{job="etcd-control-plane"} / etcd_server_quota_backend_bytes{job="etcd-control-plane"}) > 0.7
+        for: 5m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd DB quota usage exceeds 70% on {{ $labels.node }}
+          description: Check auto-compaction, run rolling defrag, and confirm no data-plane state is leaking into etcd.
+
+      - alert: EtcdDatabaseQuotaUsageCritical
+        expr: (etcd_mvcc_db_total_size_in_bytes{job="etcd-control-plane"} / etcd_server_quota_backend_bytes{job="etcd-control-plane"}) > 0.85
+        for: 2m
+        labels:
+          severity: critical
+          plane: control-plane
+        annotations:
+          summary: etcd DB quota usage exceeds 85% on {{ $labels.node }}
+          description: Approaching NOSPACE write-lock alarm; compact and defrag immediately.
+
+      - alert: EtcdControlPlaneKeyCountAnomaly
+        expr: etcd_debugging_mvcc_keys_total{job="etcd-control-plane"} > 10000
+        for: 5m
+        labels:
+          severity: warning
+          plane: control-plane
+        annotations:
+          summary: etcd MVCC key count exceeds 10,000 on {{ $labels.node }}
+          description: Possible architectural boundary violation (data-plane state written into control-plane etcd).
