@@ -277,8 +277,21 @@ case "$cmd" in
     rm -rf "$ETCD_CLUSTER_ROOT"
     echo "removed $ETCD_CLUSTER_ROOT"
     ;;
+  run)
+    require_bins
+    trap 'stop_all; exit 0' INT TERM
+    if [[ "$ETCD_USE_TOXIPROXY" == "true" ]]; then
+      start_toxiproxy
+    fi
+    start_etcd
+    status_all
+    echo "5-node etcd + toxiproxy running in foreground daemon mode..."
+    while true; do
+      sleep 15
+    done
+    ;;
   *)
-    echo "Usage: $0 {start|stop|restart|status|health|snapshot|clean --yes}" >&2
+    echo "Usage: $0 {start|stop|restart|status|health|snapshot|run|clean --yes}" >&2
     exit 1
     ;;
 esac
