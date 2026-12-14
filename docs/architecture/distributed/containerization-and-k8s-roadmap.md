@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | **容器权限** | 当前用户未加入 `docker` 组，无法运行 Docker / Docker Compose / kind / minikube | **当前阶段零容器依赖**：全部服务与 5 节点 etcd 均使用普通用户态二进制进程运行 |
 | **系统权限** | 当前用户无 `sudo` 权限，无法写入 `/etc/systemd/system`、`/opt/`、挂载 Local PV，也无法使用需要 `CAP_NET_ADMIN` 的 `tc netem` / `iptables` | 二进制安装到 `$HOME/.local/bin`，数据与日志写入用户可写目录，采用独立端口段与用户态脚本管理；网络故障注入采用纯用户态 **Toxiproxy** |
-| **集群与故障模拟** | 单台宿主机需验证真实分布式拓扑、Quorum 容错、弱网抖动、网络分区、选主切换与脑裂防护 | 单机部署 **5 节点 etcd 集群**（Quorum=3，容忍 2 节点同时失效）+ 多进程分片实例 + **Toxiproxy** TCP 故障代理模拟真实弱网与网络分区 |
+| **集群与故障模拟** | 单台宿主机先完成分布式拓扑、Quorum 容错、弱网/分区、选主切换与脑裂防护验证；再平滑扩展至 3 节点 Tailscale 跨机集群 | **阶段 A（单机模拟）**：5 节点 etcd（Quorum=3）+ 多进程分片 + **Toxiproxy**；<br>**阶段 B（3 节点 Tailscale 实网）**：`mowenhao` + `halllo-max-studio` + `gpu3` 跨机部署（3 节点 etcd Quorum=2） |
 | **远期演进** | 生产环境最终需跨物理机部署并统一运维编排 | 保留第 5 节与第 6 节的容器化/K8s 生产约束清单，确保单机模拟阶段的接口、指标与 Fencing 协议可无缝迁移 |
 
 ### 1.2 核心工程约束
@@ -226,6 +226,58 @@ etcd 基于 Raft 共识且每次写操作均需多数派落盘（`fsync`），�
 
 - **测试自动化集成**：在 Go 集成测试与 Porcupine 线性一致性测试套件中直接调用 `github.com/Shopify/toxiproxy/v2/client` 编排 T1–T5 故障注入与恢复，确保每次测试均可复现，且全部测试日志、Prometheus 指标快照与性能对比归档至 `docs/testing/`。
 
+### 3.6 3 节点 Tailscale 跨机分布式集群规划（`halllo-max-studio` / `mowenhao` / `gpu3`）
+
+在完成单机 5 节点 etcd + Toxiproxy 验证后，真实跨机分布式集群将基于当前 Tailscale 账号下的三台 Linux 主机组建，所有跨机服务**仅绑定各自 Tailscale IPv4**（不暴露公网 `0.0.0.0`）。
+
+#### 节点硬件与当前 Tailscale 网络实测基线
+
+| 主机名 | Tailscale IPv4 | CPU / 内存规格 | 当前 Tailscale 实测状态 | 集群角色定位 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`mowenhao`** *(当前机器)* | `100.110.246.22` | `16` 核 / `100 GiB`（约 `91 GiB` 可用） | 在线（本机），已运行 Prometheus `:9090`、Grafana `:3001`、MySQL、ClickHouse、Kafka、ITCH Replay | **控制面 + 观测与存储中心**：`etcd-1`、Prometheus/Grafana、MySQL/ClickHouse/Kafka、`trade-consumers`、`gateway`（本地调试入口） |
+| **`halllo-max-studio`** | `100.106.231.42` | `32` 核 / `62 GiB` | 在线，当前经 `DERP(hmx)` 中继 RTT 约 `68 ms`（直连尚未建立） | **接入与热备节点**：`etcd-2`、`gateway` 主接入组、`marketdata`、`privatedata`、`matching-core` Standby 热备（或低延迟分片） |
+| **`gpu3`** | `100.95.221.14` | `96` 核（部分负载）/ 约 `490 GiB` 可用 | 当前 `tailscale ping` 超时（需先恢复 Tailscale 在线与连通性） | **主力撮合算力池**：`etcd-3`、多交易对 `matching-core` 主分片组（`shard-0..N`，`taskset` 避开 GPU 训练核独占绑核） |
+
+> **网络拓扑提示**：Tailscale 账号内另存在自建中继节点 `halllo-max-derp`（`100.97.75.84`），以及客户端 `halllomacbook-air`（`100.66.224.25`）；当前宿主机 `tailscale status` 提示 `--accept-routes=false`。上线前需确保三节点 `tailscale up` 在线并尽量打通 UDP `41641` P2P 直连。
+
+#### 3 节点跨机 etcd 与服务部署架构
+
+```text
+  +-------------------------------+       Tailscale Mesh       +-------------------------------+
+  | mowenhao (100.110.246.22)     | <========================> | halllo-max-studio             |
+  | 16C / 100GiB                  |     (DERP ~68ms / P2P)     | (100.106.231.42) 32C / 62GiB  |
+  | - etcd-1 (:2379/:2380/:2381)  |                            | - etcd-2 (:2379/:2380/:2381)  |
+  | - Prometheus + Grafana (:3001)|                            | - gateway / marketdata        |
+  | - MySQL / ClickHouse / Kafka  |                            | - privatedata                 |
+  | - trade-consumers             |                            | - matching-core (Standby)     |
+  +---------------+---------------+                            +---------------+---------------+
+                  ^                                                            ^
+                  |                     Tailscale Mesh                         |
+                  +----------------------------+-------------------------------+
+                                               |
+                                               v
+                            +-------------------------------------+
+                            | gpu3 (100.95.221.14)                |
+                            | 96C (部分负载) / ~490GiB 可用        |
+                            | - etcd-3 (:2379/:2380/:2381)        |
+                            | - matching-core Shards 0..N Primary |
+                            |   (独立本地 WAL + 异步复制流)        |
+                            +-------------------------------------+
+```
+
+#### Tailscale 跨机网络关键调优与防坑约束
+
+1. **跨机 etcd 心跳与选举超时调优**：
+   - 当前 `mowenhao <-> halllo-max-studio` 经 `DERP(hmx)` RTT 约为 `68 ms`。若保持单机默认的 `heartbeat=100ms / election-timeout=1000ms`，跨机抖动极易触发误选主。
+   - **跨机 3 节点 etcd 强制参数**：`--heartbeat-interval=250`（250 ms）、`--election-timeout=2500`（2.5 s），Client/Peer/Metrics 统一绑定各自 Tailscale IP（标准端口 `2379` / `2380` / `2381`），Prometheus 从 `mowenhao` 抓取三台主机的 `:2381/metrics`。
+2. **Quorum 容错边界（3 节点 vs 5 节点）**：
+   - 3 节点跨机 etcd 的 Quorum = `2`，最多容忍 **1 台主机**离线或重启；若 `gpu3` 处于维护/离线状态，剩余 `mowenhao + halllo-max-studio` 虽可维持 Quorum，但已无容错冗余。因此生产/压测前必须确认三机均在线。
+3. **跨机热路径亲和与异步 WAL 复制**：
+   - 在 `~68 ms` DERP RTT 未优化为直连前，若 `gateway`（`halllo-max-studio`）跨机调用 `matching-core`（`gpu3`），单笔下单就会叠加 `68 ms+` 网络延迟；**高吞吐低延迟压测时应将 `gateway` 与主分片同机部署（如均在 `gpu3`）或先打通 Tailscale P2P 直连**。
+   - `gpu3 (Primary) -> halllo-max-studio (Standby)` 的 WAL 复制流保持异步非阻塞，绝不让跨机 DERP 延迟拖慢主分片 `Sequencer` 热路径。
+4. **CPU 隔离（针对 `gpu3` 部分负载场景）**：
+   - `gpu3` 存在其他计算/GPU 负载，启动 `matching-core` 与 `etcd-3` 前须通过 `mpstat` / `lscpu` 识别空闲 NUMA 核，并使用 `taskset -c` 将撮合线程绑定至非 GPU/非训练占用核。
+
 ---
 
 ## 4. etcd 控制面监控体系与 Grafana 监控面板
@@ -370,7 +422,19 @@ etcd 仅负责控制面的主备选举与 Epoch 分配；单交易对数据面�
   - 验证旧主在与 etcd 控制面网络分区（Toxiproxy `timeout` 黑洞）或被 `SIGSTOP` 后恢复时，其残留写请求被 **Epoch Fencing** 100% 拦截，零脑裂、零资金超卖；
   - 完整压测与故障恢复日志、内存碎片/GC/CPU profile 归档至 `docs/testing/`。
 
-### Phase 4（远期）：多机生产部署与容器化 / Kubernetes 迁移
+### Phase 4：3 节点 Tailscale 跨机实网部署（`mowenhao` + `halllo-max-studio` + `gpu3`）
+
+- **前置检查**：
+  - 恢复 `gpu3`（`100.95.221.14`）Tailscale 在线状态，使用 `tailscale ping` 验证 `mowenhao`、`halllo-max-studio`、`gpu3` 三节点间连通性与 P2P 直连打洞情况（记录 RTT 基线）。
+- **任务**：
+  - 在三台主机各自用户态部署 3 节点 etcd 集群（绑定 Tailscale IP `:2379/:2380/:2381`，设置 `--heartbeat-interval=250 --election-timeout=2500`），并更新 `mowenhao` 上的 Prometheus 抓取三台主机 `:2381/metrics`；
+  - 按第 3.6 节拓扑在 `gpu3` 部署 `matching-core` 主分片组（`taskset` 避开已有负载核）、在 `halllo-max-studio` 部署 `gateway` / `marketdata` / `privatedata` 与 `matching-core` Standby 热备、在 `mowenhao` 部署 `trade-consumers` 与监控存储栈；
+  - 执行跨机主备切换演练（断开 `gpu3` 上主分片进程或注入 `halllo-max-studio` 链路故障），验证跨机 Epoch Fencing 与热备接管。
+- **验收标准**：
+  - 三节点 etcd `endpoint status` 与 Grafana 面板显示 `3/3 UP`、单一 Leader 稳定、`WAL fsync p99 < 10ms`；
+  - 跨机压测下记录 DERP vs P2P 直连的端到端延迟对比、跨机 WAL 复制滞后与切主恢复时长至 `docs/testing/`。
+
+### Phase 5（远期）：多机容器化与 Kubernetes 迁移
 
 - **任务**：
   - 当具备多机生产环境与容器权限后，将已拆分的进程打包为镜像，无状态层（`gateway`、`marketdata`、`privatedata`、`trade-consumers`）迁入 K8s `Deployment`；
