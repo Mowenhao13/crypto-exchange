@@ -338,7 +338,7 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 			return
 		}
 	}
-	for p.projectedGlobalLive() >= p.worker.cfg.maxOutstanding {
+	for !p.worker.ensureGlobalRoom(p.live + 1) {
 		if len(p.commands) >= p.worker.cfg.maxBatchCommands-2 {
 			p.worker.state.skipped.Add(1)
 			return
@@ -375,11 +375,6 @@ func (p *batchPlanner) planAdd(message itchreplay.Message) {
 		commandIndex:   index,
 		replacementIdx: -1,
 	})
-}
-
-func (p *batchPlanner) projectedGlobalLive() int {
-	delta := p.live - len(p.worker.orders)
-	return int(p.worker.state.liveOrders.Load()) + delta
 }
 
 func (p *batchPlanner) planExecute(message itchreplay.Message) {
@@ -559,6 +554,7 @@ func (w *replayWorker) handleBatch(
 	} else {
 		planner.reset()
 	}
+	defer w.syncGlobalLease()
 	for i := range messages {
 		if len(planner.commands) >= w.cfg.maxBatchCommands-2 {
 			if err := w.flushPlanner(ctx, planner); err != nil {
@@ -886,6 +882,7 @@ func (w *replayWorker) applyBatchActions(
 		}
 	}
 	w.compactLiveRefs()
+	w.syncGlobalLease()
 	if planner != nil {
 		for ref := range affected {
 			planner.syncRef(ref)

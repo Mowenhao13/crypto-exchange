@@ -24,7 +24,7 @@ const (
 	defaultAccountBatchDelay      = 250 * time.Microsecond
 	defaultAccountBatchTimeout    = 30 * time.Second
 	maxReservationsPerTransaction = 16
-	maxBalanceRowsPerUpsert       = 500
+	maxBalanceRowsPerUpsert       = 2_000
 )
 
 // AccountBatchOptions controls the account single-writer executor.

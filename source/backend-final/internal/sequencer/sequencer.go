@@ -56,6 +56,7 @@ type Options struct {
 	SequentialApply       bool
 	ShardedApply          bool
 	ApplyShards           int
+	DedicatedMarkets      []string
 	AccountBatch          bool
 	SkipIdleMarketAdvance bool
 	InitialIndexes        map[string]uint64
@@ -330,6 +331,8 @@ type Sequencer struct {
 	stagedTransactions []command.Transaction
 	stagedResults      []StagedMatchResult
 	applyWorkers       []*marketApplyWorker
+	dedicatedWorkers   map[string]int
+	sharedWorkerStart  int
 	applyWorkersDone   sync.WaitGroup
 	encodeBuf          []byte
 	payloads           [][]byte
@@ -397,6 +400,22 @@ func New(journal *command.Journal, books map[string]*engine.Orderbook, options O
 	if options.ShardedApply {
 		workerQueueDepth := options.MaxBatch/options.ApplyShards + 64
 		sequencer.applyWorkers = make([]*marketApplyWorker, options.ApplyShards)
+		if len(options.DedicatedMarkets) > 0 && options.ApplyShards > 1 {
+			sequencer.dedicatedWorkers = make(map[string]int, len(options.DedicatedMarkets))
+			for _, market := range options.DedicatedMarkets {
+				if market == "" {
+					continue
+				}
+				if _, exists := sequencer.dedicatedWorkers[market]; exists {
+					continue
+				}
+				if len(sequencer.dedicatedWorkers) >= options.ApplyShards-1 {
+					break
+				}
+				sequencer.dedicatedWorkers[market] = len(sequencer.dedicatedWorkers)
+			}
+			sequencer.sharedWorkerStart = len(sequencer.dedicatedWorkers)
+		}
 		for i := range sequencer.applyWorkers {
 			worker := newMarketApplyWorker(i, sequencer.markets, workerQueueDepth)
 			sequencer.applyWorkers[i] = worker
@@ -1115,7 +1134,7 @@ func (s *Sequencer) buildWorkerPositions(batch []submitRequest, limit int) [][]i
 		if command.IsAccountOnlyTransaction(batch[i].transaction) {
 			continue
 		}
-		workerID := marketApplyWorkerID(batch[i].transaction.Command.Market, len(s.applyWorkers))
+		workerID := s.workerForMarket(batch[i].transaction.Command.Market)
 		counts[workerID]++
 	}
 	for workerID, count := range counts {
@@ -1128,10 +1147,23 @@ func (s *Sequencer) buildWorkerPositions(batch []submitRequest, limit int) [][]i
 		if command.IsAccountOnlyTransaction(batch[i].transaction) {
 			continue
 		}
-		workerID := marketApplyWorkerID(batch[i].transaction.Command.Market, len(s.applyWorkers))
+		workerID := s.workerForMarket(batch[i].transaction.Command.Market)
 		positionsByWorker[workerID] = append(positionsByWorker[workerID], i)
 	}
 	return positionsByWorker
+}
+
+func (s *Sequencer) workerForMarket(market string) int {
+	if len(s.dedicatedWorkers) > 0 {
+		if id, ok := s.dedicatedWorkers[market]; ok {
+			return id
+		}
+		sharedCount := len(s.applyWorkers) - s.sharedWorkerStart
+		if sharedCount > 0 {
+			return s.sharedWorkerStart + marketApplyWorkerID(market, sharedCount)
+		}
+	}
+	return marketApplyWorkerID(market, len(s.applyWorkers))
 }
 
 func (s *Sequencer) releaseWorkerPositions(positions [][]int) {

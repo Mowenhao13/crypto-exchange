@@ -39,6 +39,7 @@ type runState struct {
 	errors         atomic.Uint64
 	sourceLoops    atomic.Uint64
 	liveOrders     atomic.Int64
+	plannedLive    atomic.Int64
 	queueDepth     atomic.Int64
 	lastStock      atomic.Value
 	poolStats      atomic.Value
@@ -87,6 +88,30 @@ func (s *runState) currentCommandRate() float64 {
 
 func (s *runState) averageCommandRate() float64 {
 	return ratePerSecond(s.commands.Load(), time.Since(s.started).Seconds())
+}
+
+func (s *runState) tryReserveLive(want, maxGlobal int) int {
+	if want <= 0 || maxGlobal <= 0 {
+		return 0
+	}
+	for {
+		current := s.plannedLive.Load()
+		avail := int64(maxGlobal) - current
+		if avail <= 0 {
+			return 0
+		}
+		grant := min(int64(want), avail)
+		if s.plannedLive.CompareAndSwap(current, current+grant) {
+			return int(grant)
+		}
+	}
+}
+
+func (s *runState) releaseLive(count int) {
+	if count <= 0 {
+		return
+	}
+	s.plannedLive.Add(-int64(count))
 }
 
 func (s *runState) activeCancelRate() float64 {

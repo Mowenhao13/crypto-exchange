@@ -437,3 +437,74 @@ func TestBatchPlannerReinsertedOrderMovesToFIFOTail(t *testing.T) {
 		t.Fatalf("reinserted ref evicted before older ref: got=%d want=2", got)
 	}
 }
+
+func TestGlobalLiveOrderLeasePreventsOvershootAndOverEviction(t *testing.T) {
+	state := newRunState()
+	cfg := config{
+		markets:                 []string{"AAPL-USDT", "MSFT-USDT"},
+		marketByStock:           map[string]string{"AAPL": "AAPL-USDT", "MSFT": "MSFT-USDT"},
+		userIDs:                 []int64{7},
+		workers:                 2,
+		queueDepth:              64,
+		batchSize:               64,
+		maxBatchCommands:        256,
+		maxInflightCommands:     4_096,
+		maxOutstanding:          10,
+		maxOutstandingPerWorker: 10,
+		maxOutstandingPerMarket: 10,
+		maxSharesPerOrder:       1_000,
+		sizeMultiplier:          1,
+	}
+	w0, err := newReplayWorker(0, cfg, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w1, err := newReplayWorker(1, cfg, state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p0 := newBatchPlanner(w0)
+	p1 := newBatchPlanner(w1)
+	for i := 1; i <= 8; i++ {
+		p0.planAdd(itchreplay.Message{
+			Type:        itchreplay.MessageAddNoMPID,
+			StockLocate: 1,
+			Stock:       "AAPL",
+			OrderRef:    uint64(i),
+			Side:        'B',
+			Shares:      10,
+			Price:       1_000_000,
+		})
+	}
+	for i := 101; i <= 108; i++ {
+		p1.planAdd(itchreplay.Message{
+			Type:        itchreplay.MessageAddNoMPID,
+			StockLocate: 2,
+			Stock:       "MSFT",
+			OrderRef:    uint64(i),
+			Side:        'B',
+			Shares:      10,
+			Price:       1_000_000,
+		})
+	}
+
+	if total := p0.live + p1.live; total != 10 {
+		t.Fatalf("total planned live orders=%d want=10 (p0=%d, p1=%d)", total, p0.live, p1.live)
+	}
+	if planned := state.plannedLive.Load(); planned != 10 {
+		t.Fatalf("plannedLive=%d want=10", planned)
+	}
+
+	// Simulate w0 deleting 4 orders and syncing its lease so w1 can use them.
+	for i := 1; i <= 4; i++ {
+		w0.addOrder(uint64(i), liveOrder{market: "AAPL-USDT"})
+	}
+	w0.syncGlobalLease()
+	if got := state.plannedLive.Load(); got != 6 {
+		t.Fatalf("plannedLive after shrink=%d want=6", got)
+	}
+	if !w1.ensureGlobalRoom(p1.live + 4) {
+		t.Fatal("expected w1 to claim released global room")
+	}
+}

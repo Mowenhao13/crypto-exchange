@@ -1471,3 +1471,38 @@ func TestSequencerShardedApplyRetriesDeferredPrepare(t *testing.T) {
 		t.Fatalf("finalize=%v reject=%v", finalize, reject)
 	}
 }
+
+func TestSequencerDedicatedMarketApplyWorker(t *testing.T) {
+	journal, err := command.Open(t.TempDir(), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+
+	applier := &stagedRecordingApplier{}
+	sequencer, err := New(journal, map[string]*engine.Orderbook{
+		"NVDA-USDT": engine.NewOrderbook(),
+		"ETH-USDT":  engine.NewOrderbook(),
+		"BTC-USDT":  engine.NewOrderbook(),
+	}, Options{
+		MaxBatch:           16,
+		MaxDelay:           time.Millisecond,
+		TransactionApplier: applier,
+		ShardedApply:       true,
+		ApplyShards:        4,
+		DedicatedMarkets:   []string{"NVDA-USDT"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sequencer.Close()
+
+	if got := sequencer.workerForMarket("NVDA-USDT"); got != 0 {
+		t.Fatalf("NVDA-USDT worker=%d want=0", got)
+	}
+	for _, market := range []string{"ETH-USDT", "BTC-USDT"} {
+		if got := sequencer.workerForMarket(market); got == 0 || got >= 4 {
+			t.Fatalf("%s worker=%d want in [1,3]", market, got)
+		}
+	}
+}

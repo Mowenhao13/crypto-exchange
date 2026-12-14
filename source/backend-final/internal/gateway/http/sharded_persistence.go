@@ -820,6 +820,13 @@ func sequencerOptionsFromEnv(initial map[string]uint64) (sequencer.Options, erro
 		}
 		options.ApplyShards = parsed
 	}
+	if value := strings.TrimSpace(os.Getenv("EXCHANGE_SEQUENCER_DEDICATED_MARKETS")); value != "" {
+		for _, part := range strings.Split(value, ",") {
+			if market := strings.TrimSpace(part); market != "" {
+				options.DedicatedMarkets = append(options.DedicatedMarkets, market)
+			}
+		}
+	}
 	options.SkipIdleMarketAdvance = envBoolOrDefault(
 		"EXCHANGE_SEQUENCER_SKIP_IDLE_ADVANCE",
 		true,

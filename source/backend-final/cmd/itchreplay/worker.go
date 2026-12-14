@@ -56,6 +56,7 @@ type replayWorker struct {
 	orders       map[uint64]liveOrder
 	liveRefs     []uint64
 	evictAt      int
+	leasedLive   int
 	marketCounts map[string]int
 
 	messageBuf  []itchreplay.Message
@@ -598,6 +599,36 @@ func (w *replayWorker) evictOne(ctx context.Context, market string) bool {
 	return false
 }
 
+func (w *replayWorker) ensureGlobalRoom(desired int) bool {
+	if w.state == nil {
+		return desired <= w.cfg.maxOutstanding
+	}
+	if desired <= w.leasedLive {
+		return w.state.plannedLive.Load() <= int64(w.cfg.maxOutstanding)
+	}
+	needed := desired - w.leasedLive
+	chunk := min(64, max(0, w.cfg.maxOutstanding/16))
+	request := max(needed, chunk)
+	granted := w.state.tryReserveLive(request, w.cfg.maxOutstanding)
+	w.leasedLive += granted
+	return desired <= w.leasedLive
+}
+
+func (w *replayWorker) syncGlobalLease() {
+	if w.state == nil {
+		w.leasedLive = len(w.orders)
+		return
+	}
+	live := len(w.orders)
+	if w.leasedLive > live {
+		w.state.releaseLive(w.leasedLive - live)
+		w.leasedLive = live
+	} else if w.leasedLive < live {
+		w.state.plannedLive.Add(int64(live - w.leasedLive))
+		w.leasedLive = live
+	}
+}
+
 func (w *replayWorker) addOrder(ref uint64, order liveOrder) {
 	if _, exists := w.orders[ref]; exists {
 		return
@@ -609,6 +640,10 @@ func (w *replayWorker) addOrder(ref uint64, order liveOrder) {
 	w.marketCounts[order.market]++
 	w.liveRefs = append(w.liveRefs, ref)
 	w.state.liveOrders.Add(1)
+	if len(w.orders) > w.leasedLive {
+		w.state.plannedLive.Add(int64(len(w.orders) - w.leasedLive))
+		w.leasedLive = len(w.orders)
+	}
 }
 
 func (w *replayWorker) removeOrder(ref uint64) {
@@ -758,6 +793,7 @@ func (w *replayWorker) cancelAll(ctx context.Context) error {
 		}
 	}
 	w.compactLiveRefs()
+	w.syncGlobalLease()
 	if len(w.orders) == 0 {
 		w.orders = make(map[uint64]liveOrder, min(w.cfg.maxOutstandingPerWorker*2, 256))
 		w.marketCounts = make(map[string]int)
