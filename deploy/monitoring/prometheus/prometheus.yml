@@ -52,43 +52,40 @@ scrape_configs:
         labels:
           cluster: crypto-exchange
           service: monitoring
+          node: mowenhao
 
-  - job_name: etcd-control-plane
+  - job_name: distributed-exchange
     metrics_path: /metrics
     scrape_interval: 10s
     static_configs:
       - targets:
-          - 127.0.0.1:23811
+          - 100.95.221.14:39190
         labels:
           cluster: crypto-exchange
-          service: etcd
-          plane: control-plane
-          node: etcd-1
+          node: gpu3
+          role: gateway
+          instance_name: gpu3-gateway
       - targets:
-          - 127.0.0.1:23812
+          - 100.95.221.14:39191
         labels:
           cluster: crypto-exchange
-          service: etcd
-          plane: control-plane
-          node: etcd-2
+          node: gpu3
+          role: matching-core
+          shard: shard-0
+          instance_name: matching-s0-0
       - targets:
-          - 127.0.0.1:23813
+          - 100.95.221.14:39192
         labels:
           cluster: crypto-exchange
-          service: etcd
-          plane: control-plane
-          node: etcd-3
+          node: gpu3
+          role: matching-core
+          shard: shard-0
+          instance_name: matching-s0-1
       - targets:
-          - 127.0.0.1:23814
+          - 100.95.221.14:39193
         labels:
           cluster: crypto-exchange
-          service: etcd
-          plane: control-plane
-          node: etcd-4
-      - targets:
-          - 127.0.0.1:23815
-        labels:
-          cluster: crypto-exchange
-          service: etcd
-          plane: control-plane
-          node: etcd-5
+          node: gpu3
+          role: matching-core
+          shard: shard-1
+          instance_name: matching-s1-0

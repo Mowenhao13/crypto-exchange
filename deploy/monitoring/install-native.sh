@@ -32,10 +32,8 @@ install -d -o crypto-exchange -g crypto-exchange -m 0750 \
 install -m 0644 "$ROOT/deploy/monitoring/prometheus/prometheus.yml" "$MONITORING_ROOT/prometheus/prometheus.yml"
 install -m 0644 "$ROOT/deploy/monitoring/prometheus/rules/crypto-exchange.yml" "$MONITORING_ROOT/prometheus/rules/crypto-exchange.yml"
 install -m 0644 "$ROOT/deploy/monitoring/prometheus/rules/crypto-exchange.yml" /etc/prometheus/rules/crypto-exchange.yml
-install -m 0644 "$ROOT/deploy/monitoring/prometheus/rules/etcd-control-plane.yml" "$MONITORING_ROOT/prometheus/rules/etcd-control-plane.yml"
-install -m 0644 "$ROOT/deploy/monitoring/prometheus/rules/etcd-control-plane.yml" /etc/prometheus/rules/etcd-control-plane.yml
 install -m 0644 "$ROOT/deploy/monitoring/grafana/dashboards/crypto-exchange-soak.json" "$MONITORING_ROOT/grafana/dashboards/crypto-exchange-soak.json"
-install -m 0644 "$ROOT/deploy/monitoring/grafana/dashboards/etcd-control-plane.json" "$MONITORING_ROOT/grafana/dashboards/etcd-control-plane.json"
+install -m 0644 "$ROOT/deploy/monitoring/grafana/dashboards/distributed-cluster.json" "$MONITORING_ROOT/grafana/dashboards/distributed-cluster.json"
 install -m 0644 "$ROOT/deploy/monitoring/grafana/grafana.ini" /etc/grafana/grafana.ini
 install -m 0644 "$ROOT/deploy/monitoring/grafana/provisioning/datasources/prometheus.yml" "$MONITORING_ROOT/grafana/provisioning/datasources/prometheus.yml"
 install -m 0644 "$ROOT/deploy/monitoring/grafana/provisioning/dashboards/crypto-exchange.yml" "$MONITORING_ROOT/grafana/provisioning/dashboards/crypto-exchange.yml"
