@@ -58,6 +58,7 @@ type WireSnapshot struct {
 	QuoteScale   uint8        `json:"quote_scale"`
 	ScaleVersion uint32       `json:"scale_version"`
 	Sequence     uint64       `json:"sequence"`
+	LastUpdateID uint64       `json:"last_update_id"`
 	Timestamp    int64        `json:"timestamp_unix_millis"`
 	Ticker       WireTicker   `json:"ticker"`
 	Bids         []WireLevel  `json:"bids"`
@@ -86,18 +87,21 @@ type WireTrade struct {
 }
 
 type WireMessage struct {
-	Type         MessageType      `json:"type"`
-	Market       string           `json:"market"`
-	Sequence     uint64           `json:"sequence"`
-	Timestamp    int64            `json:"timestamp_unix_millis"`
-	PriceScale   uint8            `json:"price_scale"`
-	QtyScale     uint8            `json:"qty_scale"`
-	QuoteScale   uint8            `json:"quote_scale"`
-	ScaleVersion uint32           `json:"scale_version"`
-	Snapshot     *WireSnapshot    `json:"snapshot,omitempty"`
-	Ticker       *WireTicker      `json:"ticker,omitempty"`
-	Depth        []WireDepthDelta `json:"depth,omitempty"`
-	Trade        *WireTrade       `json:"trade,omitempty"`
+	Type          MessageType      `json:"type"`
+	Market        string           `json:"market"`
+	Sequence      uint64           `json:"sequence"`
+	FirstUpdateID uint64           `json:"first_update_id,omitempty"`
+	FinalUpdateID uint64           `json:"final_update_id,omitempty"`
+	PrevFinalID   uint64           `json:"prev_final_id,omitempty"`
+	Timestamp     int64            `json:"timestamp_unix_millis"`
+	PriceScale    uint8            `json:"price_scale"`
+	QtyScale      uint8            `json:"qty_scale"`
+	QuoteScale    uint8            `json:"quote_scale"`
+	ScaleVersion  uint32           `json:"scale_version"`
+	Snapshot      *WireSnapshot    `json:"snapshot,omitempty"`
+	Ticker        *WireTicker      `json:"ticker,omitempty"`
+	Depth         []WireDepthDelta `json:"depth,omitempty"`
+	Trade         *WireTrade       `json:"trade,omitempty"`
 }
 
 func (s Snapshot) Wire() WireSnapshot {
@@ -109,6 +113,7 @@ func (s Snapshot) Wire() WireSnapshot {
 		QuoteScale:   s.QuoteScale,
 		ScaleVersion: s.ScaleVersion,
 		Sequence:     s.Sequence,
+		LastUpdateID: s.Sequence,
 		Timestamp:    s.Timestamp,
 		Ticker:       wireTicker(s.Ticker, s.PriceScale, s.QtyScale, s.QuoteScale),
 		Bids:         wireLevels(s.Bids, s.PriceScale, s.QtyScale),
@@ -127,6 +132,11 @@ func (m Message) Wire() WireMessage {
 		QtyScale:     m.QtyScale,
 		QuoteScale:   m.QuoteScale,
 		ScaleVersion: m.ScaleVersion,
+	}
+	if m.Type == MessageTypeDelta {
+		wire.FirstUpdateID = m.Sequence
+		wire.FinalUpdateID = m.Sequence
+		wire.PrevFinalID = m.PrevSequence
 	}
 	if m.Snapshot != nil {
 		snapshot := m.Snapshot.Wire()

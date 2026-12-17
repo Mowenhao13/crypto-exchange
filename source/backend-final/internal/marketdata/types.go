@@ -89,6 +89,7 @@ type Message struct {
 	Type         MessageType  `json:"type"`
 	Market       string       `json:"market"`
 	Sequence     uint64       `json:"sequence"`
+	PrevSequence uint64       `json:"prev_sequence,omitempty"`
 	Timestamp    int64        `json:"timestamp_unix_millis"`
 	PriceScale   uint8        `json:"price_scale"`
 	QtyScale     uint8        `json:"qty_scale"`

@@ -1,0 +1,8 @@
+goos: linux
+goarch: amd64
+pkg: github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata
+cpu: AMD Ryzen 9 7940HX with Radeon Graphics
+BenchmarkMarketServiceFanout/connections=1000-32         	     200	     57916 ns/op	   12051 B/op	      39 allocs/op
+BenchmarkMarketServiceFanout/connections=10000-32        	     200	    612357 ns/op	   86147 B/op	      39 allocs/op
+PASS
+ok  	github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata	0.220s

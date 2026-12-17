@@ -16,6 +16,7 @@ type ShardConfig struct {
 	Namespace       string   `json:"namespace,omitempty"`
 	RPCPort         int      `json:"rpc_port"`
 	ReplPort        int      `json:"repl_port"`
+	MarketPort      int      `json:"market_port,omitempty"`
 	Replicas        int      `json:"replicas"`
 	PodPrefix       string   `json:"pod_prefix"`
 	StaticEndpoints []string `json:"static_endpoints,omitempty"` // optional local/non-DNS overrides
@@ -36,6 +37,11 @@ func (s ShardConfig) PodRPCEndpoint(podName string) string {
 // PodReplEndpoint resolves the direct WAL replication endpoint for podName in shard.
 func (s ShardConfig) PodReplEndpoint(podName string) string {
 	return s.resolveEndpoint(podName, s.ReplPort)
+}
+
+// PodMarketEndpoint resolves the public market-event stream endpoint for podName.
+func (s ShardConfig) PodMarketEndpoint(podName string) string {
+	return s.resolveEndpoint(podName, s.MarketPort)
 }
 
 func (s ShardConfig) resolveEndpoint(podName string, port int) string {

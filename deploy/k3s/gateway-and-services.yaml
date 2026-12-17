@@ -95,9 +95,33 @@ spec:
               value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: EXCHANGE_INFRA_CONFIG_PATH
               value: "/etc/exchange/infrastructure/infrastructure.json"
+            - name: MATCHING_SYMBOLS
+              value: "BTC-USDT,ETH-USDT"
+            - name: MARKETDATA_SEED_MARKETS
+              value: "false"
           ports:
             - containerPort: 13003
               name: http
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 3"]
           volumeMounts:
             - name: cp-config
               mountPath: /etc/exchange/infrastructure
@@ -134,6 +158,26 @@ spec:
           ports:
             - containerPort: 13004
               name: http
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 3"]
           volumeMounts:
             - name: cp-config
               mountPath: /etc/exchange/infrastructure

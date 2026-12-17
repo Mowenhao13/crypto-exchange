@@ -4,16 +4,24 @@ import (
 	"context"
 	"errors"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
+	cpK8s "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/k8s"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	gatewaymw "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/middleware"
+	gatewayserver "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/server"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
-	"github.com/labstack/echo/v4"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/sirupsen/logrus"
 )
 
@@ -24,6 +32,7 @@ func main() {
 	httpAddr := envOrDefault("MARKETDATA_HTTP_ADDR", "0.0.0.0:13003")
 	metricsAddr := envOrDefault("MARKETDATA_METRICS_ADDR", "0.0.0.0:39194")
 	instanceID := envOrDefault("INSTANCE_ID", "marketdata-1")
+	infraConfigPath := strings.TrimSpace(os.Getenv("EXCHANGE_INFRA_CONFIG_PATH"))
 
 	telemetry, err := observability.Setup(appCtx, observability.Config{
 		ServiceName:    "crypto-exchange-marketdata",
@@ -46,6 +55,14 @@ func main() {
 	}
 	defer control.Close()
 
+	infra := cpK8s.NewInfrastructureStore(nil)
+	if infraConfigPath != "" {
+		if err := infra.StartFileWatcher(appCtx, infraConfigPath, time.Second); err != nil {
+			log.Fatalf("start K3s infrastructure watcher (%s): %v", infraConfigPath, err)
+		}
+		defer infra.Close()
+	}
+
 	lease, err := control.RegisterService(appCtx, cpEtcd.ServiceInfo{
 		Role:       "marketdata",
 		InstanceID: instanceID,
@@ -61,27 +78,107 @@ func main() {
 		_ = lease.Deregister(ctx)
 	}()
 
-	e := echo.New()
-	e.GET("/livez", func(c echo.Context) error { return c.String(http.StatusOK, "ok\n") })
-	e.GET("/readyz", func(c echo.Context) error { return c.String(http.StatusOK, "ready\n") })
-	e.GET("/markets", func(c echo.Context) error { return c.JSON(http.StatusOK, control.Snapshot().Markets) })
+	stream := marketdata.NewStream()
+	aggregator := marketdata.NewAggregator(marketdata.Options{})
+	shardFollower := marketdata.NewShardFollower(control, infra, stream)
+	go shardFollower.Run(appCtx)
+	if os.Getenv("MARKETDATA_SEED_MARKETS") != "false" {
+		for _, symbol := range envCSV("MATCHING_SYMBOLS") {
+			if err := aggregator.Seed(symbol, engine.NewOrderbook()); err != nil {
+				log.Fatalf("seed market %s: %v", symbol, err)
+			}
+		}
+	}
+	service := marketdata.NewService(aggregator)
+	var snapshotReady atomic.Bool
 
-	srv := &http.Server{
-		Addr:              httpAddr,
-		Handler:           e,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
+	// A local matching-core can be used in development; in-cluster the public
+	// stream address is supplied explicitly by the ConfigMap/env.
+	marketStreamAddr := strings.TrimSpace(os.Getenv("MARKETDATA_MARKET_STREAM_ADDR"))
+	if marketStreamAddr != "" {
+		go func() {
+			for appCtx.Err() == nil {
+				if err := marketdata.FollowMarketStream(appCtx, marketStreamAddr, stream); err != nil && appCtx.Err() == nil {
+					logrus.WithError(err).Warn("market stream disconnected; reconnecting")
+					time.Sleep(time.Second)
+				}
+			}
+		}()
 	}
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logrus.WithError(err).Fatal("marketdata HTTP server failed")
+		if err := service.Run(appCtx, stream); err != nil && appCtx.Err() == nil {
+			logrus.WithError(err).Error("market data projection stopped")
+		}
+	}()
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if len(aggregator.Markets()) > 0 {
+				snapshotReady.Store(true)
+				return
+			}
+			select {
+			case <-appCtx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
 
-	<-appCtx.Done()
-	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(shutCtx)
+	httpAPI := marketdata.NewHTTP(service, marketdata.HTTPConfig{
+		AllowedOrigins: envCSV("MARKETDATA_ALLOWED_ORIGINS"),
+		StreamBuffer:   envInt("MARKETDATA_WS_BUFFER", 256),
+	})
+	telemetry.SetChecks(serviceReady(control), func() error {
+		if !snapshotReady.Load() {
+			return errors.New("market data snapshot not ready")
+		}
+		return service.LastError()
+	})
+
+	h := gatewayserver.New(gatewayserver.Config{
+		Addr:               httpAddr,
+		ExitWait:           5 * time.Second,
+		ReadTimeout:        5 * time.Second,
+		WriteTimeout:       5 * time.Second,
+		IdleTimeout:        60 * time.Second,
+		MaxRequestBodySize: 1 << 20,
+		WebSocket:          true,
+	})
+	h.Use(gatewaymw.Tracing("crypto-exchange-marketdata"))
+	gatewayserver.RegisterProbes(h, func() error {
+		if !snapshotReady.Load() {
+			return errors.New("market data snapshot not ready")
+		}
+		return service.LastError()
+	})
+	registerMarketRoutes(h, httpAPI)
+	h.NoRoute(func(_ context.Context, ctx *app.RequestContext) {
+		ctx.AbortWithStatusJSON(consts.StatusNotFound, map[string]string{"error": "route not found"})
+	})
+
+	if err := gatewayserver.Serve(appCtx, h); err != nil {
+		logrus.WithError(err).Fatal("marketdata Hertz server failed")
+	}
+	service.Close()
+}
+
+func registerMarketRoutes(h *server.Hertz, api *marketdata.HTTP) {
+	h.GET("/markets", api.Markets)
+	h.GET("/api/v1/depth", api.Depth)
+	h.GET("/market/:market/snapshot", api.LegacySnapshot)
+	h.GET("/ws/market/:market", api.HertzWebSocket())
+	h.GET("/ws/v1/depth", api.HertzWebSocket())
+}
+
+func serviceReady(control any) func() error {
+	return func() error {
+		if control == nil {
+			return nil
+		}
+		return nil
+	}
 }
 
 func envOrDefault(key, fallback string) string {
@@ -89,4 +186,30 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func envCSV(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" && key == "MATCHING_SYMBOLS" {
+		raw = "BTC-USDT,ETH-USDT"
+	}
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }

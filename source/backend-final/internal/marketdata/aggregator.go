@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/bytedance/sonic"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
@@ -50,14 +53,25 @@ type Aggregator struct {
 }
 
 type marketAggregator struct {
-	mu    sync.RWMutex
-	state marketState
+	mu        sync.RWMutex
+	state     marketState
+	published atomic.Pointer[PublishedSnapshot]
+}
+
+// PublishedSnapshot is an immutable, zero-copy REST read image. JSON is
+// serialized once by the single market projection writer.
+type PublishedSnapshot struct {
+	Depth        int
+	LastUpdateID uint64
+	Wire         WireSnapshot
+	JSON         []byte
 }
 
 type marketState struct {
-	market    string
-	sequence  uint64
-	timestamp int64
+	market            string
+	sequence          uint64
+	publishedSequence uint64
+	timestamp         int64
 
 	orders  map[engine.OrderID]restingOrder
 	bids    *priceBook
@@ -125,7 +139,9 @@ func (a *Aggregator) Seed(market string, book *engine.Orderbook) error {
 		}
 	}
 
-	a.markets.Store(market, &marketAggregator{state: *state})
+	ma := &marketAggregator{state: *state}
+	ma.publishLocked(a.options.DefaultDepth)
+	a.markets.Store(market, ma)
 	return nil
 }
 
@@ -153,6 +169,7 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 		state.timestamp = timestamp
 	}
 	if event.Sequence != 0 {
+		state.publishedSequence = state.sequence
 		state.sequence = event.Sequence
 	}
 	if event.ScaleVersion != 0 {
@@ -184,6 +201,7 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 			trade = publicTrade(event.Trade, timestamp)
 		}
 	}
+	marketState.publishLocked(a.options.DefaultDepth)
 	if !emit {
 		marketState.mu.Unlock()
 		return true, nil
@@ -194,6 +212,7 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 		Type:         MessageTypeDelta,
 		Market:       state.market,
 		Sequence:     state.sequence,
+		PrevSequence: state.publishedSequence,
 		Timestamp:    state.timestamp,
 		PriceScale:   state.rules.PriceScale,
 		QtyScale:     state.rules.QtyScale,
@@ -215,15 +234,43 @@ func (a *Aggregator) Snapshot(market string, depth int) (Snapshot, bool) {
 	if !ok {
 		return Snapshot{}, false
 	}
+	depth = normalizeDepth(depth, a.options.DefaultDepth, a.options.MaxDepth)
 	marketState.mu.RLock()
 	defer marketState.mu.RUnlock()
-
-	depth = normalizeDepth(depth, a.options.DefaultDepth, a.options.MaxDepth)
 	return marketState.state.snapshotLocked(depth), true
+}
+
+// PublishedSnapshot returns an immutable, pre-serialized image for the default
+// depth. The returned bytes must be treated as read-only.
+func (a *Aggregator) PublishedSnapshot(market string) (*PublishedSnapshot, bool) {
+	marketState, ok := a.market(market)
+	if !ok {
+		return nil, false
+	}
+	published := marketState.published.Load()
+	return published, published != nil
 }
 
 // SnapshotAndSubscribe registers the subscriber before reading the snapshot.
 // This ordering prevents a gap between the initial image and live deltas.
+func (ma *marketAggregator) publishLocked(depth int) {
+	if ma == nil {
+		return
+	}
+	snapshot := ma.state.snapshotLocked(depth)
+	wire := snapshot.Wire()
+	encoded, err := sonic.Marshal(wire)
+	if err != nil {
+		return
+	}
+	ma.published.Store(&PublishedSnapshot{
+		Depth:        depth,
+		LastUpdateID: snapshot.Sequence,
+		Wire:         wire,
+		JSON:         encoded,
+	})
+}
+
 func (a *Aggregator) SnapshotAndSubscribe(
 	market string,
 	depth int,
@@ -252,6 +299,19 @@ func (a *Aggregator) Subscribe(market string, buffer int) (*Subscription, bool) 
 		buffer = a.options.SubscriptionBuffer
 	}
 	return a.hub.subscribe(market, buffer), true
+}
+
+// Markets returns a detached list of market names currently projected.
+func (a *Aggregator) Markets() []string {
+	var names []string
+	a.markets.Range(func(key, _ any) bool {
+		if name, ok := key.(string); ok {
+			names = append(names, name)
+		}
+		return true
+	})
+	sort.Strings(names)
+	return names
 }
 
 func (a *Aggregator) DefaultDepth() int {

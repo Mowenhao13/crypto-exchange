@@ -17,6 +17,7 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane"
 	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/matchingrpc"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
@@ -34,6 +35,7 @@ func main() {
 	podName := envOrDefault("K8S_POD_NAME", envOrDefault("MATCHING_NODE_ID", "matching-s0-0"))
 	rpcAddr := envOrDefault("MATCHING_RPC_ADDR", "0.0.0.0:41001")
 	replAddr := envOrDefault("MATCHING_REPL_ADDR", "0.0.0.0:42001")
+	marketAddr := envOrDefault("MATCHING_MARKET_ADDR", "0.0.0.0:43001")
 	metricsAddr := envOrDefault("MATCHING_METRICS_ADDR", "0.0.0.0:39191")
 	walDir := envOrDefault("MATCHING_WAL_DIR", filepath.Join("data", "matching-core", shardID, podName, "wal"))
 	symbols := parseCSV(envOrDefault("MATCHING_SYMBOLS", "BTC-USDT,ETH-USDT"))
@@ -62,10 +64,34 @@ func main() {
 	}
 	defer journal.Close()
 
+	marketStream := marketdata.NewStream()
 	books := make(map[string]*engine.Orderbook, len(symbols))
 	for _, sym := range symbols {
-		books[sym] = engine.NewOrderbook()
+		events := engine.NewEventQueue(8192)
+		books[sym] = engine.NewOrderbookWithEventQueue(sym, events)
+		go func(queue *engine.EventQueue) {
+			for {
+				event, ok := queue.Next(appCtx)
+				if !ok {
+					return
+				}
+				if err := marketStream.PublishFromEngine(event); err != nil {
+					logrus.WithError(err).Error("publish market event")
+				}
+			}
+		}(events)
 	}
+	marketServer := marketdata.NewMarketServer(marketStream)
+	marketLn, err := net.Listen("tcp", marketAddr)
+	if err != nil {
+		log.Fatalf("listen market stream %s: %v", marketAddr, err)
+	}
+	go func() {
+		if err := marketServer.Serve(marketLn); err != nil {
+			logrus.WithError(err).Error("market stream server stopped")
+		}
+	}()
+	defer marketServer.Close()
 
 	seq, err := sequencer.New(journal, books, sequencer.Options{})
 	if err != nil {

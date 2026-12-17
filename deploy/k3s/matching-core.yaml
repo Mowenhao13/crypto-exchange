@@ -15,6 +15,9 @@ spec:
     - name: repl
       port: 42001
       targetPort: 42001
+    - name: market
+      port: 43001
+      targetPort: 43001
     - name: metrics
       port: 39191
       targetPort: 39191
@@ -66,11 +69,15 @@ spec:
               value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
+            - name: MATCHING_MARKET_ADDR
+              value: "0.0.0.0:43001"
           ports:
             - containerPort: 41001
               name: rpc
             - containerPort: 42001
               name: repl
+            - containerPort: 43001
+              name: market
             - containerPort: 39191
               name: metrics
           resources:
@@ -152,11 +159,15 @@ spec:
               value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
+            - name: MATCHING_MARKET_ADDR
+              value: "0.0.0.0:43001"
           ports:
             - containerPort: 41001
               name: rpc
             - containerPort: 42001
               name: repl
+            - containerPort: 43001
+              name: market
             - containerPort: 39191
               name: metrics
           resources:
