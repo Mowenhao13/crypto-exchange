@@ -16,6 +16,7 @@ const (
 	eventEncodingVersionV2 uint8 = 2
 	eventEncodingVersionV3 uint8 = 3
 	eventEncodingVersionV4 uint8 = 4
+	eventEncodingVersionV5 uint8 = 5
 
 	orderSnapshotSizeV1 = 42
 	orderSnapshotSizeV2 = 62
@@ -24,10 +25,12 @@ const (
 	tradePayloadSizeV2 = orderSnapshotSizeV2*2 + 8 + 8 + 1 + 8
 	tradePayloadSizeV3 = orderSnapshotSizeV2*2 + 8 + 8 + 8 + 1 + 8
 	tradePayloadSizeV4 = orderSnapshotSizeV2*2 + 8 + 8 + 8 + 8 + 1 + 8
+	tradePayloadSizeV5 = tradePayloadSizeV4 + 8
 
 	orderStatePayloadSizeV1 = orderSnapshotSizeV1 + 8
 	orderStatePayloadSizeV2 = orderSnapshotSizeV2 + 8
 	eventScaleHeaderSize    = 8
+	eventEpochHeaderSize    = 8
 )
 
 var ErrInvalidEventEncoding = errors.New("outbox: invalid event encoding")
@@ -43,13 +46,13 @@ func encodeEvent(event engine.Event) ([]byte, error) {
 	case engine.EventKindOrderState:
 		payloadSize = orderStatePayloadSizeV2
 	case engine.EventKindTrade:
-		payloadSize = tradePayloadSizeV4
+		payloadSize = tradePayloadSizeV5
 	default:
 		return nil, fmt.Errorf("%w: unknown event kind %d", ErrInvalidEventEncoding, event.Kind)
 	}
 
-	payload := make([]byte, 12+eventScaleHeaderSize+marketLen+payloadSize)
-	payload[0] = eventEncodingVersionV4
+	payload := make([]byte, 12+eventScaleHeaderSize+eventEpochHeaderSize+marketLen+payloadSize)
+	payload[0] = eventEncodingVersionV5
 	payload[1] = byte(event.Kind)
 	binary.LittleEndian.PutUint16(payload[2:4], uint16(marketLen))
 	binary.LittleEndian.PutUint64(payload[4:12], event.Sequence)
@@ -58,9 +61,10 @@ func encodeEvent(event engine.Event) ([]byte, error) {
 	payload[14] = event.QuoteScale
 	payload[15] = 0
 	binary.LittleEndian.PutUint32(payload[16:20], event.ScaleVersion)
-	copy(payload[20:20+marketLen], event.Market)
+	binary.LittleEndian.PutUint64(payload[20:28], event.Epoch)
+	copy(payload[28:28+marketLen], event.Market)
 
-	offset := 20 + marketLen
+	offset := 28 + marketLen
 	switch event.Kind {
 	case engine.EventKindOrderState:
 		encodeOrderSnapshotV4(payload[offset:offset+orderSnapshotSizeV2], event.Order.Order)
@@ -113,6 +117,11 @@ func decodeEvent(payload []byte) (engine.Event, error) {
 		orderSnapshotSize = orderSnapshotSizeV2
 		orderStatePayloadSize = orderStatePayloadSizeV2
 		tradePayloadSize = tradePayloadSizeV4
+	case eventEncodingVersionV5:
+		marketOffset = envelopeSize + eventScaleHeaderSize + eventEpochHeaderSize
+		orderSnapshotSize = orderSnapshotSizeV2
+		orderStatePayloadSize = orderStatePayloadSizeV2
+		tradePayloadSize = tradePayloadSizeV5
 	default:
 		return engine.Event{}, ErrInvalidEventEncoding
 	}
@@ -133,7 +142,7 @@ func decodeEvent(payload []byte) (engine.Event, error) {
 		QuoteScale:   6,
 		ScaleVersion: 1,
 	}
-	if version == eventEncodingVersionV4 {
+	if version == eventEncodingVersionV4 || version == eventEncodingVersionV5 {
 		if payload[15] != 0 {
 			return engine.Event{}, ErrInvalidEventEncoding
 		}
@@ -141,6 +150,9 @@ func decodeEvent(payload []byte) (engine.Event, error) {
 		event.QtyScale = payload[13]
 		event.QuoteScale = payload[14]
 		event.ScaleVersion = binary.LittleEndian.Uint32(payload[16:20])
+	}
+	if version == eventEncodingVersionV5 {
+		event.Epoch = binary.LittleEndian.Uint64(payload[20:28])
 	}
 	offset := marketOffset + marketLen
 
@@ -171,10 +183,10 @@ func decodeEvent(payload []byte) (engine.Event, error) {
 		}
 		event.Trade.BidOrder = bidOrder
 		offset += orderSnapshotSize
-		if version == eventEncodingVersionV3 || version == eventEncodingVersionV4 {
+		if version == eventEncodingVersionV3 || version == eventEncodingVersionV4 || version == eventEncodingVersionV5 {
 			event.Trade.TradeID = binary.LittleEndian.Uint64(payload[offset : offset+8])
 		}
-		if version == eventEncodingVersionV4 {
+		if version == eventEncodingVersionV4 || version == eventEncodingVersionV5 {
 			event.Trade.Size = engine.QtyLots(int64(binary.LittleEndian.Uint64(payload[offset+8 : offset+16])))
 			event.Trade.Price = engine.PriceTicks(int64(binary.LittleEndian.Uint64(
 				payload[offset+16 : offset+24],
@@ -245,7 +257,7 @@ func decodeOrderSnapshot(payload []byte, version uint8) (engine.OrderSnapshot, e
 		return decodeOrderSnapshotV2(payload)
 	case eventEncodingVersionV3:
 		return decodeOrderSnapshotV2(payload)
-	case eventEncodingVersionV4:
+	case eventEncodingVersionV4, eventEncodingVersionV5:
 		return decodeOrderSnapshotV4(payload)
 	default:
 		return engine.OrderSnapshot{}, ErrInvalidEventEncoding

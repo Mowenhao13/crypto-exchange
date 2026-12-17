@@ -1,0 +1,104 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-etcd-headless
+  namespace: crypto-exchange
+  labels:
+    app: control-etcd
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: peer
+      port: 2380
+      targetPort: 2380
+    - name: client
+      port: 2379
+      targetPort: 2379
+  selector:
+    app: control-etcd
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: control-etcd
+  namespace: crypto-exchange
+spec:
+  serviceName: control-etcd-headless
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: control-etcd
+  template:
+    metadata:
+      labels:
+        app: control-etcd
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: etcd
+          image: quay.io/coreos/etcd:v3.5.17
+          ports:
+            - name: peer
+              containerPort: 2380
+            - name: client
+              containerPort: 2379
+            - name: metrics
+              containerPort: 2381
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SERVICE_NAME
+              value: "control-etcd-headless"
+            - name: ETCD_INITIAL_CLUSTER
+              value: "control-etcd-0=http://control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2380,control-etcd-1=http://control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2380,control-etcd-2=http://control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2380"
+          command:
+            - /usr/local/bin/etcd
+          args:
+            - --name=$(POD_NAME)
+            - --data-dir=/var/run/etcd/default.etcd
+            - --listen-peer-urls=http://0.0.0.0:2380
+            - --listen-client-urls=http://0.0.0.0:2379
+            - --listen-metrics-urls=http://0.0.0.0:2381
+            - --advertise-client-urls=http://$(POD_NAME).$(SERVICE_NAME).$(POD_NAMESPACE).svc.cluster.local:2379
+            - --initial-advertise-peer-urls=http://$(POD_NAME).$(SERVICE_NAME).$(POD_NAMESPACE).svc.cluster.local:2380
+            - --initial-cluster=$(ETCD_INITIAL_CLUSTER)
+            - --initial-cluster-token=crypto-exchange-control-etcd-v1
+            - --initial-cluster-state=new
+            - --heartbeat-interval=100
+            - --election-timeout=1000
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "4Gi"
+          volumeMounts:
+            - name: etcd-data
+              mountPath: /var/run/etcd
+          readinessProbe:
+            exec:
+              command:
+                - etcdctl
+                - --endpoints=http://127.0.0.1:2379
+                - endpoint
+                - health
+            initialDelaySeconds: 3
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: etcd-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 10Gi

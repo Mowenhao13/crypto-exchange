@@ -24,6 +24,9 @@ func (k EventKind) String() string {
 // Event is the immutable value envelope emitted by the matching core.
 // Exactly one payload is populated according to Kind.
 type Event struct {
+	// Epoch is the control-plane fencing fence for this emitted event. It is
+	// copied into durable/async event paths so stale primaries cannot commit.
+	Epoch        uint64
 	Sequence     uint64
 	Market       string
 	PriceScale   uint8

@@ -14,7 +14,7 @@ import (
 var canonicalSymbolReplacer = strings.NewReplacer("-", "", "/", "", "_", "")
 
 const (
-	EventVersion = 2
+	EventVersion = 3
 )
 
 type Side string
@@ -34,6 +34,8 @@ const (
 // Event is the immutable Kafka payload shared by all trade consumers.
 type Event struct {
 	Version       int    `json:"version"`
+	Epoch         uint64 `json:"epoch,omitempty"`
+	ShardID       string `json:"shard_id,omitempty"`
 	TradeID       uint64 `json:"trade_id"`
 	Symbol        string `json:"symbol"`
 	Price         string `json:"price"`
@@ -145,6 +147,7 @@ func FromEngine(event engine.Event) (Event, error) {
 
 	converted := Event{
 		Version:       EventVersion,
+		Epoch:         event.Epoch,
 		TradeID:       tradeEvent.TradeID,
 		Symbol:        symbol,
 		Price:         fixedpoint.FormatInt64(int64(tradeEvent.Price), event.PriceScale),

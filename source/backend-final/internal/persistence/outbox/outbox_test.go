@@ -111,7 +111,7 @@ func TestEventCodecRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload[20+len(events[0].Market)+59] = 2
+	payload[28+len(events[0].Market)+59] = 2
 	if _, err := decodeEvent(payload); !errors.Is(err, ErrInvalidEventEncoding) {
 		t.Fatalf("expected invalid boolean rejection, got %v", err)
 	}

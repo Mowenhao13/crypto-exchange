@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 )
@@ -558,6 +559,7 @@ type Orderbook struct {
 
 	market         string
 	events         EventSink
+	epoch          atomic.Uint64
 	nextEventIndex uint64
 	orderPool      *OrderPool
 	orderPoolShard int
@@ -1686,12 +1688,25 @@ func (ob *Orderbook) emitOrderState(o *Order, price PriceTicks, status OrderStat
 	})
 }
 
+// SetEpoch updates the fencing epoch attached to subsequently emitted events.
+// The sequencer/leader transition owns this value; callers must use it before
+// accepting writes for a new leadership term.
+func (ob *Orderbook) SetEpoch(epoch uint64) {
+	ob.epoch.Store(epoch)
+}
+
+// Epoch returns the current event fencing epoch.
+func (ob *Orderbook) Epoch() uint64 {
+	return ob.epoch.Load()
+}
+
 func (ob *Orderbook) publish(event Event) {
 	if ob.events == nil {
 		return
 	}
 	ob.nextEventIndex++
 	event.Sequence = ob.nextEventIndex
+	event.Epoch = ob.epoch.Load()
 	event.Market = ob.market
 	event.PriceScale = ob.rules.PriceScale
 	event.QtyScale = ob.rules.QtyScale

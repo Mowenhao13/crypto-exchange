@@ -20,7 +20,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: ETCD_ENDPOINTS
-              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: EXCHANGE_INFRA_CONFIG_PATH
               value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:
@@ -71,7 +71,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: ETCD_ENDPOINTS
-              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: EXCHANGE_INFRA_CONFIG_PATH
               value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:
@@ -107,7 +107,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: ETCD_ENDPOINTS
-              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: EXCHANGE_INFRA_CONFIG_PATH
               value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:

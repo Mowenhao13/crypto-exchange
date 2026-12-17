@@ -126,11 +126,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("create mysql trade DAO: %v", err)
 	}
-	marketHandler, err := trade.NewMarketTradeHandler(clickHouseTrades)
+	epochGate := trade.NewEpochGate()
+	marketHandler, err := trade.NewMarketTradeHandlerWithEpochGate(clickHouseTrades, epochGate)
 	if err != nil {
 		log.Fatalf("create market trade handler: %v", err)
 	}
-	userHandler, err := trade.NewUserTradeHandler(userTrades)
+	userHandler, err := trade.NewUserTradeHandlerWithEpochGate(userTrades, epochGate)
 	if err != nil {
 		log.Fatalf("create user trade handler: %v", err)
 	}
