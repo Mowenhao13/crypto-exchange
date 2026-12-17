@@ -164,10 +164,12 @@ type submitRequest struct {
 
 func (r *submitRequest) finish(result Result, err error) {
 	if r.completion != nil {
-		r.completion.finish(r.position, result, err)
+		// Release admission before publishing completion. The submitter may
+		// recycle this request slice as soon as completion.done closes.
 		if !r.completion.deferred.Load() && r.inFlight != nil {
 			atomic.AddInt64(r.inFlight, -1)
 		}
+		r.completion.finish(r.position, result, err)
 		return
 	}
 	if r.inFlight != nil {
@@ -1088,20 +1090,22 @@ func (s *Sequencer) deferShardedCompletion(batch []submitRequest) {
 }
 
 func (s *Sequencer) completeShardedCompletion(batch []submitRequest, fallback error) {
-	var previous *batchCompletion
+	// Release every admission count before any completion closes. Submitters
+	// own and recycle the request slice after completion.done is observed.
 	for i := range batch {
-		completion := batch[i].completion
-		if completion == nil {
-			// Requests without a completion release admission in finish.
-			continue
-		}
-		if completion != previous {
-			completion.completeDeferred(fallback)
-			previous = completion
-		}
 		if batch[i].inFlight != nil {
 			atomic.AddInt64(batch[i].inFlight, -1)
 		}
+	}
+	var previous *batchCompletion
+	for i := range batch {
+		completion := batch[i].completion
+		if completion == nil || completion == previous {
+			// Requests without a completion release admission in finish.
+			continue
+		}
+		completion.completeDeferred(fallback)
+		previous = completion
 	}
 }
 
