@@ -14,6 +14,7 @@ spec:
         app: gateway
     spec:
       serviceAccountName: exchange-workload
+      terminationGracePeriodSeconds: 15
       containers:
         - name: gateway
           image: crypto-exchange/gateway:latest
@@ -28,6 +29,26 @@ spec:
               name: http
             - containerPort: 39190
               name: metrics
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 3"]
           volumeMounts:
             - name: cp-config
               mountPath: /etc/exchange/infrastructure

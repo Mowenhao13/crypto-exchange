@@ -1,6 +1,6 @@
 # Hertz 网关与 WebSocket 替换架构设计方案
 
-> **状态**：设计待评审（Phase 0 前置验证前）
+> **状态**：Phase 1/2 实施中（`feat/hertz-gateway`）
 > **基线草案**：[hertz-gateway-draft.md](./hertz-gateway-draft.md)
 > **关联架构文档**：[K3s 与 etcd 控制面职责划分](../control/k3s_and_etcd.md)、[后端架构分层与缺口分析](../backend-architecture-and-gaps.md)、[行情引擎 V2 设计](../../market_data_engine/engine_design.md)、[私有数据 WebSocket 设计](../../private_data_websocket/design.md)
 > **运行环境基准**：`Go 1.26.12`（`linux/amd64`）、K3s + 独立 3 节点 etcd 控制面

@@ -1,0 +1,26 @@
+2026-12-17 Hertz Gateway targeted tests
+Go: go1.26.12 linux/amd64
+Branch: feat/hertz-gateway
+Base: distributed-migration@6c9c54a
+
+PASS  go test -race ./internal/gateway/router
+PASS  go test -race ./internal/gateway/distributed
+PASS  go test -race ./internal/gateway/middleware
+PASS  go test -race ./internal/gateway/server
+PASS  go test -race ./internal/gateway/ws
+PASS  go test -race ./internal/matchingrpc ./internal/distributed
+PASS  go test ./cmd/gateway
+
+Not run in this report:
+- K3s staging failover
+- k6 sustained load
+- 1k/10k WebSocket connections
+- NASDAQ ITCH single full-file replay
+- pprof / RSS / GC comparison
+PASS  go test ./...  (all packages, 2026-12-17)
+PASS  go test -race ./...  (all packages, 2026-12-17)
+PASS  go vet ./internal/gateway/... ./cmd/gateway
+Re-run after review fixes:
+PASS  go test ./...
+PASS  go test -race ./...
+PASS  go vet ./internal/gateway/... ./cmd/gateway
