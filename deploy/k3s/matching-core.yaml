@@ -63,7 +63,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - name: ETCD_ENDPOINTS
-              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
           ports:
@@ -149,7 +149,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - name: ETCD_ENDPOINTS
-              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
           ports:

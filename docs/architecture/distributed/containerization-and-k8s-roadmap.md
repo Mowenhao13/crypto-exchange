@@ -30,8 +30,8 @@ K3s Infrastructure Plane
                     |
                     | stable pod identity + DNS
                     v
-etcd Business Control Plane
-  Lease election / monotonic Epoch / route / trading switch / Watch
+Control etcd Business Plane
+  Lease election / Revision Epoch / single leader record / trading switch / Watch
                     |
                     | local atomic snapshot
                     v
@@ -42,9 +42,9 @@ Data Plane
 ### 3.1 控制面
 
 - `matching-core` 通过 etcd `concurrency.NewSession` + `Election` 竞选每个 shard 的 Leader。
-- 获胜节点通过 CAS `Txn` 递增 `/exchange/v1/shards/{shardID}/epoch`，并写入 `/route`。
+- 获胜节点直接把选举 Key 的 `CreateRevision` 作为 Epoch，并把 `{leader_id, rpc_addr, repl_addr, epoch}` 写成一个 lease-bound Leader 记录。
 - Gateway、marketdata、privatedata 持有 etcd `Watch` 驱动的本地不可变快照。
-- Matching Core 的选主事务同时发布 RPC 与 WAL 复制地址，Standby 直接跟随 etcd 权威路由。
+- Matching Core 的单一 Leader 记录同时包含 RPC 与 WAL 复制地址，Standby 直接跟随该权威记录。
 - 正常订单路径只读本地快照，零 K8s API / etcd RPC。
 
 ### 3.2 数据面
@@ -78,7 +78,7 @@ Data Plane
 
 - 交易开关存储在 `/exchange/v1/cluster/flags/trading-mode`。
 - market 映射存储在 `/exchange/v1/markets/{symbol}/meta`。
-- shard 路由存储在 `/exchange/v1/shards/{shardID}/route`。
+- shard 的 Leader、地址与 Epoch 共用一个 `/exchange/v1/shards/{shardID}/state` 记录。
 - 所有变更通过 etcd Watch 推送，并携带 Revision 断点续传。
 - Watch compaction 后重新全量加载，不允许静默丢失变更。
 
@@ -134,7 +134,7 @@ Data Plane
 ### Phase 1：控制面分层
 
 - 引入 `internal/controlplane/controlplane.go` 作为业务控制面接口。
-- 恢复 `internal/controlplane/etcd`：Lease 选主、Epoch CAS、RouteCache、服务注册。
+- 恢复 `internal/controlplane/etcd`：Lease 选主、Revision Epoch、LeaderCache、服务注册。
 - 将 `internal/controlplane/k8s` 收敛为基础设施元数据存储，仅负责 CoreDNS 地址解析。
 
 ### Phase 2：服务切换
@@ -146,7 +146,7 @@ Data Plane
 ### Phase 3：部署与初始化
 
 - 部署 3 节点 K3s 与独立 3 副本 etcd StatefulSet。
-- 使用 `etcd-bootstrap-job.yaml` 初始化交易开关与 market 映射；shard route 由选主事务创建。
+- 使用 `etcd-bootstrap-job.yaml` 初始化交易开关与 market 映射；shard Leader 记录由选主流程创建。
 - 验证 `matching-s0-0.matching-hs` 等 CoreDNS 地址互通。
 
 ### Phase 4：故障注入与压测

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -15,7 +14,9 @@ import (
 
 const defaultElectionTTLSeconds = 10
 
-// Leadership represents an active shard leadership term with a strictly monotonic Epoch.
+// Leadership represents an active shard leadership term. Epoch is derived from
+// the etcd election key's CreateRevision and is therefore globally ordered by
+// etcd without a separate counter key.
 type Leadership struct {
 	shardID  string
 	epoch    uint64
@@ -50,7 +51,7 @@ func (l *Leadership) ResignWithContext(ctx context.Context) error {
 	return firstErr
 }
 
-// ShardElector performs control-plane primary election and monotonic Epoch fencing allocation.
+// ShardElector performs control-plane primary election and Epoch fencing.
 type ShardElector struct {
 	client *Client
 }
@@ -59,8 +60,10 @@ func NewShardElector(client *Client) *ShardElector {
 	return &ShardElector{client: client}
 }
 
-// Campaign blocks until this node wins primary election for shardID or ctx is cancelled.
-// Upon winning, it atomically increments the shard's fencing epoch and publishes the shard route.
+// Campaign blocks until this node wins primary election for shardID or ctx is
+// cancelled. A successful campaign writes exactly one authoritative leader
+// record containing leader ID, RPC/replication addresses, and Epoch. That key
+// is bound to the election lease. Epoch is the election key's CreateRevision.
 func (e *ShardElector) Campaign(ctx context.Context, shardID, nodeID, endpoint, replEndpoint string, ttlSeconds int) (*Leadership, error) {
 	if e == nil || e.client == nil || e.client.raw == nil {
 		return nil, errors.New("controlplane/etcd: nil client")
@@ -83,8 +86,37 @@ func (e *ShardElector) Campaign(ctx context.Context, shardID, nodeID, endpoint, 
 		return nil, err
 	}
 
-	epoch, err := e.allocateMonotonicEpoch(ctx, shardID, nodeID, endpoint, replEndpoint, int64(ttlSeconds), session.Lease())
+	// concurrency.Election.Campaign records the election proposal key's
+	// CreateRevision in leaderRev. It is monotonic in etcd's global revision
+	// space, so a newly elected primary always has a strictly higher epoch.
+	epoch := uint64(election.Rev())
+	if epoch == 0 {
+		_ = election.Resign(context.Background())
+		_ = session.Close()
+		return nil, errors.New("controlplane/etcd: election returned zero revision")
+	}
+
+	leader := controlplane.ShardLeader{
+		ShardID:       shardID,
+		PrimaryID:     nodeID,
+		Endpoint:      endpoint,
+		ReplEndpoint:  replEndpoint,
+		Epoch:         epoch,
+		State:         controlplane.ShardStateActive,
+		UpdatedAt:     time.Now().UTC(),
+		LeaseRevision: epoch,
+	}
+	payload, err := json.Marshal(leader)
 	if err != nil {
+		_ = election.Resign(context.Background())
+		_ = session.Close()
+		return nil, err
+	}
+
+	// The authoritative snapshot is a single lease-bound key. Readers never
+	// consume the election proposal keys, so they cannot observe a torn
+	// leader/route/epoch tuple.
+	if _, err := e.client.raw.Put(ctx, ShardLeaderKey(shardID), string(payload), clientv3.WithLease(session.Lease())); err != nil {
 		_ = election.Resign(context.Background())
 		_ = session.Close()
 		return nil, err
@@ -96,64 +128,6 @@ func (e *ShardElector) Campaign(ctx context.Context, shardID, nodeID, endpoint, 
 		session:  session,
 		election: election,
 	}, nil
-}
-
-// allocateMonotonicEpoch atomically increments the persistent epoch and publishes
-// the route to the newly elected primary. Both keys therefore change in one etcd
-// transaction, so readers can never observe a route paired with a stale epoch.
-func (e *ShardElector) allocateMonotonicEpoch(
-	ctx context.Context,
-	shardID, nodeID, endpoint, replEndpoint string,
-	ttlSeconds int64,
-	leaseID clientv3.LeaseID,
-) (uint64, error) {
-	epochKey := ShardEpochKey(shardID)
-	for {
-		resp, err := e.client.raw.Get(ctx, epochKey)
-		if err != nil {
-			return 0, err
-		}
-
-		var prevEpoch uint64
-		var modRev int64
-		if len(resp.Kvs) > 0 {
-			modRev = resp.Kvs[0].ModRevision
-			parsed, parseErr := strconv.ParseUint(string(resp.Kvs[0].Value), 10, 64)
-			if parseErr == nil {
-				prevEpoch = parsed
-			}
-		}
-
-		nextEpoch := prevEpoch + 1
-		route := controlplane.ShardRoute{
-			ShardID:      shardID,
-			PrimaryID:    nodeID,
-			Endpoint:     endpoint,
-			ReplEndpoint: replEndpoint,
-			Epoch:        nextEpoch,
-			State:        controlplane.ShardStateActive,
-			UpdatedAt:    time.Now().UTC(),
-		}
-		routePayload, err := json.Marshal(route)
-		if err != nil {
-			return 0, err
-		}
-
-		routeTxn := clientv3.OpPut(ShardRouteKey(shardID), string(routePayload), clientv3.WithLease(leaseID))
-		txnResp, err := e.client.raw.Txn(ctx).
-			If(clientv3.Compare(clientv3.ModRevision(epochKey), "=", modRev)).
-			Then(
-				clientv3.OpPut(epochKey, strconv.FormatUint(nextEpoch, 10)),
-				routeTxn,
-			).
-			Commit()
-		if err != nil {
-			return 0, err
-		}
-		if txnResp.Succeeded {
-			return nextEpoch, nil
-		}
-	}
 }
 
 // Resign implements controlplane.Leadership.

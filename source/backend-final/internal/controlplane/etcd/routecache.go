@@ -15,7 +15,8 @@ import (
 )
 
 // RouteCache maintains an asynchronously updated, lock-free local cache of
-// business control state under /exchange/v1/. Normal reads never call etcd.
+// business control state under /exchange/v1/. Shards are indexed from the
+// single authoritative leader key, never from a separate route/epoch pair.
 type RouteCache struct {
 	client   *Client
 	snapshot atomic.Pointer[controlplane.RouteSnapshot]
@@ -33,7 +34,7 @@ func NewRouteCache(client *Client) *RouteCache {
 func emptySnapshot() *controlplane.RouteSnapshot {
 	return &controlplane.RouteSnapshot{
 		TradingMode: controlplane.TradingModeNormal,
-		Shards:      make(map[string]controlplane.ShardRoute),
+		Shards:      make(map[string]controlplane.ShardLeader),
 		Markets:     make(map[string]controlplane.Market),
 	}
 }
@@ -64,10 +65,10 @@ func applyPut(s *controlplane.RouteSnapshot, key, val []byte) {
 		if err := json.Unmarshal(val, &meta); err == nil && meta.Symbol != "" {
 			s.Markets[meta.Symbol] = meta
 		}
-	case strings.HasPrefix(k, ShardsPrefix()) && strings.HasSuffix(k, "/route"):
-		var route controlplane.ShardRoute
-		if err := json.Unmarshal(val, &route); err == nil && route.ShardID != "" {
-			s.Shards[route.ShardID] = route
+	case strings.HasPrefix(k, ShardsPrefix()) && strings.HasSuffix(k, "/state"):
+		var leader controlplane.ShardLeader
+		if err := json.Unmarshal(val, &leader); err == nil && leader.ShardID != "" {
+			s.Shards[leader.ShardID] = leader
 		}
 	}
 }
@@ -80,8 +81,8 @@ func applyDelete(s *controlplane.RouteSnapshot, key []byte) {
 	case strings.HasPrefix(k, MarketMetaPrefix()) && strings.HasSuffix(k, "/meta"):
 		symbol := strings.TrimSuffix(strings.TrimPrefix(k, MarketMetaPrefix()), "/meta")
 		delete(s.Markets, symbol)
-	case strings.HasPrefix(k, ShardsPrefix()) && strings.HasSuffix(k, "/route"):
-		shardID := strings.TrimSuffix(strings.TrimPrefix(k, ShardsPrefix()), "/route")
+	case strings.HasPrefix(k, ShardsPrefix()) && strings.HasSuffix(k, "/state"):
+		shardID := strings.TrimSuffix(strings.TrimPrefix(k, ShardsPrefix()), "/state")
 		delete(s.Shards, shardID)
 	}
 }
@@ -173,8 +174,8 @@ func (rc *RouteCache) Snapshot() *controlplane.RouteSnapshot {
 	return rc.snapshot.Load()
 }
 
-// LookupShard returns the current primary route for shardID.
-func (rc *RouteCache) LookupShard(shardID string) (controlplane.ShardRoute, bool) {
+// LookupShard returns the current authoritative leader record for shardID.
+func (rc *RouteCache) LookupShard(shardID string) (controlplane.ShardLeader, bool) {
 	r, ok := rc.snapshot.Load().Shards[shardID]
 	return r, ok
 }
@@ -185,12 +186,12 @@ func (rc *RouteCache) LookupMarket(symbol string) (controlplane.Market, bool) {
 	return m, ok
 }
 
-// LookupMarketRoute resolves symbol -> Market -> ShardRoute.
-func (rc *RouteCache) LookupMarketRoute(symbol string) (controlplane.ShardRoute, bool) {
+// LookupMarketRoute resolves symbol -> Market -> authoritative ShardLeader.
+func (rc *RouteCache) LookupMarketRoute(symbol string) (controlplane.ShardLeader, bool) {
 	snap := rc.snapshot.Load()
 	meta, ok := snap.Markets[symbol]
 	if !ok {
-		return controlplane.ShardRoute{}, false
+		return controlplane.ShardLeader{}, false
 	}
 	route, ok := snap.Shards[meta.ShardID]
 	return route, ok

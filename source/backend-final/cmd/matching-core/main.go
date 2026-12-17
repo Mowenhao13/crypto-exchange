@@ -298,6 +298,9 @@ func main() {
 		log.Fatalf("campaign shard %s through etcd: %v", shardID, err)
 	}
 	stopStandby()
+	for _, book := range books {
+		book.SetEpoch(leadership.Epoch())
+	}
 	rpcServer.SetLeadership(true, leadership.Epoch())
 	ready.Store(true)
 	logrus.WithFields(logrus.Fields{
@@ -315,6 +318,9 @@ func main() {
 		logrus.Error("etcd leadership lease lost; stepping down to prevent split-brain")
 	}
 	rpcServer.SetLeadership(false, leadership.Epoch())
+	for _, book := range books {
+		book.SetEpoch(0)
+	}
 	ready.Store(false)
 	_ = leadership.Resign()
 }

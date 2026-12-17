@@ -25,14 +25,16 @@ func TestRouteSnapshotApplyPutAndDelete(t *testing.T) {
 	metaBytes, _ := json.Marshal(controlplane.Market{Symbol: "BTC-USDT", ShardID: "shard-0", Status: "ACTIVE"})
 	applyPut(snap, []byte(MarketMetaKey("BTC-USDT")), metaBytes)
 
-	routeBytes, _ := json.Marshal(controlplane.ShardRoute{
-		ShardID:   "shard-0",
-		PrimaryID: "core-0a",
-		Endpoint:  "127.0.0.1:41001",
-		Epoch:     7,
-		State:     controlplane.ShardStateActive,
+	leaderBytes, _ := json.Marshal(controlplane.ShardLeader{
+		ShardID:       "shard-0",
+		PrimaryID:     "core-0a",
+		Endpoint:      "127.0.0.1:41001",
+		ReplEndpoint:  "127.0.0.1:42001",
+		Epoch:         7,
+		LeaseRevision: 7,
+		State:         controlplane.ShardStateActive,
 	})
-	applyPut(snap, []byte(ShardRouteKey("shard-0")), routeBytes)
+	applyPut(snap, []byte(ShardLeaderKey("shard-0")), leaderBytes)
 
 	rc := &RouteCache{}
 	rc.snapshot.Store(snap)
@@ -46,7 +48,7 @@ func TestRouteSnapshotApplyPutAndDelete(t *testing.T) {
 	}
 
 	snap2 := cloneSnapshot(snap)
-	applyDelete(snap2, []byte(ShardRouteKey("shard-0")))
+	applyDelete(snap2, []byte(ShardLeaderKey("shard-0")))
 	applyDelete(snap2, []byte(TradingModeKey()))
 	rc.snapshot.Store(snap2)
 
@@ -109,6 +111,19 @@ func TestControlPlaneIntegration(t *testing.T) {
 
 	if lead2.Epoch() <= epoch1 {
 		t.Fatalf("expected strictly monotonic epoch: epoch1=%d, epoch2=%d", epoch1, lead2.Epoch())
+	}
+	if lead1.Epoch() == 0 || lead2.Epoch() == 0 {
+		t.Fatal("expected election revisions to provide non-zero epochs")
+	}
+	leader, ok := cp.LookupShard(shardID)
+	if !ok {
+		t.Fatal("expected authoritative leader state")
+	}
+	if leader.PrimaryID != "node-b" || leader.Endpoint != "127.0.0.1:41002" || leader.ReplEndpoint != "127.0.0.1:42002" {
+		t.Fatalf("unexpected authoritative leader record: %+v", leader)
+	}
+	if leader.Epoch != lead2.Epoch() || leader.LeaseRevision != lead2.Epoch() {
+		t.Fatalf("leader epoch mismatch: leader=%+v elected=%d", leader, lead2.Epoch())
 	}
 
 	waitUntil(t, 3*time.Second, func() bool {

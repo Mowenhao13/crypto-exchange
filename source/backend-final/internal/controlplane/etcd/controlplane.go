@@ -39,7 +39,7 @@ func (c *ControlPlane) Snapshot() *controlplane.RouteSnapshot {
 	return c.cache.Snapshot()
 }
 
-// LookupShard returns the current shard route without an etcd RPC.
+// LookupShard returns the current authoritative shard leader without an etcd RPC.
 func (c *ControlPlane) LookupShard(shardID string) (controlplane.ShardRoute, bool) {
 	return c.cache.LookupShard(shardID)
 }
@@ -49,7 +49,7 @@ func (c *ControlPlane) LookupMarket(symbol string) (controlplane.Market, bool) {
 	return c.cache.LookupMarket(symbol)
 }
 
-// LookupMarketRoute resolves symbol -> shard route without an etcd RPC.
+// LookupMarketRoute resolves symbol -> authoritative shard leader without an etcd RPC.
 func (c *ControlPlane) LookupMarketRoute(symbol string) (controlplane.ShardRoute, bool) {
 	return c.cache.LookupMarketRoute(symbol)
 }

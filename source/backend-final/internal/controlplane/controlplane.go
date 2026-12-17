@@ -39,8 +39,10 @@ type Market struct {
 	Status   string `json:"status,omitempty"`
 }
 
-// ShardRoute points to the current authoritative leader endpoint.
-type ShardRoute struct {
+// ShardLeader is the single authoritative control-plane record for one shard.
+// Leader identity, service addresses, lease relation, and fencing epoch are
+// deliberately co-located so readers cannot observe a torn route/epoch pair.
+type ShardLeader struct {
 	ShardID      string     `json:"shard_id"`
 	PrimaryID    string     `json:"primary_id"`
 	Endpoint     string     `json:"endpoint"`
@@ -48,7 +50,14 @@ type ShardRoute struct {
 	Epoch        uint64     `json:"epoch"`
 	State        ShardState `json:"state"`
 	UpdatedAt    time.Time  `json:"updated_at"`
+	// LeaseRevision mirrors Epoch for operators. Both are sourced from the
+	// etcd election proposal CreateRevision.
+	LeaseRevision uint64 `json:"lease_revision,omitempty"`
 }
+
+// ShardRoute is retained as a compatibility alias for call sites that still
+// describe the leader record as a route. New code should use ShardLeader.
+type ShardRoute = ShardLeader
 
 // Leadership is held by the elected shard primary.
 type Leadership interface {

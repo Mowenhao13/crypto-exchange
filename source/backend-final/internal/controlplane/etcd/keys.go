@@ -36,12 +36,10 @@ func ShardLeaderPrefix(shardID string) string {
 	return fmt.Sprintf("%s/shards/%s/leader", KeyPrefix, strings.TrimSpace(shardID))
 }
 
-func ShardRouteKey(shardID string) string {
-	return fmt.Sprintf("%s/shards/%s/route", KeyPrefix, strings.TrimSpace(shardID))
-}
-
-func ShardEpochKey(shardID string) string {
-	return fmt.Sprintf("%s/shards/%s/epoch", KeyPrefix, strings.TrimSpace(shardID))
+// ShardLeaderKey stores the single authoritative ShardLeader record.
+// There intentionally is no separate route or epoch key.
+func ShardLeaderKey(shardID string) string {
+	return fmt.Sprintf("%s/shards/%s/state", KeyPrefix, strings.TrimSpace(shardID))
 }
 
 func ServicesPrefix() string {
