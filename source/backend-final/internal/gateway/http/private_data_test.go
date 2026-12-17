@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,17 +15,14 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
 	"github.com/gorilla/websocket"
-	"github.com/labstack/echo/v4"
 )
 
 func TestPrivateWebSocketRequiresAuthentication(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
 
-	e := echo.New()
-	ex.registerRoutes(e)
-	server := httptest.NewServer(e)
-	defer server.Close()
+	server := startHertzTestServer(t, func(h *server.Hertz) { ex.registerRoutes(h) })
+	defer server.closeFn()
 
 	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/private"
 	connection, response, err := websocket.DefaultDialer.Dial(url, nil)
@@ -55,11 +53,8 @@ func TestPrivateWebSocketStreamsOrdersTradesAndBalances(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e := echo.New()
-	e.HTTPErrorHandler = httpErrorHandler
-	ex.registerRoutes(e)
-	server := httptest.NewServer(e)
-	defer server.Close()
+	server := startHertzTestServer(t, func(h *server.Hertz) { ex.registerRoutes(h) })
+	defer server.closeFn()
 
 	sellerConnection := dialPrivateWebSocket(
 		t,
@@ -78,7 +73,7 @@ func TestPrivateWebSocketStreamsOrdersTradesAndBalances(t *testing.T) {
 	expectReadyMessage(t, sellerConnection, "orders", "trades", "balances")
 	expectReadyMessage(t, buyerConnection, "orders", "trades", "balances")
 
-	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
+	response := performAuthenticatedRequestOnServer(t, server, ex, 1, http.MethodPost, "/order", `{
 		"Type": "LIMIT",
 		"Bid": false,
 		"Size": 1,
@@ -98,9 +93,9 @@ func TestPrivateWebSocketStreamsOrdersTradesAndBalances(t *testing.T) {
 		t.Fatalf("unexpected seller order: %+v", sellerOrder.Order)
 	}
 
-	response = performAuthenticatedRequest(
+	response = performAuthenticatedRequestOnServer(
 		t,
-		e,
+		server,
 		ex,
 		buyer.ID,
 		http.MethodPost,
@@ -154,11 +149,8 @@ func TestPrivateWebSocketStreamsWithdrawalStatusAndBalance(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
 
-	e := echo.New()
-	e.HTTPErrorHandler = httpErrorHandler
-	ex.registerRoutes(e)
-	server := httptest.NewServer(e)
-	defer server.Close()
+	server := startHertzTestServer(t, func(h *server.Hertz) { ex.registerRoutes(h) })
+	defer server.closeFn()
 
 	connection := dialPrivateWebSocket(
 		t,
@@ -215,17 +207,21 @@ func TestPrivateWebSocketTopicPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e := echo.New()
-	ex.registerRoutes(e)
-	response := performRequestWithHeaders(
-		e,
-		http.MethodGet,
-		"/ws/private?topics=orders",
-		"",
-		map[string]string{"X-API-Key": secret},
-	)
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403; body %s", response.Code, response.Body.String())
+	testServer := startHertzTestServer(t, func(h *server.Hertz) { ex.registerRoutes(h) })
+	defer testServer.closeFn()
+	req, err := http.NewRequest(http.MethodGet, testServer.URL+"/ws/private?topics=orders", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-API-Key", secret)
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("status = %d, want 403; body %s", response.StatusCode, body)
 	}
 }
 
@@ -327,8 +323,8 @@ func postJSONWithToken(
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	request.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+token)
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}

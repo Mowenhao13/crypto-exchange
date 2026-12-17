@@ -4,14 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/adaptor"
-	"github.com/labstack/echo/v4"
 )
 
-// Context is the framework-neutral request surface used by gateway handlers.
 type Context interface {
 	Request() *http.Request
 	Response() http.ResponseWriter
@@ -23,32 +23,15 @@ type Context interface {
 	NoContent(code int) error
 	Set(key string, value any)
 	Get(key string) any
+	Reject(code int, message string)
 }
 
 type HandlerFunc func(Context) error
 
-// EchoAdapter keeps the transitional Echo path compiling while handlers are
-// migrated to the neutral Context contract.
-type EchoAdapter struct{}
+// errResponseWritten signals that a middleware already wrote the response and
+// the remaining handler chain must stop.
+var errResponseWritten = errors.New("response already written")
 
-func (EchoAdapter) Wrap(next HandlerFunc) echo.HandlerFunc {
-	return func(c echo.Context) error { return next(&echoContext{c: c}) }
-}
-
-type echoContext struct{ c echo.Context }
-
-func (e *echoContext) Request() *http.Request             { return e.c.Request() }
-func (e *echoContext) Response() http.ResponseWriter      { return e.c.Response() }
-func (e *echoContext) Param(name string) string           { return e.c.Param(name) }
-func (e *echoContext) QueryParam(name string) string      { return e.c.QueryParam(name) }
-func (e *echoContext) Bind(target any) error              { return e.c.Bind(target) }
-func (e *echoContext) JSON(code int, value any) error     { return e.c.JSON(code, value) }
-func (e *echoContext) String(code int, body string) error { return e.c.String(code, body) }
-func (e *echoContext) NoContent(code int) error           { return e.c.NoContent(code) }
-func (e *echoContext) Set(key string, value any)          { e.c.Set(key, value) }
-func (e *echoContext) Get(key string) any                 { return e.c.Get(key) }
-
-// HertzHandler adapts a neutral handler to Hertz.
 func HertzHandler(next HandlerFunc) app.HandlerFunc {
 	return func(c context.Context, ctx *app.RequestContext) {
 		adapter, err := newHertzContext(c, ctx)
@@ -60,6 +43,75 @@ func HertzHandler(next HandlerFunc) app.HandlerFunc {
 			ctx.AbortWithStatusJSON(http.StatusInternalServerError, APIError{Error: err.Error()})
 		}
 	}
+}
+
+// HertzWebSocketHandler adapts a Context handler through Hertz's standard
+// http.Handler bridge. Unlike HertzHandler, the writer is the adaptor's
+// hijack-capable ResponseWriter required by gorilla/websocket.
+func HertzWebSocketHandler(next HandlerFunc, paramNames ...string) app.HandlerFunc {
+	return func(c context.Context, hctx *app.RequestContext) {
+		params := make(map[string]string, len(paramNames))
+		for _, name := range paramNames {
+			params[name] = hctx.Param(name)
+		}
+		std := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := &stdContext{req: r, writer: w, params: params}
+			if err := next(ctx); err != nil {
+				if ctx.status == 0 {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+				}
+			}
+		})
+		adaptor.HertzHandler(std)(c, hctx)
+	}
+}
+
+type stdContext struct {
+	req    *http.Request
+	writer http.ResponseWriter
+	params map[string]string
+	values map[string]any
+	status int
+}
+
+func (s *stdContext) Request() *http.Request        { return s.req }
+func (s *stdContext) Response() http.ResponseWriter { return s.writer }
+func (s *stdContext) Param(name string) string      { return s.params[name] }
+func (s *stdContext) QueryParam(name string) string { return s.req.URL.Query().Get(name) }
+func (s *stdContext) Bind(target any) error         { return json.NewDecoder(s.req.Body).Decode(target) }
+func (s *stdContext) JSON(code int, value any) error {
+	s.status = code
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	s.writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	s.writer.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	s.writer.WriteHeader(code)
+	_, err = s.writer.Write(data)
+	return err
+}
+func (s *stdContext) String(code int, body string) error {
+	s.status = code
+	s.writer.WriteHeader(code)
+	_, err := s.writer.Write([]byte(body))
+	return err
+}
+func (s *stdContext) NoContent(code int) error {
+	s.status = code
+	s.writer.WriteHeader(code)
+	return nil
+}
+func (s *stdContext) Set(key string, value any) {
+	if s.values == nil {
+		s.values = make(map[string]any)
+	}
+	s.values[key] = value
+}
+func (s *stdContext) Get(key string) any { return s.values[key] }
+func (s *stdContext) Reject(code int, message string) {
+	s.status = code
+	http.Error(s.writer, message, code)
 }
 
 type hertzContext struct {
@@ -80,7 +132,6 @@ func newHertzContext(c context.Context, ctx *app.RequestContext) (*hertzContext,
 	ctx.Request.Header.VisitAll(func(k, v []byte) { req.Header.Add(string(k), string(v)) })
 	return &hertzContext{ctx: ctx, req: req}, nil
 }
-
 func (h *hertzContext) Request() *http.Request { return h.req }
 func (h *hertzContext) Response() http.ResponseWriter {
 	return adaptor.GetCompatResponseWriter(&h.ctx.Response)
@@ -96,12 +147,15 @@ func (h *hertzContext) Bind(target any) error {
 }
 func (h *hertzContext) JSON(code int, value any) error {
 	h.wrote = true
-	h.ctx.JSON(code, value)
+	h.ctx.AbortWithStatusJSON(code, value)
 	return nil
 }
 func (h *hertzContext) String(code int, body string) error {
 	h.wrote = true
-	h.ctx.String(code, "%s", body)
+	h.ctx.Abort()
+	h.ctx.SetStatusCode(code)
+	h.ctx.Response.Header.SetContentType("text/plain; charset=utf-8")
+	h.ctx.Response.SetBodyString(body)
 	return nil
 }
 func (h *hertzContext) NoContent(code int) error {
@@ -111,3 +165,7 @@ func (h *hertzContext) NoContent(code int) error {
 }
 func (h *hertzContext) Set(key string, value any) { h.ctx.Set(key, value) }
 func (h *hertzContext) Get(key string) any        { value, _ := h.ctx.Get(key); return value }
+func (h *hertzContext) Reject(code int, message string) {
+	h.wrote = true
+	h.ctx.AbortWithStatusJSON(code, APIError{Error: message})
+}

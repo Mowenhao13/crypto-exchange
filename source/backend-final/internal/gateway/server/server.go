@@ -5,6 +5,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -80,7 +81,12 @@ func New(cfg Config) *server.Hertz {
 		h.KeepHijackedConns = true
 	}
 	h.Use(gatewaymw.Recovery())
+	h.Use(gatewaymw.CORS(
+		"http://localhost:3001",
+		"http://127.0.0.1:3001",
+	))
 	h.Use(gatewaymw.RequestID())
+	h.PanicHandler = recoveryPanicHandler
 	return h
 }
 
@@ -126,4 +132,13 @@ func Serve(ctx context.Context, h *server.Hertz) error {
 // WebSocketHandler adapts a standard net/http handler to a Hertz handler.
 func WebSocketHandler(handler http.Handler) app.HandlerFunc {
 	return adaptor.HertzHandler(handler)
+}
+
+// recoveryPanicHandler is the engine-level safety net for panics outside the
+// middleware chain (for example, while routing or rendering a response).
+func recoveryPanicHandler(_ context.Context, ctx *app.RequestContext) {
+	log.Printf("hertz panic route=%s\n%s", ctx.FullPath(), debug.Stack())
+	ctx.AbortWithStatusJSON(consts.StatusInternalServerError, map[string]string{
+		"error": "internal server error",
+	})
 }

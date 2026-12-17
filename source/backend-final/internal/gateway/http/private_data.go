@@ -15,19 +15,23 @@ import (
 
 func (ex *Exchange) handlePrivateWebSocket(c Context) error {
 	if ex.privateData == nil {
-		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "private data unavailable"})
+		c.Reject(http.StatusServiceUnavailable, "private data unavailable")
+		return nil
 	}
 
 	principal, err := ex.authenticatePrivateWebSocket(c)
 	if err != nil {
-		return writeAuthenticationError(c, err)
+		c.Reject(http.StatusUnauthorized, err.Error())
+		return nil
 	}
 	topics, err := privatedata.ParseTopics(c.QueryParam("topics"))
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+		c.Reject(http.StatusBadRequest, err.Error())
+		return nil
 	}
 	if err := authorizePrivateTopics(principal, topics); err != nil {
-		return c.JSON(http.StatusForbidden, APIError{Error: "permission denied"})
+		c.Reject(http.StatusForbidden, "permission denied")
+		return nil
 	}
 
 	err = ex.privateData.ServeWebSocket(
@@ -37,7 +41,8 @@ func (ex *Exchange) handlePrivateWebSocket(c Context) error {
 		topics,
 	)
 	if errors.Is(err, privatedata.ErrInvalidUserID) {
-		return c.JSON(http.StatusUnauthorized, APIError{Error: "unauthorized"})
+		c.Reject(http.StatusUnauthorized, "unauthorized")
+		return nil
 	}
 	return err
 }

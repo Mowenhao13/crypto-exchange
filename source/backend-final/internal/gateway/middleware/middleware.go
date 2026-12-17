@@ -146,6 +146,52 @@ func (g *TradingGate) Middleware() app.HandlerFunc {
 	}
 }
 
+// CORS applies the browser access policy shared by every gateway entrypoint.
+func CORS(allowedOrigins ...string) app.HandlerFunc {
+	origins := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins[origin] = struct{}{}
+		}
+	}
+	allowedHeaders := strings.Join([]string{
+		"Content-Type",
+		"Authorization",
+		"X-API-Key",
+		"Idempotency-Key",
+		"X-Timestamp",
+		"X-Signature",
+	}, ", ")
+	allowedMethods := strings.Join([]string{
+		consts.MethodGet,
+		consts.MethodPost,
+		consts.MethodDelete,
+		consts.MethodOptions,
+	}, ", ")
+
+	return func(c context.Context, ctx *app.RequestContext) {
+		origin := string(ctx.GetHeader("Origin"))
+		_, allowed := origins[origin]
+		if origin != "" && allowed {
+			ctx.Header("Access-Control-Allow-Origin", origin)
+			ctx.Header("Vary", "Origin")
+		}
+		if !strings.EqualFold(string(ctx.Method()), consts.MethodOptions) {
+			ctx.Next(c)
+			return
+		}
+
+		ctx.Header("Access-Control-Allow-Methods", allowedMethods)
+		ctx.Header("Access-Control-Allow-Headers", allowedHeaders)
+		ctx.Header("Access-Control-Max-Age", "600")
+		if origin != "" && !allowed {
+			ctx.AbortWithStatus(consts.StatusForbidden)
+			return
+		}
+		ctx.AbortWithStatus(consts.StatusNoContent)
+	}
+}
+
 // RequestID propagates an inbound request id and emits it on the response.
 func RequestID() app.HandlerFunc {
 	return func(c context.Context, ctx *app.RequestContext) {

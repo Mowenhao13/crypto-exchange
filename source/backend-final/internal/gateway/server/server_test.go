@@ -47,3 +47,40 @@ func TestServeShutsDownOnContextCancel(t *testing.T) {
 		t.Fatal("server did not shut down")
 	}
 }
+
+func TestCORSPreflightOnSharedServer(t *testing.T) {
+	h := New(Config{Addr: "127.0.0.1:0"})
+	h.POST("/orders", func(_ context.Context, ctx *app.RequestContext) {
+		t.Fatal("preflight reached business handler")
+	})
+
+	resp := ut.PerformRequest(
+		h.Engine,
+		http.MethodOptions,
+		"/orders",
+		nil,
+		ut.Header{Key: "Origin", Value: "http://localhost:3001"},
+		ut.Header{Key: "Access-Control-Request-Method", Value: http.MethodPost},
+	)
+	if resp.Code != http.StatusNoContent {
+		t.Fatalf("preflight status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	if got := resp.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:3001" {
+		t.Fatalf("allow origin=%q", got)
+	}
+}
+
+func TestPanicHandlerWritesStableJSON(t *testing.T) {
+	h := New(Config{Addr: "127.0.0.1:0"})
+	h.GET("/panic", func(_ context.Context, _ *app.RequestContext) {
+		panic("boom")
+	})
+
+	resp := ut.PerformRequest(h.Engine, http.MethodGet, "/panic", nil)
+	if resp.Code != http.StatusInternalServerError {
+		t.Fatalf("panic status=%d", resp.Code)
+	}
+	if got := resp.Body.String(); got != "{\"error\":\"internal server error\"}" {
+		t.Fatalf("panic body=%q", got)
+	}
+}

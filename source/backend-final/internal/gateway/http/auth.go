@@ -184,7 +184,8 @@ func requireAuthenticatedUser(c Context, userID int64) error {
 		return err
 	}
 	if principal.UserID != userID {
-		return c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
+		_ = c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
+		return errResponseWritten
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,4 +91,56 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("condition not reached")
+}
+
+func TestCORSAllowsConfiguredBrowserPreflight(t *testing.T) {
+	engine := server.New().Engine
+	engine.Use(CORS("http://localhost:3001"))
+	engine.POST("/orders", func(_ context.Context, ctx *app.RequestContext) {
+		ctx.String(consts.StatusOK, "ok")
+	})
+
+	resp := ut.PerformRequest(
+		engine,
+		http.MethodOptions,
+		"/orders",
+		nil,
+		ut.Header{Key: "Origin", Value: "http://localhost:3001"},
+		ut.Header{Key: "Access-Control-Request-Method", Value: http.MethodPost},
+		ut.Header{Key: "Access-Control-Request-Headers", Value: "Authorization, X-API-Key, Idempotency-Key"},
+	)
+	if resp.Code != consts.StatusNoContent {
+		t.Fatalf("preflight status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	if got := resp.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:3001" {
+		t.Fatalf("allow origin=%q", got)
+	}
+	for _, header := range []string{"Authorization", "X-API-Key", "Idempotency-Key"} {
+		if !strings.Contains(resp.Header().Get("Access-Control-Allow-Headers"), header) {
+			t.Fatalf("allow headers missing %s: %q", header, resp.Header().Get("Access-Control-Allow-Headers"))
+		}
+	}
+}
+
+func TestCORSRejectsUnconfiguredPreflightOrigin(t *testing.T) {
+	engine := server.New().Engine
+	engine.Use(CORS("http://localhost:3001"))
+	engine.POST("/orders", func(_ context.Context, ctx *app.RequestContext) {
+		t.Fatal("preflight reached business handler")
+	})
+
+	resp := ut.PerformRequest(
+		engine,
+		http.MethodOptions,
+		"/orders",
+		nil,
+		ut.Header{Key: "Origin", Value: "https://evil.example"},
+		ut.Header{Key: "Access-Control-Request-Method", Value: http.MethodPost},
+	)
+	if resp.Code != consts.StatusForbidden {
+		t.Fatalf("preflight status=%d", resp.Code)
+	}
+	if got := resp.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("unexpected allow origin=%q", got)
+	}
 }

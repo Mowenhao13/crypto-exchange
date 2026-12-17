@@ -14,22 +14,22 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/custody"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
-	"github.com/labstack/echo/v4"
+	"github.com/cloudwego/hertz/pkg/app/server"
 )
 
 func TestUserAndAccountHTTPFlow(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
-	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
-	e.POST("/auth/login", EchoAdapter{}.Wrap(ex.handleLogin))
-	e.GET("/users/:userID", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetUser)))
+	e := newHertzTestEngine()
+	e.POST("/users", HertzHandler(ex.handleCreateUser))
+	e.POST("/auth/login", HertzHandler(ex.handleLogin))
+	e.GET("/users/:userID", HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleGetUser)))
 	e.GET(
 		"/users/:userID/accounts",
-		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts)),
+		HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts)),
 	)
 	e.POST(
 		"/users/:userID/accounts/:currency/deposit",
-		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
+		HertzHandler(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -70,7 +70,7 @@ func TestUserAndAccountHTTPFlow(t *testing.T) {
 	}
 
 	response = performRequestWithHeaders(e, http.MethodGet, "/users/1", "", map[string]string{
-		echo.HeaderAuthorization: "Bearer " + bearerToken,
+		"Authorization": "Bearer " + bearerToken,
 	})
 	if response.Code != http.StatusOK {
 		t.Fatalf("get user status: got %d body %s", response.Code, response.Body.String())
@@ -81,7 +81,7 @@ func TestUserAndAccountHTTPFlow(t *testing.T) {
 		http.MethodPost,
 		"/users/1/accounts/usdt/deposit",
 		`{"amount":"1000"}`,
-		map[string]string{echo.HeaderAuthorization: "Bearer " + bearerToken},
+		map[string]string{"Authorization": "Bearer " + bearerToken},
 	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("deposit status: got %d body %s", response.Code, response.Body.String())
@@ -93,7 +93,7 @@ func TestUserAndAccountHTTPFlow(t *testing.T) {
 	}
 
 	response = performRequestWithHeaders(e, http.MethodGet, "/users/1/accounts", "", map[string]string{
-		echo.HeaderAuthorization: "Bearer " + bearerToken,
+		"Authorization": "Bearer " + bearerToken,
 	})
 	if response.Code != http.StatusOK {
 		t.Fatalf("list accounts status: got %d body %s", response.Code, response.Body.String())
@@ -116,11 +116,11 @@ func TestUserAndAccountHTTPFlow(t *testing.T) {
 
 func TestDepositRejectsInvalidAmount(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
-	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
+	e := newHertzTestEngine()
+	e.POST("/users", HertzHandler(ex.handleCreateUser))
 	e.POST(
 		"/users/:userID/accounts/:currency/deposit",
-		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
+		HertzHandler(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -166,12 +166,12 @@ func newUserAccountTestExchange(t *testing.T) *Exchange {
 	}
 }
 
-func performRequest(e *echo.Echo, method, target, body string) *httptest.ResponseRecorder {
+func performRequest(e *server.Hertz, method, target, body string) *httptest.ResponseRecorder {
 	return performRequestWithHeaders(e, method, target, body, nil)
 }
 
 func performRequestWithHeaders(
-	e *echo.Echo,
+	e *server.Hertz,
 	method string,
 	target string,
 	body string,
@@ -184,18 +184,16 @@ func performRequestWithHeaders(
 		requestBody = bytes.NewReader([]byte(body))
 	}
 	request := httptest.NewRequest(method, target, requestBody)
-	request.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	request.Header.Set("Content-Type", "application/json")
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
-	response := httptest.NewRecorder()
-	e.ServeHTTP(response, request)
-	return response
+	return performHertzRequest(e, method, target, body, headers)
 }
 
 func performAuthenticatedRequest(
 	t *testing.T,
-	e *echo.Echo,
+	e *server.Hertz,
 	ex *Exchange,
 	userID int64,
 	method string,
@@ -207,7 +205,7 @@ func performAuthenticatedRequest(
 
 func performAuthenticatedRequestWithHeaders(
 	t *testing.T,
-	e *echo.Echo,
+	e *server.Hertz,
 	ex *Exchange,
 	userID int64,
 	method string,
@@ -221,7 +219,7 @@ func performAuthenticatedRequestWithHeaders(
 	for name, value := range headers {
 		requestHeaders[name] = value
 	}
-	requestHeaders[echo.HeaderAuthorization] = "Bearer " + token
+	requestHeaders["Authorization"] = "Bearer " + token
 	return performRequestWithHeaders(e, method, target, body, requestHeaders)
 }
 

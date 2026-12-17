@@ -7,17 +7,15 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
-	"github.com/labstack/echo/v4"
 )
 
 func TestExchangeRoutesMatchingEventsToMarketData(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
 
-	e := echo.New()
-	e.HTTPErrorHandler = httpErrorHandler
-	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
-	e.GET("/market/:market/snapshot", EchoAdapter{}.Wrap(ex.handleMarketSnapshot))
+	e := newHertzTestEngine()
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
+	e.GET("/market/:market/snapshot", HertzHandler(ex.handleMarketSnapshot))
 
 	token := issueTestBearerToken(t, ex, 1)
 	response := performRequestWithHeaders(e, http.MethodPost, "/order", `{
@@ -28,7 +26,7 @@ func TestExchangeRoutesMatchingEventsToMarketData(t *testing.T) {
 		"Price": 9000,
 		"Market": "ETH"
 	}`, map[string]string{
-		echo.HeaderAuthorization: "Bearer " + token,
+		"Authorization": "Bearer " + token,
 	})
 	if response.Code != http.StatusOK {
 		t.Fatalf("place order status %d body %s", response.Code, response.Body.String())
@@ -62,8 +60,8 @@ func TestExchangeRoutesMatchingEventsToMarketData(t *testing.T) {
 
 func TestMarketSnapshotRejectsInvalidDepth(t *testing.T) {
 	ex := newOrderTestExchange(t)
-	e := echo.New()
-	e.GET("/market/:market/snapshot", EchoAdapter{}.Wrap(ex.handleMarketSnapshot))
+	e := newHertzTestEngine()
+	e.GET("/market/:market/snapshot", HertzHandler(ex.handleMarketSnapshot))
 
 	response := performRequest(e, http.MethodGet, "/market/ETH/snapshot?depth=101", "")
 	if response.Code != http.StatusBadRequest {
