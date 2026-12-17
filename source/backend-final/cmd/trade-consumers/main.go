@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	clickhousestorage "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/clickhouse"
@@ -74,6 +75,30 @@ func main() {
 	}
 
 	telemetry.SetChecks(func() error { return nil }, func() error { return nil })
+
+	if !strings.EqualFold(os.Getenv("CONTROL_PLANE_DISABLED"), "true") {
+		control, err := cpEtcd.NewControlPlane(appCtx, cpEtcd.ConfigFromEnv())
+		if err != nil {
+			log.Fatalf("connect etcd business control plane: %v", err)
+		}
+		defer control.Close()
+
+		instanceID := envOrDefault("INSTANCE_ID", "trade-consumers-1")
+		lease, err := control.RegisterService(appCtx, cpEtcd.ServiceInfo{
+			Role:       "consumers",
+			InstanceID: instanceID,
+			Endpoint:   metricsAddr,
+			Version:    os.Getenv("BUILD_VERSION"),
+		}, 10*time.Second)
+		if err != nil {
+			log.Fatalf("register trade-consumers in etcd: %v", err)
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = lease.Deregister(ctx)
+		}()
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(1)

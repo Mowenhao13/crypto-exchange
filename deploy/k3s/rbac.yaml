@@ -1,32 +1,8 @@
+# K3s is the infrastructure/orchestration plane only. Business services talk
+# directly to etcd for leadership, fencing epochs, routes, and trading switches.
+# No business workload needs Kubernetes API RBAC.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: exchange-controlplane
+  name: exchange-workload
   namespace: crypto-exchange
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: exchange-lease-and-config
-  namespace: crypto-exchange
-rules:
-  - apiGroups: ["coordination.k8s.io"]
-    resources: ["leases"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "list", "watch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: exchange-lease-and-config-binding
-  namespace: crypto-exchange
-subjects:
-  - kind: ServiceAccount
-    name: exchange-controlplane
-    namespace: crypto-exchange
-roleRef:
-  kind: Role
-  name: exchange-lease-and-config
-  apiGroup: rbac.authorization.k8s.io

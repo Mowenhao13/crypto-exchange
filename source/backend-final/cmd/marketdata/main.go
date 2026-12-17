@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	cpK8s "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/k8s"
+	cpEtcd "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/etcd"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
 	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
@@ -23,7 +23,7 @@ func main() {
 
 	httpAddr := envOrDefault("MARKETDATA_HTTP_ADDR", "0.0.0.0:13003")
 	metricsAddr := envOrDefault("MARKETDATA_METRICS_ADDR", "0.0.0.0:39194")
-	configPath := strings.TrimSpace(os.Getenv("EXCHANGE_CONFIG_PATH"))
+	instanceID := envOrDefault("INSTANCE_ID", "marketdata-1")
 
 	telemetry, err := observability.Setup(appCtx, observability.Config{
 		ServiceName:    "crypto-exchange-marketdata",
@@ -40,22 +40,31 @@ func main() {
 		_ = telemetry.Shutdown(ctx)
 	}()
 
-	cfgStore := cpK8s.NewConfigStore(nil)
-	if configPath != "" {
-		if err := cfgStore.StartFileWatcher(appCtx, configPath, time.Second); err != nil {
-			log.Fatalf("start config file watcher: %v", err)
-		}
-		defer cfgStore.Close()
+	control, err := cpEtcd.NewControlPlane(appCtx, cpEtcd.ConfigFromEnv())
+	if err != nil {
+		log.Fatalf("connect etcd business control plane: %v", err)
 	}
+	defer control.Close()
 
-	telemetry.SetChecks(func() error { return nil }, func() error { return nil })
+	lease, err := control.RegisterService(appCtx, cpEtcd.ServiceInfo{
+		Role:       "marketdata",
+		InstanceID: instanceID,
+		Endpoint:   httpAddr,
+		Version:    os.Getenv("BUILD_VERSION"),
+	}, 10*time.Second)
+	if err != nil {
+		log.Fatalf("register marketdata in etcd: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = lease.Deregister(ctx)
+	}()
 
 	e := echo.New()
 	e.GET("/livez", func(c echo.Context) error { return c.String(http.StatusOK, "ok\n") })
 	e.GET("/readyz", func(c echo.Context) error { return c.String(http.StatusOK, "ready\n") })
-	e.GET("/markets", func(c echo.Context) error {
-		return c.JSON(http.StatusOK, cfgStore.Snapshot().Markets)
-	})
+	e.GET("/markets", func(c echo.Context) error { return c.JSON(http.StatusOK, control.Snapshot().Markets) })
 
 	srv := &http.Server{
 		Addr:              httpAddr,

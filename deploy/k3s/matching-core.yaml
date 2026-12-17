@@ -38,7 +38,7 @@ spec:
         app: matching-core
         shard: shard-0
     spec:
-      serviceAccountName: exchange-controlplane
+      serviceAccountName: exchange-workload
       terminationGracePeriodSeconds: 30
       affinity:
         nodeAffinity:
@@ -58,18 +58,12 @@ spec:
               value: "shard-0"
             - name: MATCHING_SYMBOLS
               value: "BTC-USDT"
-            - name: K8S_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
             - name: K8S_POD_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            - name: K8S_LEASE_NAME
-              value: "matching-shard-0-leader"
-            - name: EXCHANGE_CONFIG_PATH
-              value: "/etc/exchange/config/config.json"
+            - name: ETCD_ENDPOINTS
+              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
           ports:
@@ -101,13 +95,6 @@ spec:
           volumeMounts:
             - name: wal-data
               mountPath: /var/lib/exchange/wal
-            - name: cp-config
-              mountPath: /etc/exchange/config
-              readOnly: true
-      volumes:
-        - name: cp-config
-          configMap:
-            name: exchange-control-plane
   volumeClaimTemplates:
     - metadata:
         name: wal-data
@@ -137,7 +124,7 @@ spec:
         app: matching-core
         shard: shard-1
     spec:
-      serviceAccountName: exchange-controlplane
+      serviceAccountName: exchange-workload
       terminationGracePeriodSeconds: 30
       affinity:
         nodeAffinity:
@@ -157,18 +144,12 @@ spec:
               value: "shard-1"
             - name: MATCHING_SYMBOLS
               value: "ETH-USDT"
-            - name: K8S_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
             - name: K8S_POD_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            - name: K8S_LEASE_NAME
-              value: "matching-shard-1-leader"
-            - name: EXCHANGE_CONFIG_PATH
-              value: "/etc/exchange/config/config.json"
+            - name: ETCD_ENDPOINTS
+              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
           ports:
@@ -188,13 +169,6 @@ spec:
           volumeMounts:
             - name: wal-data
               mountPath: /var/lib/exchange/wal
-            - name: cp-config
-              mountPath: /etc/exchange/config
-              readOnly: true
-      volumes:
-        - name: cp-config
-          configMap:
-            name: exchange-control-plane
   volumeClaimTemplates:
     - metadata:
         name: wal-data

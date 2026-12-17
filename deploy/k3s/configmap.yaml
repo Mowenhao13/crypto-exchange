@@ -1,16 +1,14 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: exchange-control-plane
+  name: exchange-k3s-infrastructure
   namespace: crypto-exchange
 data:
-  config.json: |
+  infrastructure.json: |
     {
-      "trading_mode": "NORMAL",
       "shards": {
         "shard-0": {
           "shard_id": "shard-0",
-          "lease_name": "matching-shard-0-leader",
           "headless_service": "matching-hs",
           "namespace": "crypto-exchange",
           "rpc_port": 41001,
@@ -20,25 +18,12 @@ data:
         },
         "shard-1": {
           "shard_id": "shard-1",
-          "lease_name": "matching-shard-1-leader",
           "headless_service": "matching-hs",
           "namespace": "crypto-exchange",
           "rpc_port": 41001,
           "repl_port": 42001,
           "replicas": 2,
           "pod_prefix": "matching-s1"
-        }
-      },
-      "markets": {
-        "BTC-USDT": {
-          "symbol": "BTC-USDT",
-          "shard_id": "shard-0",
-          "status": "ACTIVE"
-        },
-        "ETH-USDT": {
-          "symbol": "ETH-USDT",
-          "shard_id": "shard-1",
-          "status": "ACTIVE"
         }
       }
     }

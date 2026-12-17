@@ -5,19 +5,13 @@ import (
 	"strings"
 )
 
-type TradingMode string
-
-const (
-	TradingModeNormal     TradingMode = "NORMAL"
-	TradingModeCancelOnly TradingMode = "CANCEL_ONLY"
-	TradingModeHalted     TradingMode = "HALTED"
-)
-
-// ShardConfig defines a shard's StatefulSet / Headless Service routing metadata.
-// Pods are addressed deterministically via CoreDNS: <pod-name>.<headless-svc>.<ns>.svc.cluster.local:<port>.
+// ShardConfig is static infrastructure metadata supplied by K3s.
+//
+// K3s owns orchestration and stable pod addressing only. It does not own
+// shard leadership, fencing epochs, routing state, or trading switches. Those
+// mutable business-control-plane values come from the etcd ControlPlane.
 type ShardConfig struct {
 	ShardID         string   `json:"shard_id"`
-	LeaseName       string   `json:"lease_name"`
 	HeadlessService string   `json:"headless_service"`
 	Namespace       string   `json:"namespace,omitempty"`
 	RPCPort         int      `json:"rpc_port"`
@@ -27,24 +21,13 @@ type ShardConfig struct {
 	StaticEndpoints []string `json:"static_endpoints,omitempty"` // optional local/non-DNS overrides
 }
 
-// MarketMeta maps a trading symbol to its owning shard.
-type MarketMeta struct {
-	Symbol   string `json:"symbol"`
-	ShardID  string `json:"shard_id"`
-	TickSize string `json:"tick_size,omitempty"`
-	LotSize  string `json:"lot_size,omitempty"`
-	Status   string `json:"status,omitempty"`
+// InfrastructureConfig is the JSON payload stored in the K3s ConfigMap.
+// It must remain low-frequency and contain no business control state.
+type InfrastructureConfig struct {
+	Shards map[string]ShardConfig `json:"shards"`
 }
 
-// ControlPlaneConfig is the JSON payload stored in the K8s ConfigMap
-// (mounted as a file by Kubelet or watched via K8s Watch API).
-type ControlPlaneConfig struct {
-	TradingMode TradingMode            `json:"trading_mode"`
-	Shards      map[string]ShardConfig `json:"shards"`
-	Markets     map[string]MarketMeta  `json:"markets"`
-}
-
-// PodRPCEndpoint resolves the direct TCP/gRPC endpoint for podName in shard.
+// PodRPCEndpoint resolves the direct TCP endpoint for podName in shard.
 // If StaticEndpoints is configured (e.g. local multi-process testing), it uses podIndex lookup.
 func (s ShardConfig) PodRPCEndpoint(podName string) string {
 	return s.resolveEndpoint(podName, s.RPCPort)
