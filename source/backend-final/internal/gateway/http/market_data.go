@@ -7,10 +7,9 @@ import (
 	"strconv"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
-	"github.com/labstack/echo/v4"
 )
 
-func (ex *Exchange) handleMarketSnapshot(c echo.Context) error {
+func (ex *Exchange) handleMarketSnapshot(c Context) error {
 	if ex.marketData == nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "market data unavailable"})
 	}
@@ -25,7 +24,7 @@ func (ex *Exchange) handleMarketSnapshot(c echo.Context) error {
 	return c.JSON(http.StatusOK, snapshot.Wire())
 }
 
-func (ex *Exchange) handleMarketWebSocket(c echo.Context) error {
+func (ex *Exchange) handleMarketWebSocket(c Context) error {
 	if ex.marketData == nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "market data unavailable"})
 	}
@@ -45,7 +44,7 @@ func (ex *Exchange) handleMarketWebSocket(c echo.Context) error {
 	return err
 }
 
-func requestedMarketDepth(c echo.Context, aggregator *marketdata.Aggregator) (int, error) {
+func requestedMarketDepth(c Context, aggregator *marketdata.Aggregator) (int, error) {
 	value := c.QueryParam("depth")
 	if value == "" {
 		return aggregator.DefaultDepth(), nil

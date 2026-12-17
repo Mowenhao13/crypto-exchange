@@ -16,8 +16,8 @@ func TestExchangeRoutesMatchingEventsToMarketData(t *testing.T) {
 
 	e := echo.New()
 	e.HTTPErrorHandler = httpErrorHandler
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
-	e.GET("/market/:market/snapshot", ex.handleMarketSnapshot)
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
+	e.GET("/market/:market/snapshot", EchoAdapter{}.Wrap(ex.handleMarketSnapshot))
 
 	token := issueTestBearerToken(t, ex, 1)
 	response := performRequestWithHeaders(e, http.MethodPost, "/order", `{
@@ -63,7 +63,7 @@ func TestExchangeRoutesMatchingEventsToMarketData(t *testing.T) {
 func TestMarketSnapshotRejectsInvalidDepth(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.GET("/market/:market/snapshot", ex.handleMarketSnapshot)
+	e.GET("/market/:market/snapshot", EchoAdapter{}.Wrap(ex.handleMarketSnapshot))
 
 	response := performRequest(e, http.MethodGet, "/market/ETH/snapshot?depth=101", "")
 	if response.Code != http.StatusBadRequest {

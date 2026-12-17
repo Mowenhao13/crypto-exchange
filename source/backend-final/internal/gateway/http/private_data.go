@@ -10,11 +10,10 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
-	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
 )
 
-func (ex *Exchange) handlePrivateWebSocket(c echo.Context) error {
+func (ex *Exchange) handlePrivateWebSocket(c Context) error {
 	if ex.privateData == nil {
 		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "private data unavailable"})
 	}
@@ -43,7 +42,7 @@ func (ex *Exchange) handlePrivateWebSocket(c echo.Context) error {
 	return err
 }
 
-func (ex *Exchange) authenticatePrivateWebSocket(c echo.Context) (auth.Principal, error) {
+func (ex *Exchange) authenticatePrivateWebSocket(c Context) (auth.Principal, error) {
 	if token := strings.TrimSpace(c.QueryParam("access_token")); token != "" {
 		return ex.authService.AuthenticateSession(c.Request().Context(), token)
 	}

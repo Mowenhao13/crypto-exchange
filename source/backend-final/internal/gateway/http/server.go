@@ -157,7 +157,7 @@ func StartServer(
 		},
 		AllowHeaders: []string{
 			echo.HeaderContentType,
-			echo.HeaderAuthorization,
+			"Authorization",
 			"X-API-Key",
 			idempotencyHeader,
 		},
@@ -192,15 +192,15 @@ func StartServer(
 	}
 
 	ex.registerRoutes(e)
-	e.GET("/livez", func(c echo.Context) error {
+	e.GET("/livez", EchoAdapter{}.Wrap(func(c Context) error {
 		return c.String(http.StatusOK, "ok\n")
-	})
-	e.GET("/readyz", func(c echo.Context) error {
+	}))
+	e.GET("/readyz", EchoAdapter{}.Wrap(func(c Context) error {
 		if err := ex.Ready(); err != nil {
 			return c.String(http.StatusServiceUnavailable, err.Error())
 		}
 		return c.String(http.StatusOK, "ready\n")
-	})
+	}))
 
 	server := &http.Server{
 		Addr:              serverAddress(),
@@ -306,40 +306,40 @@ func decimalJSONValue(raw json.RawMessage) (string, error) {
 }
 
 func (ex *Exchange) registerRoutes(e *echo.Echo) {
-	e.POST("/auth/login", ex.handleLogin)
-	e.POST("/users", ex.handleCreateUser)
-	e.POST("/api-keys", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleCreateAPIKey))
-	e.GET("/api-keys", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleListAPIKeys))
-	e.DELETE("/api-keys/:keyID", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleRevokeAPIKey))
+	e.POST("/auth/login", EchoAdapter{}.Wrap(ex.handleLogin))
+	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
+	e.POST("/api-keys", EchoAdapter{}.Wrap(ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleCreateAPIKey)))
+	e.GET("/api-keys", EchoAdapter{}.Wrap(ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleListAPIKeys)))
+	e.DELETE("/api-keys/:keyID", EchoAdapter{}.Wrap(ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleRevokeAPIKey)))
 
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
-	e.GET("/users/:userID", ex.authorized(auth.PermissionAccountRead, ex.handleGetUser))
-	e.GET("/users/:userID/accounts", ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
+	e.GET("/users/:userID", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetUser)))
+	e.GET("/users/:userID/accounts", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts)))
 	e.POST(
 		"/users/:userID/accounts/:currency/deposit",
-		ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
 	)
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST("/users/:userID/deposits", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
-	e.GET("/users/:userID/funding", ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests))
+	e.GET("/users/:userID/funding", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests)))
 	e.GET(
 		"/users/:userID/funding/:requestID",
-		ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest)),
 	)
 
-	e.GET("/trades/:market", ex.handleGetTrades)
-	e.GET("/order/:userID", ex.authorized(auth.PermissionOrderRead, ex.handleGetOrders))
-	e.GET("/book/:market", ex.handleGetBook)
-	e.GET("/book/:market/bid", ex.handleGetBestBid)
-	e.GET("/book/:market/ask", ex.handleGetBestAsk)
-	e.GET("/market/:market/snapshot", ex.handleMarketSnapshot)
-	e.GET("/ws/market/:market", ex.handleMarketWebSocket)
-	e.GET("/ws/private", ex.handlePrivateWebSocket)
+	e.GET("/trades/:market", EchoAdapter{}.Wrap(ex.handleGetTrades))
+	e.GET("/order/:userID", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderRead, ex.handleGetOrders)))
+	e.GET("/book/:market", EchoAdapter{}.Wrap(ex.handleGetBook))
+	e.GET("/book/:market/bid", EchoAdapter{}.Wrap(ex.handleGetBestBid))
+	e.GET("/book/:market/ask", EchoAdapter{}.Wrap(ex.handleGetBestAsk))
+	e.GET("/market/:market/snapshot", EchoAdapter{}.Wrap(ex.handleMarketSnapshot))
+	e.GET("/ws/market/:market", EchoAdapter{}.Wrap(ex.handleMarketWebSocket))
+	e.GET("/ws/private", EchoAdapter{}.Wrap(ex.handlePrivateWebSocket))
 
-	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
+	e.DELETE("/order/:id", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder)))
 }
 
 func serverAddress() string {
@@ -587,7 +587,7 @@ func (ex *Exchange) registerUser(pk string, userId int64) {
 	}).Info("new exchange user")
 }
 
-func (ex *Exchange) handleGetTrades(c echo.Context) error {
+func (ex *Exchange) handleGetTrades(c Context) error {
 	market := Market(c.Param("market"))
 	ob, ok := ex.orderbooks[market]
 	if !ok {
@@ -603,7 +603,7 @@ func (ex *Exchange) handleGetTrades(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
-func (ex *Exchange) handleGetOrders(c echo.Context) error {
+func (ex *Exchange) handleGetOrders(c Context) error {
 	userIDStr := c.Param("userID")
 	userID, err := strconv.Atoi(userIDStr)
 	if err != nil {
@@ -649,7 +649,7 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 	return c.JSON(http.StatusOK, ordersResp)
 }
 
-func (ex *Exchange) handleGetBook(c echo.Context) error {
+func (ex *Exchange) handleGetBook(c Context) error {
 	market := Market(c.Param("market"))
 	ob, ok := ex.orderbooks[market]
 	if !ok {
@@ -687,7 +687,7 @@ func (ex *Exchange) handleGetBook(c echo.Context) error {
 	return c.JSON(http.StatusOK, orderbookData)
 }
 
-func (ex *Exchange) handleGetBestBid(c echo.Context) error {
+func (ex *Exchange) handleGetBestBid(c Context) error {
 	var (
 		market = Market(c.Param("market"))
 		ob     = ex.orderbooks[market]
@@ -707,7 +707,7 @@ func (ex *Exchange) handleGetBestBid(c echo.Context) error {
 	return c.JSON(http.StatusOK, order)
 }
 
-func (ex *Exchange) handleGetBestAsk(c echo.Context) error {
+func (ex *Exchange) handleGetBestAsk(c Context) error {
 	var (
 		market = Market(c.Param("market"))
 		ob     = ex.orderbooks[market]
@@ -727,7 +727,7 @@ func (ex *Exchange) handleGetBestAsk(c echo.Context) error {
 	return c.JSON(http.StatusOK, order)
 }
 
-func (ex *Exchange) cancelOrder(c echo.Context) error {
+func (ex *Exchange) cancelOrder(c Context) error {
 	idStr := c.Param("id")
 	id, err := engine.ParseOrderID(idStr)
 	if err != nil {
@@ -810,7 +810,7 @@ type PlaceOrderResponse struct {
 	OrderID engine.OrderID
 }
 
-func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
+func (ex *Exchange) handlePlaceOrder(c Context) error {
 	var placeOrderData PlaceOrderRequest
 	if err := json.NewDecoder(c.Request().Body).Decode(&placeOrderData); err != nil {
 		return err

@@ -12,17 +12,17 @@ import (
 func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
 	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
-	e.GET("/users/:userID/accounts", ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts))
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
+	e.GET("/users/:userID/accounts", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts)))
+	e.POST("/users/:userID/deposits", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
-	e.GET("/users/:userID/funding", ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests))
+	e.GET("/users/:userID/funding", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests)))
 	e.GET(
 		"/users/:userID/funding/:requestID",
-		ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -153,11 +153,11 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
 	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
+	e.POST("/users/:userID/deposits", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -200,11 +200,11 @@ func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
 func TestFundingInitiationRequiresIdempotencyKey(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
 	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
+	e.POST("/users/:userID/deposits", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{

@@ -20,16 +20,16 @@ import (
 func TestUserAndAccountHTTPFlow(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
 	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
-	e.POST("/auth/login", ex.handleLogin)
-	e.GET("/users/:userID", ex.authorized(auth.PermissionAccountRead, ex.handleGetUser))
+	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
+	e.POST("/auth/login", EchoAdapter{}.Wrap(ex.handleLogin))
+	e.GET("/users/:userID", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetUser)))
 	e.GET(
 		"/users/:userID/accounts",
-		ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts)),
 	)
 	e.POST(
 		"/users/:userID/accounts/:currency/deposit",
-		ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -117,10 +117,10 @@ func TestUserAndAccountHTTPFlow(t *testing.T) {
 func TestDepositRejectsInvalidAmount(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
 	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
+	e.POST("/users", EchoAdapter{}.Wrap(ex.handleCreateUser))
 	e.POST(
 		"/users/:userID/accounts/:currency/deposit",
-		ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit),
+		EchoAdapter{}.Wrap(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{

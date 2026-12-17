@@ -19,8 +19,8 @@ import (
 func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
-	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
+	e.DELETE("/order/:id", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder)))
 
 	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "trader",
@@ -92,7 +92,7 @@ func TestLimitOrderFreezesFundsAndCancelUnfreezesRemainder(t *testing.T) {
 func TestOrderRejectsMismatchedAuthenticatedUser(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	first, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "first",
@@ -138,7 +138,7 @@ func TestOrderRejectsMismatchedAuthenticatedUser(t *testing.T) {
 func TestLimitOrderRejectsInsufficientFrozenFunds(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "trader",
@@ -174,7 +174,7 @@ func TestLimitOrderRejectsInsufficientFrozenFunds(t *testing.T) {
 func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -250,7 +250,7 @@ func TestMatchedOrdersSettleFrozenBalances(t *testing.T) {
 func TestUnifiedSettlementMatchesAndUpdatesBalances(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "async_seller",
@@ -333,8 +333,8 @@ func TestUnifiedSettlementMatchesAndUpdatesBalances(t *testing.T) {
 func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
-	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
+	e.DELETE("/order/:id", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder)))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -417,7 +417,7 @@ func TestCancelPartiallyFilledOrderReleasesOnlyRemainder(t *testing.T) {
 func TestMarketOrderPartialFillChargesOnlyFilledAmount(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -489,7 +489,7 @@ func TestMarketOrderPartialFillChargesOnlyFilledAmount(t *testing.T) {
 func TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -554,7 +554,7 @@ func TestMarketQuoteOrderChargesActualQuoteAndReleasesReserve(t *testing.T) {
 func TestLimitFOKUnfillableReleasesReservation(t *testing.T) {
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	seller, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "seller",
@@ -674,7 +674,7 @@ func TestDynamicInstrumentMarketCanPlaceOrder(t *testing.T) {
 	t.Setenv("EXCHANGE_MARKETS", "AAPL-USDT")
 	ex := newOrderTestExchange(t)
 	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e.POST("/order", EchoAdapter{}.Wrap(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	user, err := ex.users.Register(context.Background(), userservice.CreateInput{
 		Username: "aapl_trader",

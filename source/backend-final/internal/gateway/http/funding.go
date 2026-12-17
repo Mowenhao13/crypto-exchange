@@ -8,7 +8,6 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
-	"github.com/labstack/echo/v4"
 )
 
 const idempotencyHeader = "Idempotency-Key"
@@ -42,7 +41,7 @@ type fundingRequestResponse struct {
 	UpdatedAt         int64  `json:"updatedAt"`
 }
 
-func (ex *Exchange) handleInitiateDeposit(c echo.Context) error {
+func (ex *Exchange) handleInitiateDeposit(c Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
@@ -79,7 +78,7 @@ func (ex *Exchange) handleInitiateDeposit(c echo.Context) error {
 	return c.JSON(http.StatusAccepted, newFundingResponse(result))
 }
 
-func (ex *Exchange) handleInitiateWithdrawal(c echo.Context) error {
+func (ex *Exchange) handleInitiateWithdrawal(c Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
@@ -117,7 +116,7 @@ func (ex *Exchange) handleInitiateWithdrawal(c echo.Context) error {
 	return c.JSON(http.StatusAccepted, newFundingResponse(result))
 }
 
-func (ex *Exchange) handleListFundingRequests(c echo.Context) error {
+func (ex *Exchange) handleListFundingRequests(c Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
@@ -140,7 +139,7 @@ func (ex *Exchange) handleListFundingRequests(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
-func (ex *Exchange) handleGetFundingRequest(c echo.Context) error {
+func (ex *Exchange) handleGetFundingRequest(c Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
@@ -188,11 +187,11 @@ func parseRequestAmount(value string) (int64, error) {
 	return amount, nil
 }
 
-func idempotencyKey(c echo.Context) string {
+func idempotencyKey(c Context) string {
 	return strings.TrimSpace(c.Request().Header.Get(idempotencyHeader))
 }
 
-func requiredIdempotencyKey(c echo.Context) (string, error) {
+func requiredIdempotencyKey(c Context) (string, error) {
 	key := idempotencyKey(c)
 	if key == "" {
 		return "", funding.ErrIdempotencyRequired
