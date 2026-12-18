@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: exchange-etcd-bootstrap
+  namespace: crypto-exchange
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app: exchange-etcd-bootstrap
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: quay.io/coreos/etcd:v3.5.17
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ETCD_ENDPOINTS
+              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              set -eu
+              until etcdctl --endpoints="$ETCD_ENDPOINTS" endpoint health; do sleep 2; done
+
+              # These keys are the business control plane. They are intentionally
+              # outside K3s ConfigMap/Lease and must not contain order/WAL data.
+              etcdctl --endpoints="$ETCD_ENDPOINTS" put /exchange/v1/cluster/flags/trading-mode NORMAL
+
+              etcdctl --endpoints="$ETCD_ENDPOINTS" put /exchange/v1/markets/BTC-USDT/meta \
+                '{"symbol":"BTC-USDT","shard_id":"shard-0","status":"ACTIVE"}'
+              etcdctl --endpoints="$ETCD_ENDPOINTS" put /exchange/v1/markets/ETH-USDT/meta \
+                '{"symbol":"ETH-USDT","shard_id":"shard-1","status":"ACTIVE"}'
+
+              # Routes are deliberately not seeded here. Each matching-core
+              # Campaign transaction creates the epoch and route together.

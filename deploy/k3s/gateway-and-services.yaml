@@ -13,18 +13,16 @@ spec:
       labels:
         app: gateway
     spec:
-      serviceAccountName: exchange-controlplane
+      serviceAccountName: exchange-workload
       containers:
         - name: gateway
           image: crypto-exchange/gateway:latest
           imagePullPolicy: IfNotPresent
           env:
-            - name: K8S_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
-            - name: EXCHANGE_CONFIG_PATH
-              value: "/etc/exchange/config/config.json"
+            - name: ETCD_ENDPOINTS
+              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+            - name: EXCHANGE_INFRA_CONFIG_PATH
+              value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:
             - containerPort: 13002
               name: http
@@ -32,12 +30,12 @@ spec:
               name: metrics
           volumeMounts:
             - name: cp-config
-              mountPath: /etc/exchange/config
+              mountPath: /etc/exchange/infrastructure
               readOnly: true
       volumes:
         - name: cp-config
           configMap:
-            name: exchange-control-plane
+            name: exchange-k3s-infrastructure
 ---
 apiVersion: v1
 kind: Service
@@ -72,19 +70,21 @@ spec:
           image: crypto-exchange/marketdata:latest
           imagePullPolicy: IfNotPresent
           env:
-            - name: EXCHANGE_CONFIG_PATH
-              value: "/etc/exchange/config/config.json"
+            - name: ETCD_ENDPOINTS
+              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+            - name: EXCHANGE_INFRA_CONFIG_PATH
+              value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:
             - containerPort: 13003
               name: http
           volumeMounts:
             - name: cp-config
-              mountPath: /etc/exchange/config
+              mountPath: /etc/exchange/infrastructure
               readOnly: true
       volumes:
         - name: cp-config
           configMap:
-            name: exchange-control-plane
+            name: exchange-k3s-infrastructure
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -106,19 +106,21 @@ spec:
           image: crypto-exchange/privatedata:latest
           imagePullPolicy: IfNotPresent
           env:
-            - name: EXCHANGE_CONFIG_PATH
-              value: "/etc/exchange/config/config.json"
+            - name: ETCD_ENDPOINTS
+              value: "raft-client.crypto-exchange.svc.cluster.local:2379"
+            - name: EXCHANGE_INFRA_CONFIG_PATH
+              value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:
             - containerPort: 13004
               name: http
           volumeMounts:
             - name: cp-config
-              mountPath: /etc/exchange/config
+              mountPath: /etc/exchange/infrastructure
               readOnly: true
       volumes:
         - name: cp-config
           configMap:
-            name: exchange-control-plane
+            name: exchange-k3s-infrastructure
 ---
 apiVersion: apps/v1
 kind: Deployment

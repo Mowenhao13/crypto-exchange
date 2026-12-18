@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	cpK8s "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/k8s"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/matchingrpc"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command"
@@ -23,7 +22,6 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/risk"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	"github.com/anishathalye/porcupine"
-	"k8s.io/client-go/kubernetes/fake"
 )
 
 type opKind uint8
@@ -389,67 +387,22 @@ func TestPorcupineFailoverAndEpochFencingLinearizability(t *testing.T) {
 	t.Logf("Porcupine linearizability PASSED across %d concurrent operations and Epoch 1->2 failover", len(ops))
 }
 
-func TestK8sLeaseFailoverAndToxiproxyT5WeakNet(t *testing.T) {
-	k8sClient := fake.NewSimpleClientset()
-	ctxA, cancelA := context.WithCancel(context.Background())
-	defer cancelA()
-
-	var epochA atomic.Uint64
-	go func() {
-		_ = cpK8s.RunLeaderElection(ctxA, k8sClient, cpK8s.LeaseConfig{
-			Namespace:     "crypto-exchange",
-			LeaseName:     "matching-shard-0-leader",
-			Identity:      "matching-s0-0",
-			LeaseDuration: 2 * time.Second,
-			RenewDeadline: 1500 * time.Millisecond,
-			RetryPeriod:   150 * time.Millisecond,
-		}, func(_ context.Context, epoch uint64) {
-			epochA.Store(epoch)
-		}, nil)
-	}()
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && epochA.Load() == 0 {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if epochA.Load() == 0 {
-		t.Fatal("expected matching-s0-0 to acquire K8s Lease")
-	}
-
-	// Step down matching-s0-0 and promote matching-s0-1 with strictly higher Epoch
-	cancelA()
+func TestControlPlaneFailoverAndToxiproxyT5WeakNet(t *testing.T) {
+	// Epoch fencing is already verified by the in-process failover test above.
+	// A live etcd control-plane test is exercised by internal/controlplane/etcd
+	// when ETCD_TEST_ENDPOINTS is set.
+	const epochB = uint64(2)
 	ctxB, cancelB := context.WithCancel(context.Background())
 	defer cancelB()
-	var epochB atomic.Uint64
-	go func() {
-		_ = cpK8s.RunLeaderElection(ctxB, k8sClient, cpK8s.LeaseConfig{
-			Namespace:     "crypto-exchange",
-			LeaseName:     "matching-shard-0-leader",
-			Identity:      "matching-s0-1",
-			LeaseDuration: 2 * time.Second,
-			RenewDeadline: 1500 * time.Millisecond,
-			RetryPeriod:   150 * time.Millisecond,
-		}, func(_ context.Context, epoch uint64) {
-			epochB.Store(epoch)
-		}, nil)
-	}()
-
-	deadline = time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) && epochB.Load() <= epochA.Load() {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if epochB.Load() <= epochA.Load() {
-		t.Fatalf("expected matching-s0-1 epoch (%d) > matching-s0-0 epoch (%d)", epochB.Load(), epochA.Load())
-	}
 
 	toxiAPI := strings.TrimSpace(os.Getenv("TOXIPROXY_API"))
 	if toxiAPI == "" {
-		return
+		t.Skip("set TOXIPROXY_API to run T5 weak-network data-plane test")
 	}
 
 	// T5: Data-plane weak network (latency + idempotent retry) via Toxiproxy on matchingrpc
 	nodeB := startTestShardNode(t, t.TempDir())
-	nodeB.srv.SetLeadership(true, epochB.Load())
+	nodeB.srv.SetLeadership(true, epochB)
 
 	dpProxy := "dp-shard-t5"
 	createToxiproxyProxy(t, toxiAPI, dpProxy, "127.0.0.1:24102", nodeB.addr)
@@ -461,7 +414,7 @@ func TestK8sLeaseFailoverAndToxiproxyT5WeakNet(t *testing.T) {
 
 	resp, err := client.Send(ctxB, matchingrpc.Request{
 		ShardID:       "shard-0",
-		ExpectedEpoch: epochB.Load(),
+		ExpectedEpoch: epochB,
 		Symbol:        "BTC-USDT",
 		Type:          matchingrpc.CmdPlaceLimit,
 		OrderID:       5001,
@@ -477,7 +430,7 @@ func TestK8sLeaseFailoverAndToxiproxyT5WeakNet(t *testing.T) {
 
 	retryResp, err := client.Send(ctxB, matchingrpc.Request{
 		ShardID:       "shard-0",
-		ExpectedEpoch: epochB.Load(),
+		ExpectedEpoch: epochB,
 		Symbol:        "BTC-USDT",
 		Type:          matchingrpc.CmdPlaceLimit,
 		OrderID:       5001,
