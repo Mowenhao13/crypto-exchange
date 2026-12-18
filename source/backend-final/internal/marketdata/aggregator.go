@@ -55,16 +55,19 @@ type Aggregator struct {
 type marketAggregator struct {
 	mu        sync.RWMutex
 	state     marketState
+	version   atomic.Uint64
+	publishMu sync.Mutex
 	published atomic.Pointer[PublishedSnapshot]
 }
 
-// PublishedSnapshot is an immutable, zero-copy REST read image. JSON is
-// serialized once by the single market projection writer.
+// PublishedSnapshot is an immutable, zero-copy REST read image. It is built
+// lazily on demand and cached atomically until the market state advances.
 type PublishedSnapshot struct {
 	Depth        int
 	LastUpdateID uint64
 	Wire         WireSnapshot
 	JSON         []byte
+	stateVersion uint64
 }
 
 type marketState struct {
@@ -140,7 +143,7 @@ func (a *Aggregator) Seed(market string, book *engine.Orderbook) error {
 	}
 
 	ma := &marketAggregator{state: *state}
-	ma.publishLocked(a.options.DefaultDepth)
+	ma.version.Store(1)
 	a.markets.Store(market, ma)
 	return nil
 }
@@ -201,7 +204,7 @@ func (a *Aggregator) Apply(event engine.Event) (bool, error) {
 			trade = publicTrade(event.Trade, timestamp)
 		}
 	}
-	marketState.publishLocked(a.options.DefaultDepth)
+	marketState.version.Add(1)
 	if !emit {
 		marketState.mu.Unlock()
 		return true, nil
@@ -241,34 +244,49 @@ func (a *Aggregator) Snapshot(market string, depth int) (Snapshot, bool) {
 }
 
 // PublishedSnapshot returns an immutable, pre-serialized image for the default
-// depth. The returned bytes must be treated as read-only.
+// depth. The returned bytes must be treated as read-only. Snapshots are built
+// lazily on read and cached atomically so the write path stays zero-allocation.
 func (a *Aggregator) PublishedSnapshot(market string) (*PublishedSnapshot, bool) {
 	marketState, ok := a.market(market)
 	if !ok {
 		return nil, false
 	}
-	published := marketState.published.Load()
-	return published, published != nil
-}
-
-// SnapshotAndSubscribe registers the subscriber before reading the snapshot.
-// This ordering prevents a gap between the initial image and live deltas.
-func (ma *marketAggregator) publishLocked(depth int) {
-	if ma == nil {
-		return
+	ver := marketState.version.Load()
+	if published := marketState.published.Load(); published != nil && published.stateVersion == ver {
+		return published, true
 	}
-	snapshot := ma.state.snapshotLocked(depth)
+
+	marketState.publishMu.Lock()
+	defer marketState.publishMu.Unlock()
+
+	ver = marketState.version.Load()
+	if published := marketState.published.Load(); published != nil && published.stateVersion == ver {
+		return published, true
+	}
+
+	depth := a.options.DefaultDepth
+	marketState.mu.RLock()
+	ver = marketState.version.Load()
+	snapshot := marketState.state.snapshotLocked(depth)
+	marketState.mu.RUnlock()
+
 	wire := snapshot.Wire()
 	encoded, err := sonic.Marshal(wire)
 	if err != nil {
-		return
+		if existing := marketState.published.Load(); existing != nil {
+			return existing, true
+		}
+		return nil, false
 	}
-	ma.published.Store(&PublishedSnapshot{
+	published := &PublishedSnapshot{
 		Depth:        depth,
 		LastUpdateID: snapshot.Sequence,
 		Wire:         wire,
 		JSON:         encoded,
-	})
+		stateVersion: ver,
+	}
+	marketState.published.Store(published)
+	return published, true
 }
 
 func (a *Aggregator) SnapshotAndSubscribe(
@@ -337,6 +355,7 @@ func (a *Aggregator) ensureMarket(market string) *marketAggregator {
 	state := &marketAggregator{
 		state: *newMarketState(market, a.options.Now().UnixMilli()),
 	}
+	state.version.Store(1)
 	actual, _ := a.markets.LoadOrStore(market, state)
 	return actual.(*marketAggregator)
 }

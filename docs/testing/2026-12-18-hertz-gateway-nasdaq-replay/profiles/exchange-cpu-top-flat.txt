@@ -1,0 +1,29 @@
+File: crypto-exchange
+Build ID: 13e574d86d315e1b752f9fc4d52b0e8541fe6c1c
+Type: cpu
+Time: 2026-12-18 13:00:04 CST
+Duration: 30s, Total samples = 610.82s (2035.96%)
+Showing nodes accounting for 325.02s, 53.21% of 610.82s total
+Dropped 1523 nodes (cum <= 3.05s)
+Showing top 20 nodes out of 161
+      flat  flat%   sum%        cum   cum%
+    28.73s  4.70%  4.70%     28.73s  4.70%  math.archLog
+    28.13s  4.61%  9.31%     28.13s  4.61%  runtime.memmove
+    26.88s  4.40% 13.71%     74.79s 12.24%  runtime.mallocgcTiny
+    23.16s  3.79% 17.50%     23.16s  3.79%  _quote
+    22.94s  3.76% 21.26%        32s  5.24%  math/big.nat.convertWords
+    21.63s  3.54% 24.80%    149.10s 24.41%  math/big.nat.itoa
+    18.94s  3.10% 27.90%     59.41s  9.73%  runtime.concatstrings
+    18.03s  2.95% 30.85%     43.99s  7.20%  encode_marketdata.WireSnapshot
+    17.76s  2.91% 33.76%    136.56s 22.36%  runtime.mallocgc
+    17.63s  2.89% 36.64%     17.63s  2.89%  internal/runtime/maps.ctrlGroup.matchH2
+    15.55s  2.55% 39.19%     15.55s  2.55%  internal/strconv.formatBase10
+    14.94s  2.45% 41.64%     14.94s  2.45%  runtime.nextFreeFast (inline)
+    12.82s  2.10% 43.73%     12.82s  2.10%  internal/runtime/syscall/linux.Syscall6
+    11.27s  1.85% 45.58%     11.31s  1.85%  math/big.maxPow (inline)
+     9.48s  1.55% 47.13%     22.35s  3.66%  runtime.scanObject
+     8.39s  1.37% 48.51%      8.39s  1.37%  runtime.spanClass.sizeclass (inline)
+     7.90s  1.29% 49.80%     17.36s  2.84%  runtime.tryDeferToSpanScan
+     7.34s  1.20% 51.00%      7.34s  1.20%  runtime.memclrNoHeapPointers
+     7.31s  1.20% 52.20%      7.32s  1.20%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).levels.func1
+     6.19s  1.01% 53.21%        37s  6.06%  runtime.slicebytetostring

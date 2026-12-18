@@ -1,0 +1,150 @@
+# HELP crypto_exchange_itch_active_cancel_rate Run-average active ITCH cancel rate initiated by Cancel, Delete, or Replace messages.
+# TYPE crypto_exchange_itch_active_cancel_rate gauge
+crypto_exchange_itch_active_cancel_rate 288533.33876268147
+# HELP crypto_exchange_itch_average_command_rate Run-average completed replay command rate per second.
+# TYPE crypto_exchange_itch_average_command_rate gauge
+crypto_exchange_itch_average_command_rate 711002.5397552509
+# HELP crypto_exchange_itch_batch_attempt_duration_seconds Latency of each ordered UDS attempt, including attempts later retried.
+# TYPE crypto_exchange_itch_batch_attempt_duration_seconds histogram
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.001"} 0
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.005"} 1634
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.01"} 40116
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.025"} 259593
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.05"} 267908
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.1"} 268910
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.25"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="0.5"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="1"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="2.5"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="5"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="10"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="15"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="30"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="60"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_bucket{le="+Inf"} 268952
+crypto_exchange_itch_batch_attempt_duration_seconds_sum 4132.870970375982
+crypto_exchange_itch_batch_attempt_duration_seconds_count 268952
+# HELP crypto_exchange_itch_batch_duration_seconds End-to-end ordered UDS batch completion latency.
+# TYPE crypto_exchange_itch_batch_duration_seconds histogram
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.001"} 0
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.005"} 1628
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.01"} 40053
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.025"} 259579
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.05"} 267908
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.1"} 268910
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.25"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="0.5"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="1"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="2.5"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="5"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="10"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="15"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="30"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="60"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="120"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="300"} 268952
+crypto_exchange_itch_batch_duration_seconds_bucket{le="+Inf"} 268952
+crypto_exchange_itch_batch_duration_seconds_sum 4134.263497049997
+crypto_exchange_itch_batch_duration_seconds_count 268952
+# HELP crypto_exchange_itch_batch_size Commands carried by one ordered UDS batch.
+# TYPE crypto_exchange_itch_batch_size histogram
+crypto_exchange_itch_batch_size_bucket{le="0"} 0
+crypto_exchange_itch_batch_size_bucket{le="5"} 6854
+crypto_exchange_itch_batch_size_bucket{le="10"} 13771
+crypto_exchange_itch_batch_size_bucket{le="25"} 30992
+crypto_exchange_itch_batch_size_bucket{le="50"} 50060
+crypto_exchange_itch_batch_size_bucket{le="75"} 59934
+crypto_exchange_itch_batch_size_bucket{le="100"} 65671
+crypto_exchange_itch_batch_size_bucket{le="250"} 79438
+crypto_exchange_itch_batch_size_bucket{le="500"} 167403
+crypto_exchange_itch_batch_size_bucket{le="750"} 268952
+crypto_exchange_itch_batch_size_bucket{le="1000"} 268952
+crypto_exchange_itch_batch_size_bucket{le="2500"} 268952
+crypto_exchange_itch_batch_size_bucket{le="5000"} 268952
+crypto_exchange_itch_batch_size_bucket{le="7500"} 268952
+crypto_exchange_itch_batch_size_bucket{le="10000"} 268952
+crypto_exchange_itch_batch_size_bucket{le="+Inf"} 268952
+crypto_exchange_itch_batch_size_sum 9.4883657e+07
+crypto_exchange_itch_batch_size_count 268952
+# HELP crypto_exchange_itch_command_attempts_total Exchange command attempts issued before overload retries are removed.
+# TYPE crypto_exchange_itch_command_attempts_total counter
+crypto_exchange_itch_command_attempts_total 9.4883657e+07
+# HELP crypto_exchange_itch_command_rate Current shared adaptive replay command rate per second.
+# TYPE crypto_exchange_itch_command_rate gauge
+crypto_exchange_itch_command_rate 0
+# HELP crypto_exchange_itch_commands_total Exchange commands issued from ITCH messages.
+# TYPE crypto_exchange_itch_commands_total counter
+crypto_exchange_itch_commands_total 9.4883657e+07
+# HELP crypto_exchange_itch_live_orders Live exchange orders tracked by the ITCH adapter.
+# TYPE crypto_exchange_itch_live_orders gauge
+crypto_exchange_itch_live_orders 58253
+# HELP crypto_exchange_itch_messages_total NASDAQ ITCH messages consumed by the replay adapter.
+# TYPE crypto_exchange_itch_messages_total counter
+crypto_exchange_itch_messages_total 1.04706048e+08
+# HELP crypto_exchange_itch_passive_cancel_rate Run-average passive cancel rate caused by replay outstanding-order eviction.
+# TYPE crypto_exchange_itch_passive_cancel_rate gauge
+crypto_exchange_itch_passive_cancel_rate 57260.18837025195
+# HELP crypto_exchange_itch_pool_capacity Configured ITCH replay worker capacity.
+# TYPE crypto_exchange_itch_pool_capacity gauge
+crypto_exchange_itch_pool_capacity 32
+# HELP crypto_exchange_itch_pool_idle_workers Idle ITCH replay workers in adaptive mode.
+# TYPE crypto_exchange_itch_pool_idle_workers gauge
+crypto_exchange_itch_pool_idle_workers 0
+# HELP crypto_exchange_itch_pool_pending Accepted stock-lane tasks not yet completed.
+# TYPE crypto_exchange_itch_pool_pending gauge
+crypto_exchange_itch_pool_pending 260788
+# HELP crypto_exchange_itch_pool_queued ITCH replay tasks waiting for a worker.
+# TYPE crypto_exchange_itch_pool_queued gauge
+crypto_exchange_itch_pool_queued 260788
+# HELP crypto_exchange_itch_pool_workers Active ITCH replay workers.
+# TYPE crypto_exchange_itch_pool_workers gauge
+crypto_exchange_itch_pool_workers 32
+# HELP crypto_exchange_itch_queue_depth ITCH replay jobs waiting for UDS workers.
+# TYPE crypto_exchange_itch_queue_depth gauge
+crypto_exchange_itch_queue_depth 260788
+# HELP crypto_exchange_progress_unix Unix timestamp of the most recent observed progress.
+# TYPE crypto_exchange_progress_unix gauge
+crypto_exchange_progress_unix 1.797572885e+09
+# HELP crypto_exchange_ready Whether the process considers itself ready for traffic.
+# TYPE crypto_exchange_ready gauge
+crypto_exchange_ready 1
+# HELP go_config_gogc_percent Heap size target percentage configured by the user, otherwise 100.
+# TYPE go_config_gogc_percent gauge
+go_config_gogc_percent 100
+# HELP go_goroutine_count Count of live goroutines.
+# TYPE go_goroutine_count gauge
+go_goroutine_count 115
+# HELP go_memory_allocated_bytes_total Memory allocated to the heap by the application.
+# TYPE go_memory_allocated_bytes_total counter
+go_memory_allocated_bytes_total 8.02257768e+09
+# HELP go_memory_allocations_total Count of allocations to the heap by the application.
+# TYPE go_memory_allocations_total counter
+go_memory_allocations_total 5.9980284e+07
+# HELP go_memory_gc_goal_bytes Heap size target for the end of the GC cycle.
+# TYPE go_memory_gc_goal_bytes gauge
+go_memory_gc_goal_bytes 3.1543017e+08
+# HELP go_memory_used_bytes Memory used by the Go runtime.
+# TYPE go_memory_used_bytes gauge
+go_memory_used_bytes{go_memory_type="other"} 3.38438488e+08
+go_memory_used_bytes{go_memory_type="stack"} 3.44064e+06
+# HELP go_processor_limit The number of OS threads that can execute user-level Go code simultaneously.
+# TYPE go_processor_limit gauge
+go_processor_limit 32
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 262.218414
+# HELP process_open_fds Number of open file descriptors.
+# TYPE process_open_fds gauge
+process_open_fds 78
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 3.49106176e+08
+# HELP process_threads Number of OS threads in the process.
+# TYPE process_threads gauge
+process_threads 74
+# HELP process_virtual_memory_bytes Virtual memory size in bytes.
+# TYPE process_virtual_memory_bytes gauge
+process_virtual_memory_bytes 7.168069632e+09
+# HELP target_info Target metadata
+# TYPE target_info gauge
+target_info{deployment_environment_name="development",process_command_args="[\"/tmp/crypto-exchange-hertz-perf/bin/crypto-exchange-itchreplay\",\"-duration\",\"8h\",\"-speed\",\"100000\",\"-loop=false\",\"-cleanup-on-exit\",\"-state-root\",\"/data/crypto-exchange-data/nasdaq-multisymbol-soak\",\"-run-dir\",\"/data/crypto-exchange-data/nasdaq-multisymbol-soak/runs/hertz-phase4-postfix-20261218T054555Z\",\"-prepartition-dir\",\"/data/crypto-exchange-data/nasdaq-multisymbol-soak/prepartitioned\",\"-partition-plan\",\"/data/crypto-exchange-data/nasdaq-multisymbol-soak/partition-plan.json\",\"-pin-cpus\",\"-all-symbols\",\"-markets-file\",\"/data/crypto-exchange-data/nasdaq-multisymbol-soak/markets.list\",\"-source\",\"/home/halllo/S112825-v50.txt.gz\",\"-socket\",\"/data/crypto-exchange-data/nasdaq-multisymbol-soak/ingest.sock\",\"-metrics-addr\",\"0.0.0.0:39091\",\"-user-ids\",\"2000\",\"-queue-depth\",\"262144\",\"-batch-size\",\"512\",\"-max-batch-commands\",\"512\",\"-batch-delay\",\"1ms\",\"-max-inflight-commands\",\"65536\",\"-adaptive-rate=false\",\"-max-outstanding\",\"65536\",\"-max-outstanding-per-worker\",\"65536\",\"-max-outstanding-per-market\",\"32768\",\"-max-outstanding-ultra-hot-market\",\"32768\",\"-max-outstanding-active-market\",\"4096\",\"-max-outstanding-normal-market\",\"256\",\"-max-outstanding-cold-market\",\"64\",\"-ultra-hot-peak-messages\",\"100000\",\"-active-market-peak-messages\",\"10000\",\"-normal-market-peak-messages\",\"1000\",\"-max-shares-per-order\",\"1000\",\"-size-multiplier\",\"1\"]",process_executable_name="crypto-exchange-itchreplay",process_executable_path="/tmp/crypto-exchange-hertz-perf/bin/crypto-exchange-itchreplay",process_owner="halllo",process_pid="2859873",process_runtime_description="go version go1.26.12 linux/amd64",process_runtime_name="go",process_runtime_version="go1.26.12",service_name="crypto-exchange-itch-replay",service_version="",telemetry_sdk_language="go",telemetry_sdk_name="opentelemetry",telemetry_sdk_version="1.48.0"} 1

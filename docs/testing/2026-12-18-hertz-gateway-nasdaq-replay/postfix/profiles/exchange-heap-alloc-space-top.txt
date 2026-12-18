@@ -1,0 +1,23 @@
+File: crypto-exchange
+Build ID: ee5336eeaad31643beabb99ca126726db3adcdf5
+Type: alloc_space
+Time: 2026-12-18 13:56:14 CST
+Showing nodes accounting for 66.58GB, 58.66% of 113.51GB total
+Dropped 723 nodes (cum <= 0.57GB)
+Showing top 15 nodes out of 153
+      flat  flat%   sum%        cum   cum%
+   22.76GB 20.05% 20.05%    22.76GB 20.05%  github.com/segmentio/kafka-go.(*writeBatch).add
+    5.12GB  4.51% 24.56%     5.12GB  4.51%  bytes.growSlice
+    4.27GB  3.76% 28.32%     4.27GB  3.76%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*priceNodePool).acquire
+    4.03GB  3.55% 31.86%     4.03GB  3.55%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderID.ReservationID
+    3.88GB  3.42% 35.28%     3.88GB  3.42%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.decode
+    3.34GB  2.94% 38.22%     3.34GB  2.94%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).set
+    3.33GB  2.94% 41.16%     3.33GB  2.94%  github.com/segmentio/kafka-go.readNewBytes
+    2.97GB  2.62% 43.78%     2.97GB  2.62%  encoding/json.Marshal
+    2.89GB  2.54% 46.32%     2.90GB  2.55%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.(*Log).commitWriteGroup
+    2.64GB  2.33% 48.65%    10.06GB  8.86%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.(*Exchange).AppendBatchInto
+    2.39GB  2.10% 50.75%     2.39GB  2.10%  strings.NewReader (inline)
+    2.31GB  2.04% 52.79%     2.47GB  2.17%  database/sql.driverArgsConnLocked
+    2.28GB  2.01% 54.80%    20.45GB 18.02%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.(*Consumer).Run
+    2.22GB  1.95% 56.75%     2.22GB  1.95%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.(*Exchange).handleMatchBatch
+    2.17GB  1.91% 58.66%     4.52GB  3.98%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.(*Consumer).readBatch

@@ -34,6 +34,22 @@ func TestHTTPDepthReturnsPreSerializedSnapshot(t *testing.T) {
 	if wire.LastUpdateID != wire.Sequence || wire.Market != "BTC-USDT" {
 		t.Fatalf("unexpected wire snapshot: %+v", wire)
 	}
+	// Second read without mutation must return cached immutable pointer.
+	cached, ok := aggregator.PublishedSnapshot("BTC-USDT")
+	if !ok || cached != published {
+		t.Fatalf("expected cached PublishedSnapshot pointer reuse")
+	}
+	// Mutating state via Apply must invalidate cache lazily and refresh on next read.
+	if _, err := aggregator.Apply(engine.Event{
+		Sequence: 7, Market: "BTC-USDT", ScaleVersion: 1, Kind: engine.EventKindTrade,
+		Trade: engine.TradeEvent{TradeID: 1, Price: 123, Size: 2, QuoteUnits: 246, Timestamp: time.Now().UnixMilli()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updated, ok := aggregator.PublishedSnapshot("BTC-USDT")
+	if !ok || updated == published || updated.LastUpdateID != 7 {
+		t.Fatalf("expected refreshed snapshot with LastUpdateID=7, got %+v", updated)
+	}
 	_ = request
 	depth, err := h.depth("20")
 	if err != nil || depth != 20 {

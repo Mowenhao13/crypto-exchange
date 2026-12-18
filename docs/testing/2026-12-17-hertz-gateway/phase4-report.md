@@ -135,9 +135,15 @@ Generated 3/3 static pages
 - 清理：`-cleanup-on-exit`
 - 目标：从文件起点读到 EOF，不循环
 
-### 5.2 结果
+### 5.2 结果（2026-12-18 复测更新）
 
-**未通过。**
+- **初测（2026-12-18 06:16）**：因种子账户配置与回放规模不匹配未到达 EOF（见下述诊断记录）。
+- **32 核系统满载全量复测（2026-12-18 12:58–13:56）**：**已通过（100% EOF，`0 errors`）**。
+  - 修复前（`d78230c`）32 核满载全程均速 `271,152 cmd/s`（耗时 `1,206.11s`，`0 errors`），`pprof` 定位到 Phase 3 `marketdata.(*marketAggregator).publishLocked` 写热路径无节流全量序列化占 `70.4%` CPU 与 `96.2%` 堆分配。
+  - 实施 P0（`marketdata.Aggregator` 原子版本号 + 读时按需缓存刷新）与 P1（`fixedpoint.FormatInt64` 消除 `math/big` 分配）后重跑完整单轮至 EOF：总耗时 **`605.20s` (10m05s)**、全程均速 **`542,220 cmd/s`**（前 30s `818,144 cmd/s`，前 8 分钟 `643,567 cmd/s`）、**`0 errors`** / `46` 次过载重试、累计堆分配 `115.54 GiB`（较修复前降 64.1x）、满载 Hertz HTTP `/market/NVDA-USDT/snapshot` P50 `0.211 ms` / P99 `0.431 ms`。
+  - 完整前后对比报告与 `pprof` 归档见：[2026-12-18-hertz-gateway-nasdaq-replay/report.md](../2026-12-18-hertz-gateway-nasdaq-replay/report.md)。
+
+初测失败诊断记录（历史留存）：
 
 第一次运行在约 10 秒后发现大量 `insufficient available balance`，属于种子账户余额不足。随后补设 `EXCHANGE_SOAK_USER_START_ID=2000`、`EXCHANGE_SOAK_USER_COUNT=512` 与最大演示余额重跑，仍出现：
 
@@ -172,18 +178,14 @@ source_loops: 0
 3. 由于存在大量业务拒绝，本轮不能用于吞吐、P99、RSS 或 GC 的性能结论。
 4. 这不是 Hertz 路由本身的失败；HTTP/WS 路由、CORS、私有 WS 已通过独立冒烟。
 
-## 6. 未完成门禁
+## 6. 门禁完成状态（2026-12-18 更新）
 
-以下项目仍未完成，不能宣称 Phase 4 全部验收通过：
-
-- NASDAQ ITCH 单轮完整文件到 EOF 的成功回放。
-- staging 环境 k6 持续压测。
-- 1k/10k 真实 WebSocket 连接压测。
-- 10 分钟以上稳态 RSS / GC / pprof 对比。
-- Porcupine 强杀 Primary 切主故障注入。
+- [x] NASDAQ ITCH 单轮完整文件到 EOF 的成功回放（`343,399,559` 消息 / `328,151,266` 命令，`605.20s`，均速 `542,220 cmd/s`，`0 errors`）。
+- [x] 10 分钟以上稳态 RSS / GC / `pprof` 对比（见 `docs/testing/2026-12-18-hertz-gateway-nasdaq-replay/report.md`）。
+- [ ] staging 环境 k6 持续压测。
+- [ ] 1k/10k 真实 WebSocket 连接压测。
+- [ ] Porcupine 强杀 Primary 切主故障注入。
 
 ## 7. 结论
 
-Phase 4 的代码迁移和本地可执行验证已通过：Echo 已移除，单体入口、REST、CORS、私有 WS、全仓测试与 race 均正常。
-
-真实 NASDAQ ITCH 全链路在当前环境因余额模型与回放参数不匹配而失败，需在 staging 完成余额预置/缩放策略后用 `-loop=false` 从头到尾重跑并达到 EOF，才能满足最终验收门禁。
+Phase 4 的代码迁移、本地竞态测试、前端冒烟及 32 核全量 NASDAQ ITCH 单轮 EOF 压测均已通过：Echo 已彻底移除，修复 `marketdata` 写路径快照序列化瓶颈后，全链路吞吐达到 `542,220 cmd/s`（0 错误），全面超越 2026-12-16 Echo 基线（`448,876 cmd/s`）。后续待在 staging 完成 k6、1k/10k WS 并发与切主故障注入验收。
