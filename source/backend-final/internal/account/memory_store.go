@@ -930,13 +930,15 @@ func (s *MemoryStore) settleTradeLocked(settlement TradeSettlement, createdAt in
 
 	sameAccount := settlement.BuyerUserID == settlement.SellerUserID
 	if !sameAccount {
-		if !buyerQuoteBalance.canDeductFrozen(settlement.QuoteAmount) ||
-			!sellerQuoteBalance.canCredit(settlement.QuoteAmount) {
-			return ErrInsufficientFunds
+		if !buyerQuoteBalance.canDeductFrozen(settlement.QuoteAmount) {
+			return ErrInsufficientFrozen
 		}
-		if !sellerBaseBalance.canDeductFrozen(settlement.BaseAmount) ||
+		if !sellerBaseBalance.canDeductFrozen(settlement.BaseAmount) {
+			return ErrInsufficientFrozen
+		}
+		if !sellerQuoteBalance.canCredit(settlement.QuoteAmount) ||
 			!buyerBaseBalance.canCredit(settlement.BaseAmount) {
-			return ErrInsufficientFunds
+			return ErrAmountOverflow
 		}
 	}
 
@@ -1163,13 +1165,15 @@ func (s *MemoryStore) settleTradesLocked(settlements []TradeSettlement, createdA
 			sellerBaseBalance.Available += settlement.BaseAmount
 			plannedBalances[sellerBaseKey] = sellerBaseBalance
 		} else {
-			if buyerQuoteBalance.Frozen < settlement.QuoteAmount ||
-				sellerQuoteBalance.Available > math.MaxInt64-settlement.QuoteAmount {
-				return ErrInsufficientFunds
+			if buyerQuoteBalance.Frozen < settlement.QuoteAmount {
+				return ErrInsufficientFrozen
 			}
-			if sellerBaseBalance.Frozen < settlement.BaseAmount ||
+			if sellerBaseBalance.Frozen < settlement.BaseAmount {
+				return ErrInsufficientFrozen
+			}
+			if sellerQuoteBalance.Available > math.MaxInt64-settlement.QuoteAmount ||
 				buyerBaseBalance.Available > math.MaxInt64-settlement.BaseAmount {
-				return ErrInsufficientFunds
+				return ErrAmountOverflow
 			}
 			buyerQuoteBalance.Frozen -= settlement.QuoteAmount
 			sellerQuoteBalance.Available += settlement.QuoteAmount

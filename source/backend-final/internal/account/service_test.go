@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -758,4 +759,45 @@ func assertBalance(t *testing.T, got, want Amount) {
 
 func reservationID(id int) string {
 	return "reservation-" + strconv.Itoa(id)
+}
+
+func TestSettleTradeReportsOverflowWithoutMutatingReservations(t *testing.T) {
+	service := NewService()
+	mustEnsureAccount(t, service, 1, "usdt")
+	mustEnsureAccount(t, service, 1, "eth")
+	mustEnsureAccount(t, service, 2, "usdt")
+	mustEnsureAccount(t, service, 2, "eth")
+	mustDeposit(t, service, 1, "usdt", 1_000)
+	mustDeposit(t, service, 2, "eth", 10)
+	if _, err := service.Deposit(context.Background(), 2, "usdt", Amount(math.MaxInt64-100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve(context.Background(), "buy-order", 1, "usdt", 400); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Reserve(context.Background(), "sell-order", 2, "eth", 5); err != nil {
+		t.Fatal(err)
+	}
+
+	err := service.SettleTrade(context.Background(), TradeSettlement{
+		Reference:               "trade-overflow",
+		BuyerUserID:             1,
+		SellerUserID:            2,
+		BuyerQuoteReservationID: "buy-order",
+		SellerBaseReservationID: "sell-order",
+		BaseCurrency:            "eth",
+		QuoteCurrency:           "usdt",
+		BaseAmount:              2,
+		QuoteAmount:             250,
+	})
+	if !errors.Is(err, ErrAmountOverflow) {
+		t.Fatalf("settlement error=%v want %v", err, ErrAmountOverflow)
+	}
+
+	buyerQuote := mustBalance(t, service, 1, "usdt")
+	sellerBase := mustBalance(t, service, 2, "eth")
+	assertBalance(t, buyerQuote.Available, 600)
+	assertBalance(t, buyerQuote.Frozen, 400)
+	assertBalance(t, sellerBase.Available, 5)
+	assertBalance(t, sellerBase.Frozen, 5)
 }
