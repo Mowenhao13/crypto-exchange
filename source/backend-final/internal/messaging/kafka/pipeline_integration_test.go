@@ -64,30 +64,37 @@ func TestKafkaPipelinePersistsBothStoresIdempotently(t *testing.T) {
 
 	tradeID := uint64(time.Now().UnixNano())
 	engineEvent := engine.Event{
-		Sequence: 1,
-		Market:   "BTC",
-		Kind:     engine.EventKindTrade,
+		Sequence:     1,
+		Market:       "BTC",
+		PriceScale:   8,
+		QtyScale:     8,
+		QuoteScale:   6,
+		ScaleVersion: 1,
+		Kind:         engine.EventKindTrade,
 		Trade: engine.TradeEvent{
 			TradeID: tradeID,
 			AskOrder: engine.OrderSnapshot{
 				ID:           8201,
 				UserID:       7,
-				Price:        100000.125,
-				OriginalSize: 0.5,
-				FilledSize:   0.5,
+				Price:        10000012500000,
+				Size:         0,
+				OriginalSize: 50000000,
+				FilledSize:   50000000,
 				Status:       engine.OrderStatusFilled,
 			},
 			BidOrder: engine.OrderSnapshot{
 				ID:           8202,
 				UserID:       8,
-				Price:        100000.125,
-				OriginalSize: 0.5,
-				FilledSize:   0.5,
+				Price:        10000012500000,
+				Size:         0,
+				OriginalSize: 50000000,
+				FilledSize:   50000000,
 				Status:       engine.OrderStatusFilled,
 				Bid:          true,
 			},
-			Size:         0.5,
-			Price:        100000.125,
+			Size:         50000000,
+			Price:        10000012500000,
+			QuoteUnits:   50000062500,
 			AggressorBid: true,
 			Timestamp:    time.Now().UTC().UnixMilli(),
 		},
@@ -166,9 +173,10 @@ func TestKafkaPipelinePersistsBothStoresIdempotently(t *testing.T) {
 
 	conflicting := engineEvent
 	conflicting.Sequence = 2
-	conflicting.Trade.AskOrder.Price = 100001
-	conflicting.Trade.BidOrder.Price = 100001
-	conflicting.Trade.Price = 100001
+	conflicting.Trade.AskOrder.Price = 10000100000000
+	conflicting.Trade.BidOrder.Price = 10000100000000
+	conflicting.Trade.Price = 10000100000000
+	conflicting.Trade.QuoteUnits = 50000500000
 	if _, err := source.Append(conflicting); err != nil {
 		t.Fatal(err)
 	}
