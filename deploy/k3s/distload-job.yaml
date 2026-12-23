@@ -1,0 +1,40 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: distload-matching
+  namespace: crypto-exchange
+spec:
+  completionMode: Indexed
+  completions: 4
+  parallelism: 4
+  backoffLimit: 1
+  template:
+    metadata:
+      labels:
+        app: distload
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: distload
+          image: crypto-exchange/distload:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: JOB_COMPLETION_TOTAL
+              value: "4"
+          args:
+            - "-addr=matching-s0-0.matching-hs.crypto-exchange.svc.cluster.local:41001"
+            - "-shard=shard-0"
+            - "-markets=BTC-USDT:100,ETH-USDT:80,SOL-USDT:50,DOGE-USDT:20,XRP-USDT:15,ADA-USDT:10"
+            - "-rate=2000"
+            - "-workers=16"
+            - "-duration=2m"
+          ports:
+            - containerPort: 39192
+              name: metrics
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "256Mi"
+            limits:
+              cpu: "2"
+              memory: "1Gi"
