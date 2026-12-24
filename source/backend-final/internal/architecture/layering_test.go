@@ -1,13 +1,19 @@
 package architecture_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"unsafe"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/contract"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/core/matching"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
 )
 
@@ -53,6 +59,49 @@ func TestContractPurity(t *testing.T) {
 	})
 }
 
+func TestDeterministicCorePurity(t *testing.T) {
+	pkgs := []string{"./internal/core/matching"}
+	forbiddenDirect := []string{
+		"context",
+		"database/sql",
+		"encoding/json",
+		"fmt",
+		"log",
+		"math/rand",
+		"math/rand/v2",
+		"crypto/rand",
+		"net",
+		"net/http",
+		"os",
+		"sync",
+		"sync/atomic",
+		"syscall",
+		"time",
+	}
+	forbiddenTransitiveExact := []string{
+		"context",
+		"database/sql",
+		"encoding/json",
+		"net",
+		"net/http",
+	}
+	forbiddenPrefixes := []string{
+		"github.com/go-sql-driver/mysql",
+		"github.com/jmoiron/sqlx",
+		"github.com/sirupsen/logrus",
+		"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/",
+		"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/",
+		"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer",
+		"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/",
+		"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/controlplane/",
+	}
+	for _, pkg := range pkgs {
+		assertNoDirectImports(t, pkg, forbiddenDirect)
+		assertNoPackageDependencies(t, pkg, forbiddenTransitiveExact, forbiddenPrefixes)
+		assertNoGoOrChanInDir(t, filepath.Join("..", "..", pkg))
+	}
+}
+
 func TestHotPathTypesArePointerFree(t *testing.T) {
 	types := []reflect.Type{
 		reflect.TypeOf(contract.MarketRules{}),
@@ -63,9 +112,54 @@ func TestHotPathTypesArePointerFree(t *testing.T) {
 		reflect.TypeOf(contract.BalanceEvent{}),
 		reflect.TypeOf(contract.Event{}),
 		reflect.TypeOf(contract.CommandOutcome{}),
+		reflect.TypeOf(matching.Order{}),
+		reflect.TypeOf(matching.Limit{}),
 	}
 	for _, typ := range types {
 		assertPointerFree(t, typ, typ.String(), map[reflect.Type]bool{})
+	}
+}
+
+func TestHotPathMemoryLayout(t *testing.T) {
+	orderSize := unsafe.Sizeof(matching.Order{})
+	if orderSize > 80 {
+		t.Fatalf("matching.Order size = %d bytes, want <= 80", orderSize)
+	}
+	oType := reflect.TypeOf(matching.Order{})
+	poolSlotField, ok := oType.FieldByName("poolSlot")
+	if !ok {
+		t.Fatalf("matching.Order missing poolSlot field")
+	}
+	if end := poolSlotField.Offset + poolSlotField.Type.Size(); end > 64 {
+		t.Fatalf("matching.Order hot matching fields end at offset %d, want <= 64 (single cache line)", end)
+	}
+}
+
+func assertNoGoOrChanInDir(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir %s: %v", dir, err)
+	}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("ParseFile %s: %v", path, err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n.(type) {
+			case *ast.GoStmt:
+				t.Fatalf("%s: core package must not spawn goroutines", path)
+			case *ast.ChanType:
+				t.Fatalf("%s: core package must not declare channels", path)
+			}
+			return true
+		})
 	}
 }
 
