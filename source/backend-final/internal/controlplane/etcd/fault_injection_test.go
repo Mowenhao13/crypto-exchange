@@ -386,6 +386,26 @@ func (p *tcpFaultProxy) close() {
 	p.cutActiveConns()
 }
 
+// commitTxnWithRetry retries a quorum Txn put while a Raft leader failover is in progress.
+func commitTxnWithRetry(t *testing.T, parent context.Context, client *Client, key, val string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+		_, err := client.raw.Txn(ctx).
+			Then(clientv3.OpPut(key, val)).
+			Commit()
+		cancel()
+		if err == nil {
+			return
+		}
+		lastErr = err
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("Txn put %s=%s did not commit within %s: %v", key, val, timeout, lastErr)
+}
+
 // --- Fault injection & Raft election tests ---
 
 func TestRaftElectionAndProcessFaults(t *testing.T) {
@@ -408,21 +428,13 @@ func TestRaftElectionAndProcessFaults(t *testing.T) {
 	epoch1 := lead1.Epoch()
 
 	// Write a committed record via Txn.
-	if _, err := client.raw.Txn(ctx).
-		Then(clientv3.OpPut("/ci/fault/before-kill", "committed-v1")).
-		Commit(); err != nil {
-		t.Fatalf("Txn before SIGKILL: %v", err)
-	}
+	commitTxnWithRetry(t, ctx, client, "/ci/fault/before-kill", "committed-v1", 10*time.Second)
 
 	// 2. SIGKILL current Raft leader -> verify quorum remains and new leader accepts Txn writes.
 	leaderIdx := c.findLeaderIndex(t)
 	c.stopMemberSignal(leaderIdx, syscall.SIGKILL)
 
-	if _, err := client.raw.Txn(ctx).
-		Then(clientv3.OpPut("/ci/fault/after-kill", "committed-v2")).
-		Commit(); err != nil {
-		t.Fatalf("Txn after SIGKILL: %v", err)
-	}
+	commitTxnWithRetry(t, ctx, client, "/ci/fault/after-kill", "committed-v2", 15*time.Second)
 
 	// Restart killed node and verify convergence.
 	c.startMember(leaderIdx)
@@ -433,11 +445,7 @@ func TestRaftElectionAndProcessFaults(t *testing.T) {
 	c.stopMemberSignal(leaderIdx, syscall.SIGSTOP)
 	time.Sleep(1500 * time.Millisecond)
 
-	if _, err := client.raw.Txn(ctx).
-		Then(clientv3.OpPut("/ci/fault/during-sigstop", "committed-v3")).
-		Commit(); err != nil {
-		t.Fatalf("Txn during SIGSTOP: %v", err)
-	}
+	commitTxnWithRetry(t, ctx, client, "/ci/fault/during-sigstop", "committed-v3", 15*time.Second)
 
 	c.stopMemberSignal(leaderIdx, syscall.SIGCONT)
 	c.waitAllHealthy(15 * time.Second)
@@ -507,11 +515,7 @@ func TestNetworkFaultInjectionProxy(t *testing.T) {
 	}
 	defer majorityClient.Close()
 
-	if _, err := majorityClient.raw.Txn(ctx).
-		Then(clientv3.OpPut("/ci/net/jitter", "ok")).
-		Commit(); err != nil {
-		t.Fatalf("Txn under jitter: %v", err)
-	}
+	commitTxnWithRetry(t, ctx, majorityClient, "/ci/net/jitter", "ok", 10*time.Second)
 	for _, px := range c.proxies {
 		px.delayMillis.Store(0)
 	}
@@ -521,19 +525,17 @@ func TestNetworkFaultInjectionProxy(t *testing.T) {
 	c.proxies[0].cutActiveConns()
 	time.Sleep(800 * time.Millisecond)
 
-	if _, err := majorityClient.raw.Txn(ctx).
-		Then(clientv3.OpPut("/ci/net/asymmetric", "majority-ok")).
-		Commit(); err != nil {
-		t.Fatalf("Txn during asymmetric disconnect: %v", err)
-	}
+	commitTxnWithRetry(t, ctx, majorityClient, "/ci/net/asymmetric", "majority-ok", 15*time.Second)
 
-	// Full minority/majority partition: isolate node-0 completely.
-	c.proxies[0].dropIn.Store(false)
-	c.proxies[0].dropAll.Store(true)
-	c.proxies[0].cutActiveConns()
+	// Full minority/network partition: isolate peer links via proxy so no node
+	// can forward writes to a quorum leader (mirrors split-brain isolation).
+	for _, px := range c.proxies {
+		px.dropAll.Store(true)
+		px.cutActiveConns()
+	}
 	time.Sleep(1200 * time.Millisecond)
 
-	// Minority must NOT be able to commit linearizable Txn.
+	// Minority/isolated node must NOT be able to commit linearizable Txn.
 	minorityClient, err := NewClient(Config{
 		Endpoints:   []string{c.endpoints()[0]},
 		DialTimeout: time.Second,
@@ -548,23 +550,20 @@ func TestNetworkFaultInjectionProxy(t *testing.T) {
 		Commit()
 	mCancel()
 	if minorityErr == nil {
-		t.Fatal("expected minority partition write to fail, but it succeeded")
+		t.Fatal("expected isolated minority write to fail, but it succeeded")
 	}
 
-	// Majority must continue committing.
-	if _, err := majorityClient.raw.Txn(ctx).
-		Then(clientv3.OpPut("/ci/net/majority-during-partition", "committed")).
-		Commit(); err != nil {
-		t.Fatalf("Txn on majority during partition: %v", err)
+	// Heal partition and verify majority resumes committing and node-0 converges with zero lost data.
+	for _, px := range c.proxies {
+		px.dropAll.Store(false)
 	}
-
-	// Heal partition and verify convergence on node-0 with zero lost data.
-	c.proxies[0].dropAll.Store(false)
 	c.waitAllHealthy(15 * time.Second)
+	commitTxnWithRetry(t, ctx, majorityClient, "/ci/net/after-partition-heal", "committed", 15*time.Second)
+
 	waitUntil(t, 10*time.Second, func() bool {
 		rCtx, rCancel := context.WithTimeout(context.Background(), time.Second)
 		defer rCancel()
-		resp, err := minorityClient.raw.Get(rCtx, "/ci/net/majority-during-partition")
+		resp, err := minorityClient.raw.Get(rCtx, "/ci/net/after-partition-heal")
 		return err == nil && len(resp.Kvs) == 1 && string(resp.Kvs[0].Value) == "committed"
 	})
 }

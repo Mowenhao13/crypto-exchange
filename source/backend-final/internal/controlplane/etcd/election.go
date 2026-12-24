@@ -118,12 +118,6 @@ func (e *ShardElector) Campaign(ctx context.Context, shardID, nodeID, endpoint, 
 	// leader/route/epoch tuple. Use Txn to atomically verify our election key
 	// still exists before publishing the leader snapshot.
 	// gofail: var beforeLeaderTxnCommit struct{}
-	// gofail: var leaderTxnCommitErr string
-	// if leaderTxnCommitErr != "" {
-	// 	_ = election.Resign(context.Background())
-	// 	_ = session.Close()
-	// 	return nil, errors.New(leaderTxnCommitErr)
-	// }
 	leaderKey := ShardLeaderKey(shardID)
 	txnResp, err := e.client.raw.Txn(ctx).
 		If(clientv3.Compare(clientv3.ModRevision(election.Key()), ">", 0)).

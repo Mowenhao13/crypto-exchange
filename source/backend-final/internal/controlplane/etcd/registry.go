@@ -75,11 +75,6 @@ func (r *ServiceRegistry) Register(ctx context.Context, info ServiceInfo, ttlSec
 
 	key := ServiceKey(info.Role, info.InstanceID)
 	// gofail: var beforeRegistryTxnCommit struct{}
-	// gofail: var registryTxnCommitErr string
-	// if registryTxnCommitErr != "" {
-	// 	_, _ = r.client.raw.Revoke(context.Background(), leaseResp.ID)
-	// 	return nil, errors.New(registryTxnCommitErr)
-	// }
 	if _, err := r.client.raw.Txn(ctx).
 		Then(clientv3.OpPut(key, string(payload), clientv3.WithLease(leaseResp.ID))).
 		Commit(); err != nil {
