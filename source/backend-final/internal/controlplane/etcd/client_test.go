@@ -115,6 +115,11 @@ func TestControlPlaneIntegration(t *testing.T) {
 	if lead1.Epoch() == 0 || lead2.Epoch() == 0 {
 		t.Fatal("expected election revisions to provide non-zero epochs")
 	}
+	waitUntil(t, 3*time.Second, func() bool {
+		r, ok := cp.LookupShard(shardID)
+		return ok && r.PrimaryID == "node-b" && r.Epoch == lead2.Epoch()
+	})
+
 	leader, ok := cp.LookupShard(shardID)
 	if !ok {
 		t.Fatal("expected authoritative leader state")
@@ -125,11 +130,6 @@ func TestControlPlaneIntegration(t *testing.T) {
 	if leader.Epoch != lead2.Epoch() || leader.LeaseRevision != lead2.Epoch() {
 		t.Fatalf("leader epoch mismatch: leader=%+v elected=%d", leader, lead2.Epoch())
 	}
-
-	waitUntil(t, 3*time.Second, func() bool {
-		r, ok := cp.LookupShard(shardID)
-		return ok && r.PrimaryID == "node-b" && r.Epoch == lead2.Epoch()
-	})
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, fn func() bool) {
