@@ -14,6 +14,7 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/contract"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/core/matching"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/core/risk"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc"
 )
 
@@ -60,7 +61,7 @@ func TestContractPurity(t *testing.T) {
 }
 
 func TestDeterministicCorePurity(t *testing.T) {
-	pkgs := []string{"./internal/core/matching"}
+	pkgs := []string{"./internal/core/matching", "./internal/core/risk"}
 	forbiddenDirect := []string{
 		"context",
 		"database/sql",
@@ -114,6 +115,10 @@ func TestHotPathTypesArePointerFree(t *testing.T) {
 		reflect.TypeOf(contract.CommandOutcome{}),
 		reflect.TypeOf(matching.Order{}),
 		reflect.TypeOf(matching.Limit{}),
+		reflect.TypeOf(risk.UserAssetKey{}),
+		reflect.TypeOf(risk.AccountSlot{}),
+		reflect.TypeOf(risk.ReservationSlot{}),
+		reflect.TypeOf(risk.MarketPair{}),
 	}
 	for _, typ := range types {
 		assertPointerFree(t, typ, typ.String(), map[reflect.Type]bool{})
