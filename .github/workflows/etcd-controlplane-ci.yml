@@ -1,0 +1,118 @@
+name: Etcd Control Plane & Fault Injection CI
+
+on:
+  push:
+    branches: [main, staging, distributed-migration, "feat/**"]
+  pull_request:
+    branches: [main, staging, distributed-migration]
+
+env:
+  GO_VERSION: "1.23"
+  ETCD_VERSION: "v3.5.17"
+
+jobs:
+  unit-and-k3s-manifests:
+    name: Unit Tests (-race) & k3s Manifest Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: source/backend-final/go.sum
+
+      - name: Run controlplane unit tests with race detector
+        working-directory: source/backend-final
+        run: go test -v -race ./internal/controlplane/...
+
+      - name: Validate k3s YAML manifests
+        run: |
+          python3 -c '
+          import glob, sys, yaml
+          files = sorted(glob.glob("deploy/k3s/*.yaml"))
+          assert files, "no k3s yaml files found"
+          for f in files:
+              with open(f, "r", encoding="utf-8") as fh:
+                  docs = list(yaml.safe_load_all(fh))
+              print(f"OK {f} ({len(docs)} documents)")
+          '
+
+  gofail-check:
+    name: Failpoints (gofail) Instrumentation Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: source/backend-final/go.sum
+
+      - name: Install gofail
+        run: go install go.etcd.io/gofail@latest
+
+      - name: Enable gofail, verify tests compile & pass, then disable
+        working-directory: source/backend-final
+        run: |
+          gofail enable internal/controlplane/etcd
+          go test -v -race ./internal/controlplane/etcd/...
+          gofail disable internal/controlplane/etcd
+          git diff --exit-code internal/controlplane/etcd
+
+  etcd-raft-and-fault-injection:
+    name: Raft Election & Fault Injection (Process / Network / Storage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: source/backend-final/go.sum
+
+      - name: Download etcd ${{ env.ETCD_VERSION }}
+        run: |
+          curl -fsSL "https://github.com/etcd-io/etcd/releases/download/${ETCD_VERSION}/etcd-${ETCD_VERSION}-linux-amd64.tar.gz" -o /tmp/etcd.tar.gz
+          tar -xzf /tmp/etcd.tar.gz -C /tmp
+          echo "/tmp/etcd-${ETCD_VERSION}-linux-amd64" >> "$GITHUB_PATH"
+
+      - name: Run Raft election, SIGKILL/SIGSTOP, network partition proxy, and bbolt corruption tests
+        working-directory: source/backend-final
+        env:
+          ETCD_BIN: /tmp/etcd-${{ env.ETCD_VERSION }}-linux-amd64/etcd
+        run: |
+          go test -v -timeout 5m ./internal/controlplane/etcd \
+            -run 'TestRaftElectionAndProcessFaults|TestNetworkFaultInjectionProxy|TestStorageCorruptionAndTruncation'
+
+      - name: Run live control-plane integration & single-key leader storage tests
+        working-directory: source/backend-final
+        run: |
+          set -euo pipefail
+          DATA_DIR="$(mktemp -d)"
+          etcd --name=ci-live \
+            --data-dir="$DATA_DIR" \
+            --listen-client-urls=http://127.0.0.1:2379 \
+            --advertise-client-urls=http://127.0.0.1:2379 \
+            --listen-peer-urls=http://127.0.0.1:2380 \
+            --initial-advertise-peer-urls=http://127.0.0.1:2380 \
+            --initial-cluster=ci-live=http://127.0.0.1:2380 \
+            --log-level=error &
+          ETCD_PID=$!
+          trap 'kill $ETCD_PID 2>/dev/null || true; rm -rf "$DATA_DIR"' EXIT
+          for i in $(seq 1 30); do
+            if etcdctl --endpoints=http://127.0.0.1:2379 endpoint health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          ETCD_TEST_ENDPOINTS=http://127.0.0.1:2379 \
+            go test -v -race ./internal/controlplane/etcd \
+            -run 'TestControlPlaneIntegration|TestCampaignWritesSingleLeaseBoundLeaderState'

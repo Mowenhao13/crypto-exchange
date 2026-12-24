@@ -2,6 +2,7 @@ package etcd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -11,52 +12,107 @@ import (
 )
 
 const (
-	defaultDialTimeout = 3 * time.Second
+	defaultDialTimeout    = 3 * time.Second
+	defaultEtcdConfigPath = "/etc/exchange/etcd.json"
 )
 
 // Config configures a control-plane etcd client.
 type Config struct {
-	Endpoints   []string
-	DialTimeout time.Duration
-	Username    string
-	Password    string
+	Endpoints   []string      `json:"endpoints"`
+	DialTimeout time.Duration `json:"dial_timeout"`
+	Username    string        `json:"username"`
+	Password    string        `json:"password"`
 }
 
-// ConfigFromEnv loads etcd client configuration from environment variables.
-// ETCD_ENDPOINTS accepts a comma-separated list of endpoints.
-func ConfigFromEnv() Config {
-	raw := strings.TrimSpace(os.Getenv("ETCD_ENDPOINTS"))
+type fileConfig struct {
+	Endpoints   []string `json:"endpoints"`
+	DialTimeout string   `json:"dial_timeout"`
+	Username    string   `json:"username"`
+	Password    string   `json:"password"`
+}
+
+// ConfigFromFile loads etcd client configuration from a JSON file.
+func ConfigFromFile(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	var fc fileConfig
+	if err := json.Unmarshal(data, &fc); err != nil {
+		return Config{}, err
+	}
 	var endpoints []string
+	for _, ep := range fc.Endpoints {
+		if trimmed := strings.TrimSpace(ep); trimmed != "" {
+			endpoints = append(endpoints, trimmed)
+		}
+	}
+	if len(endpoints) == 0 {
+		return Config{}, errors.New("controlplane/etcd: config file has no endpoints")
+	}
+	dialTimeout := defaultDialTimeout
+	if d := strings.TrimSpace(fc.DialTimeout); d != "" {
+		parsed, err := time.ParseDuration(d)
+		if err != nil || parsed <= 0 {
+			return Config{}, errors.New("controlplane/etcd: invalid dial_timeout in config file")
+		}
+		dialTimeout = parsed
+	}
+	return Config{
+		Endpoints:   endpoints,
+		DialTimeout: dialTimeout,
+		Username:    strings.TrimSpace(fc.Username),
+		Password:    fc.Password,
+	}, nil
+}
+
+// ConfigFromEnv loads etcd client configuration from ETCD_CONFIG_FILE (or the
+// default config file path if present) and applies environment variable
+// overrides (ETCD_ENDPOINTS, ETCD_DIAL_TIMEOUT, ETCD_USERNAME, ETCD_PASSWORD).
+func ConfigFromEnv() Config {
+	var cfg Config
+	configPath := strings.TrimSpace(os.Getenv("ETCD_CONFIG_FILE"))
+	if configPath == "" {
+		if _, err := os.Stat(defaultEtcdConfigPath); err == nil {
+			configPath = defaultEtcdConfigPath
+		}
+	}
+	if configPath != "" {
+		if loaded, err := ConfigFromFile(configPath); err == nil {
+			cfg = loaded
+		}
+	}
+
+	raw := strings.TrimSpace(os.Getenv("ETCD_ENDPOINTS"))
 	if raw != "" {
+		var endpoints []string
 		for _, part := range strings.Split(raw, ",") {
 			if trimmed := strings.TrimSpace(part); trimmed != "" {
 				endpoints = append(endpoints, trimmed)
 			}
 		}
-	}
-	if len(endpoints) == 0 {
-		endpoints = []string{
-			"127.0.0.1:23791",
-			"127.0.0.1:23792",
-			"127.0.0.1:23793",
-			"127.0.0.1:23794",
-			"127.0.0.1:23795",
+		if len(endpoints) > 0 {
+			cfg.Endpoints = endpoints
 		}
 	}
 
-	dialTimeout := defaultDialTimeout
+	if cfg.DialTimeout <= 0 {
+		cfg.DialTimeout = defaultDialTimeout
+	}
 	if d := strings.TrimSpace(os.Getenv("ETCD_DIAL_TIMEOUT")); d != "" {
 		if parsed, err := time.ParseDuration(d); err == nil && parsed > 0 {
-			dialTimeout = parsed
+			cfg.DialTimeout = parsed
 		}
 	}
 
-	return Config{
-		Endpoints:   endpoints,
-		DialTimeout: dialTimeout,
-		Username:    strings.TrimSpace(os.Getenv("ETCD_USERNAME")),
-		Password:    os.Getenv("ETCD_PASSWORD"),
+	if u := strings.TrimSpace(os.Getenv("ETCD_USERNAME")); u != "" {
+		cfg.Username = u
 	}
+	if p := os.Getenv("ETCD_PASSWORD"); p != "" {
+		cfg.Password = p
+	}
+
+	return cfg
 }
 
 // Client wraps an etcd v3 client restricted to control-plane operations.

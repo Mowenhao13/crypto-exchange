@@ -36,6 +36,13 @@ spec:
         app: control-etcd
     spec:
       terminationGracePeriodSeconds: 10
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: control-etcd
+              topologyKey: kubernetes.io/hostname
       containers:
         - name: etcd
           image: quay.io/coreos/etcd:v3.5.17

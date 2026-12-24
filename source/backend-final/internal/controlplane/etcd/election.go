@@ -115,11 +115,30 @@ func (e *ShardElector) Campaign(ctx context.Context, shardID, nodeID, endpoint, 
 
 	// The authoritative snapshot is a single lease-bound key. Readers never
 	// consume the election proposal keys, so they cannot observe a torn
-	// leader/route/epoch tuple.
-	if _, err := e.client.raw.Put(ctx, ShardLeaderKey(shardID), string(payload), clientv3.WithLease(session.Lease())); err != nil {
+	// leader/route/epoch tuple. Use Txn to atomically verify our election key
+	// still exists before publishing the leader snapshot.
+	// gofail: var beforeLeaderTxnCommit struct{}
+	// gofail: var leaderTxnCommitErr string
+	// if leaderTxnCommitErr != "" {
+	// 	_ = election.Resign(context.Background())
+	// 	_ = session.Close()
+	// 	return nil, errors.New(leaderTxnCommitErr)
+	// }
+	leaderKey := ShardLeaderKey(shardID)
+	txnResp, err := e.client.raw.Txn(ctx).
+		If(clientv3.Compare(clientv3.ModRevision(election.Key()), ">", 0)).
+		Then(clientv3.OpPut(leaderKey, string(payload), clientv3.WithLease(session.Lease()))).
+		Commit()
+	// gofail: var afterLeaderTxnCommit struct{}
+	if err != nil {
 		_ = election.Resign(context.Background())
 		_ = session.Close()
 		return nil, err
+	}
+	if !txnResp.Succeeded {
+		_ = election.Resign(context.Background())
+		_ = session.Close()
+		return nil, errors.New("controlplane/etcd: election key lost before publishing leader snapshot")
 	}
 
 	return &Leadership{

@@ -74,10 +74,19 @@ func (r *ServiceRegistry) Register(ctx context.Context, info ServiceInfo, ttlSec
 	}
 
 	key := ServiceKey(info.Role, info.InstanceID)
-	if _, err := r.client.raw.Put(ctx, key, string(payload), clientv3.WithLease(leaseResp.ID)); err != nil {
+	// gofail: var beforeRegistryTxnCommit struct{}
+	// gofail: var registryTxnCommitErr string
+	// if registryTxnCommitErr != "" {
+	// 	_, _ = r.client.raw.Revoke(context.Background(), leaseResp.ID)
+	// 	return nil, errors.New(registryTxnCommitErr)
+	// }
+	if _, err := r.client.raw.Txn(ctx).
+		Then(clientv3.OpPut(key, string(payload), clientv3.WithLease(leaseResp.ID))).
+		Commit(); err != nil {
 		_, _ = r.client.raw.Revoke(context.Background(), leaseResp.ID)
 		return nil, err
 	}
+	// gofail: var afterRegistryTxnCommit struct{}
 
 	kaCtx, cancel := context.WithCancel(context.Background())
 	kaCh, err := r.client.raw.KeepAlive(kaCtx, leaseResp.ID)
