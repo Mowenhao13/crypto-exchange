@@ -61,7 +61,7 @@ func TestContractPurity(t *testing.T) {
 }
 
 func TestDeterministicCorePurity(t *testing.T) {
-	pkgs := []string{"./internal/core/matching", "./internal/core/risk"}
+	pkgs := []string{"./internal/core/matching", "./internal/core/risk", "./internal/core/pipeline"}
 	forbiddenDirect := []string{
 		"context",
 		"database/sql",
