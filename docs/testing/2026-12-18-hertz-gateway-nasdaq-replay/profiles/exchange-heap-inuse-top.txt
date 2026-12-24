@@ -1,0 +1,23 @@
+File: crypto-exchange
+Build ID: 13e574d86d315e1b752f9fc4d52b0e8541fe6c1c
+Type: inuse_space
+Time: 2026-12-18 13:18:49 CST
+Showing nodes accounting for 867.99MB, 83.24% of 1042.74MB total
+Dropped 204 nodes (cum <= 5.21MB)
+Showing top 15 nodes out of 97
+      flat  flat%   sum%        cum   cum%
+  338.14MB 32.43% 32.43%   338.14MB 32.43%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*orderArena).addChunk
+   80.13MB  7.68% 40.11%    80.13MB  7.68%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.(*Dispatcher).Run
+   76.66MB  7.35% 47.46%    76.66MB  7.35%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc.New[go.shape.struct { Epoch uint64; Sequence uint64; Market string; PriceScale uint8; QtyScale uint8; QuoteScale uint8; ScaleVersion uint32; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]
+   53.98MB  5.18% 52.64%    70.51MB  6.76%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).applyOrderLocked
+   48.96MB  4.70% 57.34%    48.96MB  4.70%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.New[go.shape.struct { Epoch uint64; Sequence uint64; Market string; PriceScale uint8; QtyScale uint8; QuoteScale uint8; ScaleVersion uint32; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]
+   43.43MB  4.17% 61.50%    46.19MB  4.43%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.(*Log).commitWriteGroup
+   37.01MB  3.55% 65.05%    39.28MB  3.77%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.(*MemoryStore).settleTradesLocked
+   36.65MB  3.51% 68.57%    36.65MB  3.51%  github.com/bytedance/gopkg/lang/dirtmake.Bytes
+   35.64MB  3.42% 71.98%    35.64MB  3.42%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.New.func1
+   32.08MB  3.08% 75.06%    32.08MB  3.08%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*limitArena).grow
+   22.16MB  2.13% 77.19%    56.24MB  5.39%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).placeLimitOrderLocked
+      19MB  1.82% 79.01%       19MB  1.82%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account.(*MemoryStore).setReservationRefLocked
+   16.54MB  1.59% 80.59%    26.04MB  2.50%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.wireCandles
+   16.53MB  1.59% 82.18%    16.53MB  1.59%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).set
+   11.07MB  1.06% 83.24%    11.07MB  1.06%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.New.func3

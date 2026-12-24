@@ -1,0 +1,29 @@
+File: crypto-exchange
+Build ID: ee5336eeaad31643beabb99ca126726db3adcdf5
+Type: cpu
+Time: 2026-12-18 13:48:09 CST
+Duration: 30s, Total samples = 151.55s (505.16%)
+Showing nodes accounting for 87.64s, 57.83% of 151.55s total
+Dropped 1124 nodes (cum <= 0.76s)
+Showing top 20 nodes out of 202
+      flat  flat%   sum%        cum   cum%
+    23.52s 15.52% 15.52%     23.52s 15.52%  internal/runtime/syscall/linux.Syscall6
+    17.03s 11.24% 26.76%     17.03s 11.24%  internal/runtime/maps.ctrlGroup.matchH2 (inline)
+     5.56s  3.67% 30.43%      5.56s  3.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.(*Ring[go.shape.struct { Epoch uint64; Sequence uint64; Market string; PriceScale uint8; QtyScale uint8; QuoteScale uint8; ScaleVersion uint32; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).TryPop
+     4.04s  2.67% 33.09%     17.31s 11.42%  runtime.mapaccess2_fast64
+     3.94s  2.60% 35.69%      3.94s  2.60%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc.(*Queue[go.shape.struct { Epoch uint64; Sequence uint64; Market string; PriceScale uint8; QtyScale uint8; QuoteScale uint8; ScaleVersion uint32; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).TryDequeue
+     3.77s  2.49% 38.18%      3.77s  2.49%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/spsc.(*Ring[go.shape.struct { Epoch uint64; Sequence uint64; Market string; PriceScale uint8; QtyScale uint8; QuoteScale uint8; ScaleVersion uint32; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).TryPush (inline)
+     3.71s  2.45% 40.63%      3.90s  2.57%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/ringbuffer/mpsc.(*Queue[go.shape.struct { Epoch uint64; Sequence uint64; Market string; PriceScale uint8; QtyScale uint8; QuoteScale uint8; ScaleVersion uint32; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).TryEnqueue
+     3.57s  2.36% 42.98%      3.57s  2.36%  time.runtimeNow
+     2.92s  1.93% 44.91%      2.92s  1.93%  runtime.memclrNoHeapPointers
+     2.83s  1.87% 46.78%      2.83s  1.87%  internal/runtime/maps.h1 (inline)
+     2.43s  1.60% 48.38%      5.35s  3.53%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.(*Orderbook).cancelLocked
+     2.15s  1.42% 49.80%      7.93s  5.23%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventstream.(*Queue[go.shape.struct { Epoch uint64; Sequence uint64; Market string; PriceScale uint8; QtyScale uint8; QuoteScale uint8; ScaleVersion uint32; Kind github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.EventKind; Order github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderStateEvent; Trade github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.TradeEvent }]).TryNext
+     1.91s  1.26% 51.06%     24.48s 16.15%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*marketApplyWorker).run
+     1.77s  1.17% 52.23%     12.77s  8.43%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/eventrouter.(*Router).Run
+     1.67s  1.10% 53.33%      1.67s  1.10%  aeshashbody
+     1.51s     1% 54.33%     25.51s 16.83%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.(*Exchange).AppendBatchInto
+     1.44s  0.95% 55.28%      1.44s  0.95%  sync/atomic.(*Int32).Add (inline)
+     1.39s  0.92% 56.19%      2.37s  1.56%  internal/sync.(*HashTrieMap[go.shape.interface {},go.shape.interface {}]).Load
+     1.33s  0.88% 57.07%      5.14s  3.39%  runtime.mapassign_fast64
+     1.15s  0.76% 57.83%      2.31s  1.52%  internal/sync.(*Mutex).Lock (inline)

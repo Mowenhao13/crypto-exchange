@@ -1,0 +1,24 @@
+File: crypto-exchange
+Build ID: 13e574d86d315e1b752f9fc4d52b0e8541fe6c1c
+Type: cpu
+Time: 2026-12-18 13:00:04 CST
+Duration: 30s, Total samples = 610.82s (2035.96%)
+Showing nodes accounting for 84.98s, 13.91% of 610.82s total
+Dropped 1523 nodes (cum <= 3.05s)
+Showing top 15 nodes out of 161
+      flat  flat%   sum%        cum   cum%
+     0.54s 0.088% 0.088%    447.90s 73.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.runMarketDataConsumer
+         0     0% 0.088%    447.90s 73.33%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.startPersistenceShard.func3
+     0.86s  0.14%  0.23%    442.30s 72.41%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*Aggregator).Apply
+     2.05s  0.34%  0.56%       430s 70.40%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketAggregator).publishLocked
+     0.81s  0.13%   0.7%    327.22s 53.57%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.Snapshot.Wire
+     4.10s  0.67%  1.37%    247.31s 40.49%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint.FormatInt64
+     6.18s  1.01%  2.38%    210.37s 34.44%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.wireLevels
+         0     0%  2.38%    155.25s 25.42%  math/big.(*Int).String (inline)
+     1.31s  0.21%  2.59%    155.25s 25.42%  math/big.(*Int).Text (inline)
+    21.63s  3.54%  6.14%    149.10s 24.41%  math/big.nat.itoa
+     0.55s  0.09%  6.23%    143.24s 23.45%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.formatPrice (inline)
+    17.76s  2.91%  9.13%    136.56s 22.36%  runtime.mallocgc
+     0.41s 0.067%  9.20%     91.69s 15.01%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.formatQty (inline)
+     1.90s  0.31%  9.51%     77.63s 12.71%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.wireCandles
+    26.88s  4.40% 13.91%     74.79s 12.24%  runtime.mallocgcTiny

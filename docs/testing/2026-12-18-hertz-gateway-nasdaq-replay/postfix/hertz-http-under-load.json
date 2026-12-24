@@ -1,0 +1,57 @@
+{
+  "readyz": {
+    "count": 50,
+    "codes": {
+      "200": 50
+    },
+    "p50_ms": 0.189,
+    "p95_ms": 0.596,
+    "p99_ms": 16.306,
+    "max_ms": 16.306,
+    "avg_bytes": 6
+  },
+  "snapshot_AAPL": {
+    "count": 50,
+    "codes": {
+      "200": 50
+    },
+    "p50_ms": 0.197,
+    "p95_ms": 0.508,
+    "p99_ms": 3.245,
+    "max_ms": 3.245,
+    "avg_bytes": 6314
+  },
+  "snapshot_NVDA": {
+    "count": 50,
+    "codes": {
+      "200": 50
+    },
+    "p50_ms": 0.211,
+    "p95_ms": 0.359,
+    "p99_ms": 0.431,
+    "max_ms": 0.431,
+    "avg_bytes": 6384
+  },
+  "book_AAPL": {
+    "count": 50,
+    "codes": {
+      "200": 50
+    },
+    "p50_ms": 0.318,
+    "p95_ms": 0.599,
+    "p99_ms": 1.543,
+    "max_ms": 1.543,
+    "avg_bytes": 23441
+  },
+  "trades_AAPL": {
+    "count": 50,
+    "codes": {
+      "200": 50
+    },
+    "p50_ms": 0.208,
+    "p95_ms": 0.634,
+    "p99_ms": 1.265,
+    "max_ms": 1.265,
+    "avg_bytes": 2
+  }
+}

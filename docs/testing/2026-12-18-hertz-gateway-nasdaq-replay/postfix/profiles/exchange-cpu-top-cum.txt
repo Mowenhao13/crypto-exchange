@@ -1,0 +1,29 @@
+File: crypto-exchange
+Build ID: ee5336eeaad31643beabb99ca126726db3adcdf5
+Type: cpu
+Time: 2026-12-18 13:48:09 CST
+Duration: 30s, Total samples = 151.55s (505.16%)
+Showing nodes accounting for 32.38s, 21.37% of 151.55s total
+Dropped 1124 nodes (cum <= 0.76s)
+Showing top 20 nodes out of 202
+      flat  flat%   sum%        cum   cum%
+     0.04s 0.026% 0.026%     27.37s 18.06%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest.(*Server).handle
+     1.51s     1%  1.02%     25.51s 16.83%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.(*Exchange).AppendBatchInto
+         0     0%  1.02%     25.51s 16.83%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/ingest.(*Server).appendBatch
+     1.91s  1.26%  2.28%     24.48s 16.15%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*marketApplyWorker).run
+         0     0%  2.28%     24.48s 16.15%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.New.func4
+    23.52s 15.52% 17.80%     23.52s 15.52%  internal/runtime/syscall/linux.Syscall6
+     0.01s 0.0066% 17.81%     23.18s 15.30%  syscall.RawSyscall6
+         0     0% 17.81%     23.09s 15.24%  syscall.Syscall
+         0     0% 17.81%     22.36s 14.75%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.(*Log).run
+     0.10s 0.066% 17.88%     22.28s 14.70%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.(*Log).commitWriteGroup
+     0.46s   0.3% 18.18%     21.63s 14.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.runMarketDataConsumer
+         0     0% 18.18%     21.63s 14.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.startPersistenceShard.func3
+     0.41s  0.27% 18.45%     21.51s 14.19%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*Market).executeMatch
+     0.37s  0.24% 18.69%     19.28s 12.72%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.applyCommand
+     0.01s 0.0066% 18.70%     18.88s 12.46%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.(*Log).syncCurrent
+         0     0% 18.70%     18.87s 12.45%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal.syncData
+         0     0% 18.70%     18.86s 12.44%  syscall.Fdatasync
+         0     0% 18.70%     17.83s 11.77%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*Sequencer).runApplyCoordinator
+     4.04s  2.67% 21.37%     17.31s 11.42%  runtime.mapaccess2_fast64
+         0     0% 21.37%     17.27s 11.40%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.(*Sequencer).applyCommitted

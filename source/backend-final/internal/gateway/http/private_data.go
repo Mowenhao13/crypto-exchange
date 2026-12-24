@@ -10,25 +10,28 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
-	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
 )
 
-func (ex *Exchange) handlePrivateWebSocket(c echo.Context) error {
+func (ex *Exchange) handlePrivateWebSocket(c Context) error {
 	if ex.privateData == nil {
-		return c.JSON(http.StatusServiceUnavailable, APIError{Error: "private data unavailable"})
+		c.Reject(http.StatusServiceUnavailable, "private data unavailable")
+		return nil
 	}
 
 	principal, err := ex.authenticatePrivateWebSocket(c)
 	if err != nil {
-		return writeAuthenticationError(c, err)
+		c.Reject(http.StatusUnauthorized, err.Error())
+		return nil
 	}
 	topics, err := privatedata.ParseTopics(c.QueryParam("topics"))
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, APIError{Error: err.Error()})
+		c.Reject(http.StatusBadRequest, err.Error())
+		return nil
 	}
 	if err := authorizePrivateTopics(principal, topics); err != nil {
-		return c.JSON(http.StatusForbidden, APIError{Error: "permission denied"})
+		c.Reject(http.StatusForbidden, "permission denied")
+		return nil
 	}
 
 	err = ex.privateData.ServeWebSocket(
@@ -38,12 +41,13 @@ func (ex *Exchange) handlePrivateWebSocket(c echo.Context) error {
 		topics,
 	)
 	if errors.Is(err, privatedata.ErrInvalidUserID) {
-		return c.JSON(http.StatusUnauthorized, APIError{Error: "unauthorized"})
+		c.Reject(http.StatusUnauthorized, "unauthorized")
+		return nil
 	}
 	return err
 }
 
-func (ex *Exchange) authenticatePrivateWebSocket(c echo.Context) (auth.Principal, error) {
+func (ex *Exchange) authenticatePrivateWebSocket(c Context) (auth.Principal, error) {
 	if token := strings.TrimSpace(c.QueryParam("access_token")); token != "" {
 		return ex.authService.AuthenticateSession(c.Request().Context(), token)
 	}

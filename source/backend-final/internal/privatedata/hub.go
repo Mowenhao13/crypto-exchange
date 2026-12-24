@@ -8,6 +8,8 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
+	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/ws"
+	"github.com/bytedance/sonic"
 )
 
 var (
@@ -39,10 +41,11 @@ type HubStats struct {
 }
 
 type Hub struct {
-	mu      sync.RWMutex
-	options Options
-	closed  bool
-	users   map[int64]*userState
+	mu       sync.RWMutex
+	options  Options
+	closed   bool
+	users    map[int64]*userState
+	registry *ws.Registry
 
 	published       uint64
 	delivered       uint64
@@ -61,14 +64,16 @@ type Subscription struct {
 	state    *userState
 	topics   TopicSet
 	messages chan Message
+	frames   chan []byte
 	done     chan struct{}
 	closed   bool
 }
 
 func NewHub(options Options) *Hub {
 	return &Hub{
-		options: options.normalized(),
-		users:   make(map[int64]*userState),
+		options:  options.normalized(),
+		users:    make(map[int64]*userState),
+		registry: ws.NewRegistry(),
 	}
 }
 
@@ -99,6 +104,7 @@ func (h *Hub) Subscribe(
 		state:    state,
 		topics:   topics,
 		messages: make(chan Message, buffer),
+		frames:   make(chan []byte, buffer),
 		done:     make(chan struct{}),
 	}
 
@@ -179,13 +185,12 @@ func (h *Hub) publish(userID int64, topic TopicSet, timestamp int64, message Mes
 		if !subscription.topics.Contains(topic) {
 			continue
 		}
-		select {
-		case subscription.messages <- message:
+		if subscription.publishLocked(message) {
 			atomic.AddUint64(&h.delivered, 1)
-		default:
-			h.removeSubscriptionLocked(state, subscription)
-			atomic.AddUint64(&h.slowDisconnects, 1)
+			continue
 		}
+		h.removeSubscriptionLocked(state, subscription)
+		atomic.AddUint64(&h.slowDisconnects, 1)
 	}
 }
 
@@ -212,7 +217,11 @@ func (h *Hub) Stats() HubStats {
 	}
 }
 
+// Registry exposes the shared WS connection registry for ordered shutdown.
+func (h *Hub) Registry() *ws.Registry { return h.registry }
+
 func (h *Hub) Close() {
+	h.registry.Shutdown(500 * time.Millisecond)
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -273,7 +282,56 @@ func (h *Hub) removeSubscriptionLocked(state *userState, subscription *Subscript
 	subscription.closed = true
 	close(subscription.done)
 	close(subscription.messages)
+	close(subscription.frames)
 	atomic.AddInt64(&h.subscribers, -1)
+}
+
+// Publish injects an already-serialized frame into this subscription's bounded
+// queue. It preserves the existing close/done semantics used by the WS engine.
+func (s *Subscription) Publish(frame []byte) bool {
+	if s == nil {
+		return false
+	}
+	select {
+	case <-s.done:
+		return false
+	default:
+	}
+	select {
+	case s.frames <- frame:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Subscription) Frames() <-chan []byte {
+	return s.frames
+}
+
+func (s *Subscription) publishLocked(message Message) bool {
+	select {
+	case <-s.done:
+		return false
+	default:
+	}
+	select {
+	case s.messages <- message:
+	default:
+		return false
+	}
+	frame, err := sonic.Marshal(message)
+	if err != nil {
+		return false
+	}
+	select {
+	case s.frames <- frame:
+	default:
+		// The typed queue is the compatibility/test surface; the frame queue
+		// is the production path. A full frame queue is a slow consumer.
+		return false
+	}
+	return true
 }
 
 func (s *Subscription) Messages() <-chan Message {

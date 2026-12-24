@@ -23,7 +23,6 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/wal"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
-	"github.com/labstack/echo/v4"
 )
 
 func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
@@ -47,8 +46,8 @@ func TestSequencerHTTPStatusMapsAdmissionErrors(t *testing.T) {
 
 func TestExchangePlaceOrderWritesWALAndRecovers(t *testing.T) {
 	ex := newPersistedTestExchangeWithInterval(t, "off", "10ms")
-	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e := newHertzTestEngine()
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
 		"UserID": 1,
@@ -145,8 +144,8 @@ func TestShardedSnapshotPublishesAndRecoversBundle(t *testing.T) {
 	dataDir := t.TempDir()
 	ex := newPersistedTestExchangeAtWithInterval(t, dataDir, "off", "20ms")
 
-	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e := newHertzTestEngine()
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
 		"UserID": 1,
 		"Type": "LIMIT",
@@ -244,8 +243,8 @@ func TestLargeShardedRuntime(t *testing.T) {
 
 func TestExchangeUsesSequencerAssignedTimestampInWAL(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
-	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e := newHertzTestEngine()
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
 		"UserID": 1,
@@ -339,9 +338,9 @@ func TestExchangeUDSIngressAppliesCommand(t *testing.T) {
 func TestExchangeCancelOrderUsesCommandWAL(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
-	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
-	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
+	e := newHertzTestEngine()
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
+	e.DELETE("/order/:id", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder)))
 
 	response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
 		"UserID": 1,
@@ -379,8 +378,8 @@ func TestExchangeOrderPoolExhaustionReturnsTooManyRequests(t *testing.T) {
 	t.Setenv("EXCHANGE_ORDER_POOL_CAPACITY", "1")
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
-	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e := newHertzTestEngine()
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 
 	for i, wantStatus := range []int{http.StatusOK, http.StatusTooManyRequests} {
 		response := performAuthenticatedRequest(t, e, ex, 1, http.MethodPost, "/order", `{
@@ -433,8 +432,8 @@ func TestExchangeSnapshotTruncatesOldSegments(t *testing.T) {
 func TestExchangeRoutesMarketsIndependently(t *testing.T) {
 	ex := newPersistedTestExchange(t, "off")
 	defer ex.Close()
-	e := echo.New()
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
+	e := newHertzTestEngine()
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
 	token := issueTestBearerToken(t, ex, 1)
 
 	type result struct {
@@ -453,7 +452,7 @@ func TestExchangeRoutesMarketsIndependently(t *testing.T) {
 				"Price": 9000,
 				"Market": "`+market+`"
 			}`, map[string]string{
-				echo.HeaderAuthorization: "Bearer " + token,
+				"Authorization": "Bearer " + token,
 			})
 			results <- result{status: response.Code, body: response.Body.String()}
 		}()

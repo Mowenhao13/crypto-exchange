@@ -6,23 +6,22 @@ import (
 	"testing"
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
-	"github.com/labstack/echo/v4"
 )
 
 func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
-	e.GET("/users/:userID/accounts", ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts))
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e := newHertzTestEngine()
+	e.POST("/users", HertzHandler(ex.handleCreateUser))
+	e.GET("/users/:userID/accounts", HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts)))
+	e.POST("/users/:userID/deposits", HertzHandler(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		HertzHandler(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
-	e.GET("/users/:userID/funding", ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests))
+	e.GET("/users/:userID/funding", HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests)))
 	e.GET(
 		"/users/:userID/funding/:requestID",
-		ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest),
+		HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -152,12 +151,12 @@ func TestDepositAndWithdrawalFundingStateMachineHTTPFlow(t *testing.T) {
 
 func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e := newHertzTestEngine()
+	e.POST("/users", HertzHandler(ex.handleCreateUser))
+	e.POST("/users/:userID/deposits", HertzHandler(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		HertzHandler(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -199,12 +198,12 @@ func TestWithdrawalRejectsInsufficientFunds(t *testing.T) {
 
 func TestFundingInitiationRequiresIdempotencyKey(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
-	e.POST("/users", ex.handleCreateUser)
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e := newHertzTestEngine()
+	e.POST("/users", HertzHandler(ex.handleCreateUser))
+	e.POST("/users/:userID/deposits", HertzHandler(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		HertzHandler(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
 
 	response := performRequest(e, http.MethodPost, "/users", `{
@@ -245,7 +244,7 @@ func TestFundingInitiationRequiresIdempotencyKey(t *testing.T) {
 
 func TestFundingRoutesRequireAuthenticationAndOwnership(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
+	e := newHertzTestEngine()
 	ex.registerRoutes(e)
 	first := registerHTTPTestUser(t, ex, "funding_owner", "funding-owner@example.com")
 	second := registerHTTPTestUser(t, ex, "funding_other", "funding-other@example.com")

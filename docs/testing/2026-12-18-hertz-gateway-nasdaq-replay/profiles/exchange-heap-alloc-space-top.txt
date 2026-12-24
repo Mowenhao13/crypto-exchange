@@ -1,0 +1,23 @@
+File: crypto-exchange
+Build ID: 13e574d86d315e1b752f9fc4d52b0e8541fe6c1c
+Type: alloc_space
+Time: 2026-12-18 13:18:49 CST
+Showing nodes accounting for 7203.35GB, 97.23% of 7408.39GB total
+Dropped 953 nodes (cum <= 37.04GB)
+Showing top 15 nodes out of 40
+      flat  flat%   sum%        cum   cum%
+ 2619.31GB 35.36% 35.36%  2619.31GB 35.36%  github.com/bytedance/gopkg/lang/dirtmake.Bytes
+  700.29GB  9.45% 44.81%  1831.64GB 24.72%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.wireLevels
+  692.47GB  9.35% 54.16%  1706.45GB 23.03%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint.FormatInt64
+  675.86GB  9.12% 63.28%   675.86GB  9.12%  internal/strconv.FormatInt
+  675.61GB  9.12% 72.40%   675.64GB  9.12%  math/big.nat.itoa
+  657.32GB  8.87% 81.27%  1692.76GB 22.85%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.wireCandles
+  409.93GB  5.53% 86.80%  7124.19GB 96.16%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketAggregator).publishLocked
+  338.34GB  4.57% 91.37%   338.34GB  4.57%  math/big.NewInt (inline)
+  180.15GB  2.43% 93.80%   342.05GB  4.62%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).snapshotLocked
+  161.90GB  2.19% 95.99%   161.90GB  2.19%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).levels
+   83.05GB  1.12% 97.11%    83.05GB  1.12%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer.New.func1
+    5.77GB 0.078% 97.19%    38.51GB  0.52%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.(*Exchange).AppendBatchInto
+    1.71GB 0.023% 97.21%    45.99GB  0.62%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.(*Publisher).Publish
+    1.44GB 0.019% 97.23%    49.66GB  0.67%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.(*Dispatcher).flush
+    0.20GB 0.0027% 97.23%    37.28GB   0.5%  github.com/segmentio/kafka-go.(*partitionWriter).writeMessages

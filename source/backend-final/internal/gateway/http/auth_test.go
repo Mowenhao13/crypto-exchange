@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
-	"github.com/labstack/echo/v4"
+	"github.com/cloudwego/hertz/pkg/app/server"
 )
 
 func TestAPIKeyHTTPLifecycleAndPermissionEnforcement(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
+	e := newHertzTestEngine()
 	ex.registerRoutes(e)
 	trader := registerHTTPTestUser(t, ex, "api_trader", "api-trader@example.com")
 	login := loginHTTPTestUser(t, e, "api_trader", "correct-horse")
@@ -22,7 +22,7 @@ func TestAPIKeyHTTPLifecycleAndPermissionEnforcement(t *testing.T) {
 		"name": "account-reader",
 		"permissions": ["account:read"]
 	}`, map[string]string{
-		echo.HeaderAuthorization: "Bearer " + login.AccessToken,
+		"Authorization": "Bearer " + login.AccessToken,
 	})
 	if response.Code != http.StatusCreated {
 		t.Fatalf("create api key status: got %d body %s", response.Code, response.Body.String())
@@ -67,7 +67,7 @@ func TestAPIKeyHTTPLifecycleAndPermissionEnforcement(t *testing.T) {
 	}
 
 	response = performRequestWithHeaders(e, http.MethodGet, "/api-keys", "", map[string]string{
-		echo.HeaderAuthorization: "Bearer " + login.AccessToken,
+		"Authorization": "Bearer " + login.AccessToken,
 	})
 	if response.Code != http.StatusOK {
 		t.Fatalf("list api keys status: got %d body %s", response.Code, response.Body.String())
@@ -87,7 +87,7 @@ func TestAPIKeyHTTPLifecycleAndPermissionEnforcement(t *testing.T) {
 		http.MethodDelete,
 		"/api-keys/"+created.APIKey.ID,
 		"",
-		map[string]string{echo.HeaderAuthorization: "Bearer " + login.AccessToken},
+		map[string]string{"Authorization": "Bearer " + login.AccessToken},
 	)
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("revoke api key status: got %d body %s", response.Code, response.Body.String())
@@ -102,7 +102,7 @@ func TestAPIKeyHTTPLifecycleAndPermissionEnforcement(t *testing.T) {
 
 func TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
+	e := newHertzTestEngine()
 	ex.registerRoutes(e)
 	trader := registerHTTPTestUser(t, ex, "frozen_trader", "frozen-trader@example.com")
 	login := loginHTTPTestUser(t, e, "frozen_trader", "correct-horse")
@@ -111,7 +111,7 @@ func TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey(t *testing.T) {
 		"name": "reader",
 		"permissions": ["account:read"]
 	}`, map[string]string{
-		echo.HeaderAuthorization: "Bearer " + login.AccessToken,
+		"Authorization": "Bearer " + login.AccessToken,
 	})
 	if response.Code != http.StatusCreated {
 		t.Fatalf("create api key status: got %d body %s", response.Code, response.Body.String())
@@ -124,7 +124,7 @@ func TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey(t *testing.T) {
 	}
 
 	for name, headers := range map[string]map[string]string{
-		"session": {echo.HeaderAuthorization: "Bearer " + login.AccessToken},
+		"session": {"Authorization": "Bearer " + login.AccessToken},
 		"api key": {"X-API-Key": created.Secret},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -152,7 +152,7 @@ func TestFrozenUserInterceptionBlocksExistingSessionAndAPIKey(t *testing.T) {
 
 func TestAuthenticatedUserCannotReadAnotherUsersProfile(t *testing.T) {
 	ex := newUserAccountTestExchange(t)
-	e := echo.New()
+	e := newHertzTestEngine()
 	ex.registerRoutes(e)
 	first := registerHTTPTestUser(t, ex, "first_trader", "first@example.com")
 	second := registerHTTPTestUser(t, ex, "second_trader", "second@example.com")
@@ -163,7 +163,7 @@ func TestAuthenticatedUserCannotReadAnotherUsersProfile(t *testing.T) {
 		http.MethodGet,
 		"/users/"+itoa(second.ID),
 		"",
-		map[string]string{echo.HeaderAuthorization: "Bearer " + login.AccessToken},
+		map[string]string{"Authorization": "Bearer " + login.AccessToken},
 	)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("cross-user read status: got %d body %s", response.Code, response.Body.String())
@@ -174,7 +174,7 @@ func TestAuthenticatedUserCannotReadAnotherUsersProfile(t *testing.T) {
 		http.MethodGet,
 		"/users/"+itoa(first.ID),
 		"",
-		map[string]string{echo.HeaderAuthorization: "Bearer " + login.AccessToken},
+		map[string]string{"Authorization": "Bearer " + login.AccessToken},
 	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("own profile status: got %d body %s", response.Code, response.Body.String())
@@ -194,7 +194,7 @@ func registerHTTPTestUser(t *testing.T, ex *Exchange, username, email string) us
 	return u
 }
 
-func loginHTTPTestUser(t *testing.T, e *echo.Echo, username, password string) loginResponse {
+func loginHTTPTestUser(t *testing.T, e *server.Hertz, username, password string) loginResponse {
 	t.Helper()
 	response := performRequest(e, http.MethodPost, "/auth/login", `{
 		"username": "`+username+`",

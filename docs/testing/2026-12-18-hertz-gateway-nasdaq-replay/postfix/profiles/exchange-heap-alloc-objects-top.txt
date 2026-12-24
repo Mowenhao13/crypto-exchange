@@ -1,0 +1,23 @@
+File: crypto-exchange
+Build ID: ee5336eeaad31643beabb99ca126726db3adcdf5
+Type: alloc_objects
+Time: 2026-12-18 13:56:14 CST
+Showing nodes accounting for 946097850, 79.43% of 1191139462 total
+Dropped 736 nodes (cum <= 5955697)
+Showing top 15 nodes out of 140
+      flat  flat%   sum%        cum   cum%
+ 260542343 21.87% 21.87%  260542343 21.87%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/persistence/command.decode
+ 180118895 15.12% 36.99%  180118895 15.12%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine.OrderID.ReservationID
+  80169355  6.73% 43.73%   80169355  6.73%  strings.NewReader (inline)
+  76186759  6.40% 50.12%  200167594 16.80%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint.ParseInt64
+  74180963  6.23% 56.35%   74180963  6.23%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).set
+  44324858  3.72% 60.07%   44324858  3.72%  encoding/json.(*decodeState).literalStore
+  43811480  3.68% 63.75%   43811480  3.68%  math/big.nat.make (inline)
+  34662825  2.91% 66.66%   34898211  2.93%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/storage/mysql.balanceUpsertStatement
+  30147549  2.53% 69.19%   30147549  2.53%  github.com/segmentio/kafka-go.readNewBytes
+  26182029  2.20% 71.39%   26182029  2.20%  internal/strconv.FormatInt
+  24066938  2.02% 73.41%   32397432  2.72%  context.WithDeadlineCause
+  20513476  1.72% 75.13%  112874064  9.48%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka.(*Publisher).Publish
+  20316468  1.71% 76.84%   20316468  1.71%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint.FormatInt64
+  16548091  1.39% 78.23%   35886460  3.01%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/clearing.tradeSettlementReferenceForTrade
+  14325821  1.20% 79.43%   14325821  1.20%  time.newTimer

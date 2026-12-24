@@ -10,7 +10,6 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/account"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
-	"github.com/labstack/echo/v4"
 )
 
 type createUserRequest struct {
@@ -39,7 +38,7 @@ type balanceResponse struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-func (ex *Exchange) handleCreateUser(c echo.Context) error {
+func (ex *Exchange) handleCreateUser(c Context) error {
 	var request createUserRequest
 	if err := c.Bind(&request); err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid request body"})
@@ -56,7 +55,7 @@ func (ex *Exchange) handleCreateUser(c echo.Context) error {
 	return c.JSON(http.StatusCreated, newUserResponse(u))
 }
 
-func (ex *Exchange) handleGetUser(c echo.Context) error {
+func (ex *Exchange) handleGetUser(c Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
@@ -72,7 +71,7 @@ func (ex *Exchange) handleGetUser(c echo.Context) error {
 	return c.JSON(http.StatusOK, newUserResponse(u))
 }
 
-func (ex *Exchange) handleGetUserAccounts(c echo.Context) error {
+func (ex *Exchange) handleGetUserAccounts(c Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})
@@ -99,7 +98,7 @@ func (ex *Exchange) handleGetUserAccounts(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
-func (ex *Exchange) handleDeposit(c echo.Context) error {
+func (ex *Exchange) handleDeposit(c Context) error {
 	userID, err := parsePositiveID(c.Param("userID"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid user id"})

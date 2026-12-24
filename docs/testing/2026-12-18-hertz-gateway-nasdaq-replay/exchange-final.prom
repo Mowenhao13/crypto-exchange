@@ -1,0 +1,973 @@
+# HELP crypto_exchange_account_batch_duration_seconds_total Cumulative account batch transaction duration.
+# TYPE crypto_exchange_account_batch_duration_seconds_total counter
+crypto_exchange_account_batch_duration_seconds_total 0
+# HELP crypto_exchange_account_batch_max_duration_seconds Maximum observed account batch transaction duration.
+# TYPE crypto_exchange_account_batch_max_duration_seconds gauge
+crypto_exchange_account_batch_max_duration_seconds 0
+# HELP crypto_exchange_account_batch_max_records Maximum command count observed in one account batch.
+# TYPE crypto_exchange_account_batch_max_records gauge
+crypto_exchange_account_batch_max_records 0
+# HELP crypto_exchange_account_batches_total Committed account batch transactions.
+# TYPE crypto_exchange_account_batches_total counter
+crypto_exchange_account_batches_total 0
+# HELP crypto_exchange_account_commands_total Account commands committed by the single writer.
+# TYPE crypto_exchange_account_commands_total counter
+crypto_exchange_account_commands_total 0
+# HELP crypto_exchange_account_domain_errors_total Deterministic account business rejections.
+# TYPE crypto_exchange_account_domain_errors_total counter
+crypto_exchange_account_domain_errors_total 0
+# HELP crypto_exchange_account_durable_index Deprecated alias of the unified account command index.
+# TYPE crypto_exchange_account_durable_index gauge
+crypto_exchange_account_durable_index 3.26975826e+08
+# HELP crypto_exchange_account_failed_batches_total Account batch transactions aborted by infrastructure errors.
+# TYPE crypto_exchange_account_failed_batches_total counter
+crypto_exchange_account_failed_batches_total 0
+# HELP crypto_exchange_account_projection_errors_total Account projection apply failures.
+# TYPE crypto_exchange_account_projection_errors_total counter
+crypto_exchange_account_projection_errors_total 0
+# HELP crypto_exchange_account_projection_index Latest unified command index applied to compact balance projection.
+# TYPE crypto_exchange_account_projection_index gauge
+crypto_exchange_account_projection_index 3.26975826e+08
+# HELP crypto_exchange_account_projection_lag Unified command indexes not yet reflected in compact balance projection.
+# TYPE crypto_exchange_account_projection_lag gauge
+crypto_exchange_account_projection_lag 0
+# HELP crypto_exchange_account_projection_lag_seconds Age of the oldest unified command not yet reflected in compact balance projection.
+# TYPE crypto_exchange_account_projection_lag_seconds gauge
+crypto_exchange_account_projection_lag_seconds 0
+# HELP crypto_exchange_account_queue_capacity Configured account single-writer queue capacity.
+# TYPE crypto_exchange_account_queue_capacity gauge
+crypto_exchange_account_queue_capacity 0
+# HELP crypto_exchange_account_queue_depth Account commands waiting in the single-writer queue.
+# TYPE crypto_exchange_account_queue_depth gauge
+crypto_exchange_account_queue_depth 0
+# HELP crypto_exchange_account_snapshot_index Latest unified command index captured by an account snapshot.
+# TYPE crypto_exchange_account_snapshot_index gauge
+crypto_exchange_account_snapshot_index 0
+# HELP crypto_exchange_account_unified_command_index Latest command-WAL index applied by the unified account state machine.
+# TYPE crypto_exchange_account_unified_command_index gauge
+crypto_exchange_account_unified_command_index 3.26975826e+08
+# HELP crypto_exchange_batch_pool_capacity Configured maximum adaptive batch preflight workers.
+# TYPE crypto_exchange_batch_pool_capacity gauge
+crypto_exchange_batch_pool_capacity 4096
+# HELP crypto_exchange_batch_pool_idle_workers Idle adaptive batch preflight workers.
+# TYPE crypto_exchange_batch_pool_idle_workers gauge
+crypto_exchange_batch_pool_idle_workers 2
+# HELP crypto_exchange_batch_pool_pending Accepted batch preflight tasks not yet completed.
+# TYPE crypto_exchange_batch_pool_pending gauge
+crypto_exchange_batch_pool_pending 0
+# HELP crypto_exchange_batch_pool_queued Batch preflight tasks waiting for a worker.
+# TYPE crypto_exchange_batch_pool_queued gauge
+crypto_exchange_batch_pool_queued 0
+# HELP crypto_exchange_batch_pool_workers Currently active adaptive batch preflight workers.
+# TYPE crypto_exchange_batch_pool_workers gauge
+crypto_exchange_batch_pool_workers 2
+# HELP crypto_exchange_kafka_dispatcher_cursor_lag Trades waiting behind shard Kafka dispatch cursors.
+# TYPE crypto_exchange_kafka_dispatcher_cursor_lag gauge
+crypto_exchange_kafka_dispatcher_cursor_lag 0
+# HELP crypto_exchange_kafka_dispatcher_published_trades_total Trades acknowledged by Kafka dispatch.
+# TYPE crypto_exchange_kafka_dispatcher_published_trades_total counter
+crypto_exchange_kafka_dispatcher_published_trades_total 6.806908e+06
+# HELP crypto_exchange_kafka_dispatcher_retries_total Kafka dispatch retries.
+# TYPE crypto_exchange_kafka_dispatcher_retries_total counter
+crypto_exchange_kafka_dispatcher_retries_total 0
+# HELP crypto_exchange_market_active Markets with at least one resting order.
+# TYPE crypto_exchange_market_active gauge
+crypto_exchange_market_active 2110
+# HELP crypto_exchange_market_active_orders Resting orders in a market.
+# TYPE crypto_exchange_market_active_orders gauge
+crypto_exchange_market_active_orders{market="AAPL-USDT"} 10
+crypto_exchange_market_active_orders{market="ABL-USDT"} 11
+crypto_exchange_market_active_orders{market="ABVE-USDT"} 12
+crypto_exchange_market_active_orders{market="ACHR-USDT"} 23
+crypto_exchange_market_active_orders{market="ACP-USDT"} 17
+crypto_exchange_market_active_orders{market="ADT-USDT"} 18
+crypto_exchange_market_active_orders{market="ALIT-USDT"} 16
+crypto_exchange_market_active_orders{market="ALTS-USDT"} 12
+crypto_exchange_market_active_orders{market="AMKR-USDT"} 18
+crypto_exchange_market_active_orders{market="AMPY-USDT"} 16
+crypto_exchange_market_active_orders{market="AMX-USDT"} 11
+crypto_exchange_market_active_orders{market="AMZN-USDT"} 22
+crypto_exchange_market_active_orders{market="APA-USDT"} 11
+crypto_exchange_market_active_orders{market="APH-USDT"} 15
+crypto_exchange_market_active_orders{market="APP-USDT"} 10
+crypto_exchange_market_active_orders{market="AR-USDT"} 21
+crypto_exchange_market_active_orders{market="ARCO-USDT"} 17
+crypto_exchange_market_active_orders{market="ARRY-USDT"} 14
+crypto_exchange_market_active_orders{market="ASPI-USDT"} 17
+crypto_exchange_market_active_orders{market="ASST-USDT"} 11
+crypto_exchange_market_active_orders{market="ASTS-USDT"} 14
+crypto_exchange_market_active_orders{market="AVGO-USDT"} 12
+crypto_exchange_market_active_orders{market="AVTR-USDT"} 25
+crypto_exchange_market_active_orders{market="AZN-USDT"} 14
+crypto_exchange_market_active_orders{market="B-USDT"} 14
+crypto_exchange_market_active_orders{market="BAC-USDT"} 20
+crypto_exchange_market_active_orders{market="BBAI-USDT"} 33
+crypto_exchange_market_active_orders{market="BEKE-USDT"} 19
+crypto_exchange_market_active_orders{market="BHP-USDT"} 13
+crypto_exchange_market_active_orders{market="BKR-USDT"} 14
+crypto_exchange_market_active_orders{market="BMEA-USDT"} 11
+crypto_exchange_market_active_orders{market="BMNR-USDT"} 33
+crypto_exchange_market_active_orders{market="BP-USDT"} 14
+crypto_exchange_market_active_orders{market="BTCS-USDT"} 14
+crypto_exchange_market_active_orders{market="BTI-USDT"} 13
+crypto_exchange_market_active_orders{market="BWA-USDT"} 45
+crypto_exchange_market_active_orders{market="CART-USDT"} 12
+crypto_exchange_market_active_orders{market="CC-USDT"} 10
+crypto_exchange_market_active_orders{market="CCC-USDT"} 13
+crypto_exchange_market_active_orders{market="CCL-USDT"} 13
+crypto_exchange_market_active_orders{market="CDE-USDT"} 42
+crypto_exchange_market_active_orders{market="CFLT-USDT"} 10
+crypto_exchange_market_active_orders{market="CHWY-USDT"} 12
+crypto_exchange_market_active_orders{market="CIFR-USDT"} 35
+crypto_exchange_market_active_orders{market="CLF-USDT"} 22
+crypto_exchange_market_active_orders{market="CLSK-USDT"} 46
+crypto_exchange_market_active_orders{market="CMCSA-USDT"} 23
+crypto_exchange_market_active_orders{market="CMG-USDT"} 28
+crypto_exchange_market_active_orders{market="CNH-USDT"} 23
+crypto_exchange_market_active_orders{market="CODI-USDT"} 13
+crypto_exchange_market_active_orders{market="COHR-USDT"} 19
+crypto_exchange_market_active_orders{market="COIN-USDT"} 16
+crypto_exchange_market_active_orders{market="COLB-USDT"} 13
+crypto_exchange_market_active_orders{market="COMM-USDT"} 11
+crypto_exchange_market_active_orders{market="CPB-USDT"} 18
+crypto_exchange_market_active_orders{market="CPNG-USDT"} 26
+crypto_exchange_market_active_orders{market="CRDO-USDT"} 14
+crypto_exchange_market_active_orders{market="CRMD-USDT"} 12
+crypto_exchange_market_active_orders{market="CSCO-USDT"} 37
+crypto_exchange_market_active_orders{market="CSX-USDT"} 11
+crypto_exchange_market_active_orders{market="CTSH-USDT"} 14
+crypto_exchange_market_active_orders{market="CZR-USDT"} 19
+crypto_exchange_market_active_orders{market="DBX-USDT"} 14
+crypto_exchange_market_active_orders{market="DIS-USDT"} 11
+crypto_exchange_market_active_orders{market="DKNG-USDT"} 30
+crypto_exchange_market_active_orders{market="DOW-USDT"} 22
+crypto_exchange_market_active_orders{market="DVLT-USDT"} 12
+crypto_exchange_market_active_orders{market="DVN-USDT"} 11
+crypto_exchange_market_active_orders{market="DXCM-USDT"} 12
+crypto_exchange_market_active_orders{market="ELME-USDT"} 11
+crypto_exchange_market_active_orders{market="ENVX-USDT"} 22
+crypto_exchange_market_active_orders{market="EOSE-USDT"} 35
+crypto_exchange_market_active_orders{market="EQT-USDT"} 15
+crypto_exchange_market_active_orders{market="ESPR-USDT"} 46
+crypto_exchange_market_active_orders{market="EVH-USDT"} 12
+crypto_exchange_market_active_orders{market="EWG-USDT"} 15
+crypto_exchange_market_active_orders{market="EXC-USDT"} 26
+crypto_exchange_market_active_orders{market="EXEL-USDT"} 16
+crypto_exchange_market_active_orders{market="FAST-USDT"} 13
+crypto_exchange_market_active_orders{market="FCX-USDT"} 22
+crypto_exchange_market_active_orders{market="FENI-USDT"} 14
+crypto_exchange_market_active_orders{market="FLEX-USDT"} 13
+crypto_exchange_market_active_orders{market="FLYW-USDT"} 12
+crypto_exchange_market_active_orders{market="FMC-USDT"} 30
+crypto_exchange_market_active_orders{market="FRO-USDT"} 29
+crypto_exchange_market_active_orders{market="FRSH-USDT"} 14
+crypto_exchange_market_active_orders{market="FSCO-USDT"} 19
+crypto_exchange_market_active_orders{market="FUFU-USDT"} 16
+crypto_exchange_market_active_orders{market="GAP-USDT"} 19
+crypto_exchange_market_active_orders{market="GENI-USDT"} 11
+crypto_exchange_market_active_orders{market="GLD-USDT"} 15
+crypto_exchange_market_active_orders{market="GLPI-USDT"} 11
+crypto_exchange_market_active_orders{market="GME-USDT"} 11
+crypto_exchange_market_active_orders{market="GOTU-USDT"} 11
+crypto_exchange_market_active_orders{market="GROY-USDT"} 13
+crypto_exchange_market_active_orders{market="GSK-USDT"} 10
+crypto_exchange_market_active_orders{market="GSM-USDT"} 12
+crypto_exchange_market_active_orders{market="GTM-USDT"} 22
+crypto_exchange_market_active_orders{market="HBI-USDT"} 20
+crypto_exchange_market_active_orders{market="HIMX-USDT"} 11
+crypto_exchange_market_active_orders{market="HMY-USDT"} 12
+crypto_exchange_market_active_orders{market="HPE-USDT"} 20
+crypto_exchange_market_active_orders{market="HPQ-USDT"} 30
+crypto_exchange_market_active_orders{market="HUN-USDT"} 19
+crypto_exchange_market_active_orders{market="IBRX-USDT"} 11
+crypto_exchange_market_active_orders{market="ICLN-USDT"} 18
+crypto_exchange_market_active_orders{market="IHRT-USDT"} 11
+crypto_exchange_market_active_orders{market="INTC-USDT"} 161
+crypto_exchange_market_active_orders{market="ITUB-USDT"} 12
+crypto_exchange_market_active_orders{market="JNJ-USDT"} 13
+crypto_exchange_market_active_orders{market="KDP-USDT"} 26
+crypto_exchange_market_active_orders{market="KGC-USDT"} 12
+crypto_exchange_market_active_orders{market="KHC-USDT"} 41
+crypto_exchange_market_active_orders{market="KMI-USDT"} 18
+crypto_exchange_market_active_orders{market="KO-USDT"} 20
+crypto_exchange_market_active_orders{market="KTTA-USDT"} 20
+crypto_exchange_market_active_orders{market="KVUE-USDT"} 36
+crypto_exchange_market_active_orders{market="LAC-USDT"} 19
+crypto_exchange_market_active_orders{market="LCID-USDT"} 12
+crypto_exchange_market_active_orders{market="LITE-USDT"} 12
+crypto_exchange_market_active_orders{market="LQD-USDT"} 12
+crypto_exchange_market_active_orders{market="LU-USDT"} 24
+crypto_exchange_market_active_orders{market="LUNG-USDT"} 15
+crypto_exchange_market_active_orders{market="LUV-USDT"} 19
+crypto_exchange_market_active_orders{market="LYB-USDT"} 11
+crypto_exchange_market_active_orders{market="LYFT-USDT"} 88
+crypto_exchange_market_active_orders{market="MBB-USDT"} 16
+crypto_exchange_market_active_orders{market="MBC-USDT"} 11
+crypto_exchange_market_active_orders{market="MBLY-USDT"} 17
+crypto_exchange_market_active_orders{market="MCHP-USDT"} 11
+crypto_exchange_market_active_orders{market="MCW-USDT"} 12
+crypto_exchange_market_active_orders{market="MGM-USDT"} 12
+crypto_exchange_market_active_orders{market="MIR-USDT"} 11
+crypto_exchange_market_active_orders{market="MRNA-USDT"} 19
+crypto_exchange_market_active_orders{market="MRVL-USDT"} 26
+crypto_exchange_market_active_orders{market="MSTZ-USDT"} 14
+crypto_exchange_market_active_orders{market="MTCH-USDT"} 20
+crypto_exchange_market_active_orders{market="MTG-USDT"} 13
+crypto_exchange_market_active_orders{market="MVST-USDT"} 13
+crypto_exchange_market_active_orders{market="NCLH-USDT"} 14
+crypto_exchange_market_active_orders{market="NEXN-USDT"} 38
+crypto_exchange_market_active_orders{market="NEXT-USDT"} 16
+crypto_exchange_market_active_orders{market="NFLX-USDT"} 29
+crypto_exchange_market_active_orders{market="NKE-USDT"} 11
+crypto_exchange_market_active_orders{market="NOMD-USDT"} 11
+crypto_exchange_market_active_orders{market="NTLA-USDT"} 17
+crypto_exchange_market_active_orders{market="NVDA-USDT"} 19
+crypto_exchange_market_active_orders{market="NVO-USDT"} 30
+crypto_exchange_market_active_orders{market="NVTS-USDT"} 17
+crypto_exchange_market_active_orders{market="NWSA-USDT"} 23
+crypto_exchange_market_active_orders{market="OLN-USDT"} 12
+crypto_exchange_market_active_orders{market="OPEN-USDT"} 21
+crypto_exchange_market_active_orders{market="OSCR-USDT"} 20
+crypto_exchange_market_active_orders{market="OVID-USDT"} 12
+crypto_exchange_market_active_orders{market="OXY-USDT"} 11
+crypto_exchange_market_active_orders{market="PAAS-USDT"} 10
+crypto_exchange_market_active_orders{market="PAGP-USDT"} 14
+crypto_exchange_market_active_orders{market="PAGS-USDT"} 12
+crypto_exchange_market_active_orders{market="PD-USDT"} 19
+crypto_exchange_market_active_orders{market="PFE-USDT"} 32
+crypto_exchange_market_active_orders{market="PLTR-USDT"} 21
+crypto_exchange_market_active_orders{market="PMT-USDT"} 14
+crypto_exchange_market_active_orders{market="PPL-USDT"} 18
+crypto_exchange_market_active_orders{market="PR-USDT"} 19
+crypto_exchange_market_active_orders{market="PRGO-USDT"} 11
+crypto_exchange_market_active_orders{market="PRMB-USDT"} 13
+crypto_exchange_market_active_orders{market="PSKY-USDT"} 43
+crypto_exchange_market_active_orders{market="PTON-USDT"} 26
+crypto_exchange_market_active_orders{market="PWR-USDT"} 11
+crypto_exchange_market_active_orders{market="PYPL-USDT"} 13
+crypto_exchange_market_active_orders{market="QQQ-USDT"} 20
+crypto_exchange_market_active_orders{market="QSI-USDT"} 12
+crypto_exchange_market_active_orders{market="QXO-USDT"} 14
+crypto_exchange_market_active_orders{market="RCEL-USDT"} 11
+crypto_exchange_market_active_orders{market="RCKT-USDT"} 21
+crypto_exchange_market_active_orders{market="REXR-USDT"} 29
+crypto_exchange_market_active_orders{market="RIOT-USDT"} 71
+crypto_exchange_market_active_orders{market="RIVN-USDT"} 40
+crypto_exchange_market_active_orders{market="RKLB-USDT"} 16
+crypto_exchange_market_active_orders{market="S-USDT"} 17
+crypto_exchange_market_active_orders{market="SANA-USDT"} 15
+crypto_exchange_market_active_orders{market="SAVA-USDT"} 11
+crypto_exchange_market_active_orders{market="SBET-USDT"} 22
+crypto_exchange_market_active_orders{market="SBRA-USDT"} 21
+crypto_exchange_market_active_orders{market="SBSW-USDT"} 18
+crypto_exchange_market_active_orders{market="SCS-USDT"} 15
+crypto_exchange_market_active_orders{market="SHO-USDT"} 20
+crypto_exchange_market_active_orders{market="SILJ-USDT"} 19
+crypto_exchange_market_active_orders{market="SKYE-USDT"} 44
+crypto_exchange_market_active_orders{market="SLB-USDT"} 14
+crypto_exchange_market_active_orders{market="SLNH-USDT"} 11
+crypto_exchange_market_active_orders{market="SLV-USDT"} 13
+crypto_exchange_market_active_orders{market="SMCI-USDT"} 44
+crypto_exchange_market_active_orders{market="SMR-USDT"} 48
+crypto_exchange_market_active_orders{market="SNAP-USDT"} 12
+crypto_exchange_market_active_orders{market="SNDK-USDT"} 14
+crypto_exchange_market_active_orders{market="SNPS-USDT"} 20
+crypto_exchange_market_active_orders{market="SO-USDT"} 15
+crypto_exchange_market_active_orders{market="SOFI-USDT"} 31
+crypto_exchange_market_active_orders{market="SOXL-USDT"} 30
+crypto_exchange_market_active_orders{market="STM-USDT"} 28
+crypto_exchange_market_active_orders{market="STNE-USDT"} 17
+crypto_exchange_market_active_orders{market="SUIG-USDT"} 12
+crypto_exchange_market_active_orders{market="SVRA-USDT"} 18
+crypto_exchange_market_active_orders{market="T-USDT"} 23
+crypto_exchange_market_active_orders{market="TDOC-USDT"} 12
+crypto_exchange_market_active_orders{market="TDUP-USDT"} 14
+crypto_exchange_market_active_orders{market="TEVA-USDT"} 28
+crypto_exchange_market_active_orders{market="TFC-USDT"} 21
+crypto_exchange_market_active_orders{market="TLK-USDT"} 15
+crypto_exchange_market_active_orders{market="TLRY-USDT"} 12
+crypto_exchange_market_active_orders{market="TLS-USDT"} 11
+crypto_exchange_market_active_orders{market="TLT-USDT"} 15
+crypto_exchange_market_active_orders{market="TMC-USDT"} 15
+crypto_exchange_market_active_orders{market="TMCI-USDT"} 11
+crypto_exchange_market_active_orders{market="TME-USDT"} 12
+crypto_exchange_market_active_orders{market="TMF-USDT"} 15
+crypto_exchange_market_active_orders{market="TQQQ-USDT"} 45
+crypto_exchange_market_active_orders{market="TSLL-USDT"} 11
+crypto_exchange_market_active_orders{market="TTD-USDT"} 19
+crypto_exchange_market_active_orders{market="TV-USDT"} 13
+crypto_exchange_market_active_orders{market="TXNM-USDT"} 14
+crypto_exchange_market_active_orders{market="UBER-USDT"} 11
+crypto_exchange_market_active_orders{market="UEC-USDT"} 20
+crypto_exchange_market_active_orders{market="UGI-USDT"} 21
+crypto_exchange_market_active_orders{market="UMC-USDT"} 13
+crypto_exchange_market_active_orders{market="USAR-USDT"} 12
+crypto_exchange_market_active_orders{market="USB-USDT"} 11
+crypto_exchange_market_active_orders{market="UUUU-USDT"} 13
+crypto_exchange_market_active_orders{market="UWMC-USDT"} 12
+crypto_exchange_market_active_orders{market="VCLT-USDT"} 26
+crypto_exchange_market_active_orders{market="VFF-USDT"} 14
+crypto_exchange_market_active_orders{market="VIXY-USDT"} 12
+crypto_exchange_market_active_orders{market="VRT-USDT"} 11
+crypto_exchange_market_active_orders{market="VTRS-USDT"} 17
+crypto_exchange_market_active_orders{market="VUZI-USDT"} 16
+crypto_exchange_market_active_orders{market="VZ-USDT"} 40
+crypto_exchange_market_active_orders{market="WAY-USDT"} 12
+crypto_exchange_market_active_orders{market="WBD-USDT"} 11
+crypto_exchange_market_active_orders{market="WEN-USDT"} 27
+crypto_exchange_market_active_orders{market="WFC-USDT"} 10
+crypto_exchange_market_active_orders{market="WMT-USDT"} 38
+crypto_exchange_market_active_orders{market="WRD-USDT"} 11
+crypto_exchange_market_active_orders{market="WT-USDT"} 13
+crypto_exchange_market_active_orders{market="WULF-USDT"} 53
+crypto_exchange_market_active_orders{market="WY-USDT"} 11
+crypto_exchange_market_active_orders{market="XEL-USDT"} 12
+crypto_exchange_market_active_orders{market="XP-USDT"} 12
+crypto_exchange_market_active_orders{market="XPEV-USDT"} 21
+crypto_exchange_market_active_orders{market="XRAY-USDT"} 16
+crypto_exchange_market_active_orders{market="XRX-USDT"} 25
+crypto_exchange_market_active_orders{market="XYZ-USDT"} 11
+crypto_exchange_market_active_orders{market="YMM-USDT"} 11
+crypto_exchange_market_active_orders{market="YUMC-USDT"} 12
+crypto_exchange_market_active_orders{market="ZIM-USDT"} 14
+crypto_exchange_market_active_orders{market="ZYME-USDT"} 21
+# HELP crypto_exchange_market_configured Configured instrument markets.
+# TYPE crypto_exchange_market_configured gauge
+crypto_exchange_market_configured 12056
+# HELP crypto_exchange_market_depth_ask_levels Resting ask price levels in a market.
+# TYPE crypto_exchange_market_depth_ask_levels gauge
+crypto_exchange_market_depth_ask_levels{market="AAPL-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="ABL-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="ABVE-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="ACHR-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="ACP-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="ADT-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="ALIT-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="ALTS-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="AMKR-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="AMPY-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="AMX-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="AMZN-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="APA-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="APH-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="APP-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="AR-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="ARCO-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="ARRY-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="ASPI-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="ASST-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="ASTS-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="AVGO-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="AVTR-USDT"} 8
+crypto_exchange_market_depth_ask_levels{market="AZN-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="B-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="BAC-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="BBAI-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="BEKE-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="BHP-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="BKR-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="BMEA-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="BMNR-USDT"} 15
+crypto_exchange_market_depth_ask_levels{market="BP-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="BTCS-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="BTI-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="BWA-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="CART-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="CC-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="CCC-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="CCL-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="CDE-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="CFLT-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="CHWY-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="CIFR-USDT"} 12
+crypto_exchange_market_depth_ask_levels{market="CLF-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="CLSK-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="CMCSA-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="CMG-USDT"} 8
+crypto_exchange_market_depth_ask_levels{market="CNH-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="CODI-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="COHR-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="COIN-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="COLB-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="COMM-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="CPB-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="CPNG-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="CRDO-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="CRMD-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="CSCO-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="CSX-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="CTSH-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="CZR-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="DBX-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="DIS-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="DKNG-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="DOW-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="DVLT-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="DVN-USDT"} 8
+crypto_exchange_market_depth_ask_levels{market="DXCM-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="ELME-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="ENVX-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="EOSE-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="EQT-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="ESPR-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="EVH-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="EWG-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="EXC-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="EXEL-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="FAST-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="FCX-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="FENI-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="FLEX-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="FLYW-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="FMC-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="FRO-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="FRSH-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="FSCO-USDT"} 7
+crypto_exchange_market_depth_ask_levels{market="FUFU-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="GAP-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="GENI-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="GLD-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="GLPI-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="GME-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="GOTU-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="GROY-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="GSK-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="GSM-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="GTM-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="HBI-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="HIMX-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="HMY-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="HPE-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="HPQ-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="HUN-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="IBRX-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="ICLN-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="IHRT-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="INTC-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="ITUB-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="JNJ-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="KDP-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="KGC-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="KHC-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="KMI-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="KO-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="KTTA-USDT"} 10
+crypto_exchange_market_depth_ask_levels{market="KVUE-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="LAC-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="LCID-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="LITE-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="LQD-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="LU-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="LUNG-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="LUV-USDT"} 8
+crypto_exchange_market_depth_ask_levels{market="LYB-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="LYFT-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="MBB-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="MBC-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="MBLY-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="MCHP-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="MCW-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="MGM-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="MIR-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="MRNA-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="MRVL-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="MSTZ-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="MTCH-USDT"} 7
+crypto_exchange_market_depth_ask_levels{market="MTG-USDT"} 7
+crypto_exchange_market_depth_ask_levels{market="MVST-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="NCLH-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="NEXN-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="NEXT-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="NFLX-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="NKE-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="NOMD-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="NTLA-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="NVDA-USDT"} 11
+crypto_exchange_market_depth_ask_levels{market="NVO-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="NVTS-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="NWSA-USDT"} 9
+crypto_exchange_market_depth_ask_levels{market="OLN-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="OPEN-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="OSCR-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="OVID-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="OXY-USDT"} 7
+crypto_exchange_market_depth_ask_levels{market="PAAS-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="PAGP-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="PAGS-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="PD-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="PFE-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="PLTR-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="PMT-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="PPL-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="PR-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="PRGO-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="PRMB-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="PSKY-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="PTON-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="PWR-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="PYPL-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="QQQ-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="QSI-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="QXO-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="RCEL-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="RCKT-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="REXR-USDT"} 7
+crypto_exchange_market_depth_ask_levels{market="RIOT-USDT"} 11
+crypto_exchange_market_depth_ask_levels{market="RIVN-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="RKLB-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="S-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="SANA-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SAVA-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="SBET-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="SBRA-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="SBSW-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SCS-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="SHO-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="SILJ-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SKYE-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SLB-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="SLNH-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="SLV-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SMCI-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SMR-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="SNAP-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SNDK-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SNPS-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SO-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SOFI-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="SOXL-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="STM-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="STNE-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="SUIG-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="SVRA-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="T-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TDOC-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TDUP-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="TEVA-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="TFC-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="TLK-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="TLRY-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TLS-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TLT-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="TMC-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TMCI-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="TME-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="TMF-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="TQQQ-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TSLL-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TTD-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="TV-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="TXNM-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="UBER-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="UEC-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="UGI-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="UMC-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="USAR-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="USB-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="UUUU-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="UWMC-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="VCLT-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="VFF-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="VIXY-USDT"} 8
+crypto_exchange_market_depth_ask_levels{market="VRT-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="VTRS-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="VUZI-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="VZ-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="WAY-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="WBD-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="WEN-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="WFC-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="WMT-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="WRD-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="WT-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="WULF-USDT"} 7
+crypto_exchange_market_depth_ask_levels{market="WY-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="XEL-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="XP-USDT"} 5
+crypto_exchange_market_depth_ask_levels{market="XPEV-USDT"} 1
+crypto_exchange_market_depth_ask_levels{market="XRAY-USDT"} 3
+crypto_exchange_market_depth_ask_levels{market="XRX-USDT"} 0
+crypto_exchange_market_depth_ask_levels{market="XYZ-USDT"} 6
+crypto_exchange_market_depth_ask_levels{market="YMM-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="YUMC-USDT"} 2
+crypto_exchange_market_depth_ask_levels{market="ZIM-USDT"} 4
+crypto_exchange_market_depth_ask_levels{market="ZYME-USDT"} 0
+# HELP crypto_exchange_market_depth_ask_levels_total Resting ask levels across all markets.
+# TYPE crypto_exchange_market_depth_ask_levels_total gauge
+crypto_exchange_market_depth_ask_levels_total 1729
+# HELP crypto_exchange_market_depth_bid_levels Resting bid price levels in a market.
+# TYPE crypto_exchange_market_depth_bid_levels gauge
+crypto_exchange_market_depth_bid_levels{market="AAPL-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="ABL-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="ABVE-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="ACHR-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="ACP-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="ADT-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="ALIT-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="ALTS-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="AMKR-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="AMPY-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="AMX-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="AMZN-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="APA-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="APH-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="APP-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="AR-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="ARCO-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="ARRY-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="ASPI-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="ASST-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="ASTS-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="AVGO-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="AVTR-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="AZN-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="B-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="BAC-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="BBAI-USDT"} 13
+crypto_exchange_market_depth_bid_levels{market="BEKE-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="BHP-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="BKR-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="BMEA-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="BMNR-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="BP-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="BTCS-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="BTI-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="BWA-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="CART-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="CC-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="CCC-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="CCL-USDT"} 7
+crypto_exchange_market_depth_bid_levels{market="CDE-USDT"} 12
+crypto_exchange_market_depth_bid_levels{market="CFLT-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="CHWY-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="CIFR-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="CLF-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="CLSK-USDT"} 16
+crypto_exchange_market_depth_bid_levels{market="CMCSA-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="CMG-USDT"} 9
+crypto_exchange_market_depth_bid_levels{market="CNH-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="CODI-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="COHR-USDT"} 15
+crypto_exchange_market_depth_bid_levels{market="COIN-USDT"} 11
+crypto_exchange_market_depth_bid_levels{market="COLB-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="COMM-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="CPB-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="CPNG-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="CRDO-USDT"} 9
+crypto_exchange_market_depth_bid_levels{market="CRMD-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="CSCO-USDT"} 13
+crypto_exchange_market_depth_bid_levels{market="CSX-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="CTSH-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="CZR-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="DBX-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="DIS-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="DKNG-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="DOW-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="DVLT-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="DVN-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="DXCM-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="ELME-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="ENVX-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="EOSE-USDT"} 14
+crypto_exchange_market_depth_bid_levels{market="EQT-USDT"} 9
+crypto_exchange_market_depth_bid_levels{market="ESPR-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="EVH-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="EWG-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="EXC-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="EXEL-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="FAST-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="FCX-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="FENI-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="FLEX-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="FLYW-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="FMC-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="FRO-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="FRSH-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="FSCO-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="FUFU-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="GAP-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="GENI-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="GLD-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="GLPI-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="GME-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="GOTU-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="GROY-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="GSK-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="GSM-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="GTM-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="HBI-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="HIMX-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="HMY-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="HPE-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="HPQ-USDT"} 11
+crypto_exchange_market_depth_bid_levels{market="HUN-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="IBRX-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="ICLN-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="IHRT-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="INTC-USDT"} 64
+crypto_exchange_market_depth_bid_levels{market="ITUB-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="JNJ-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="KDP-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="KGC-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="KHC-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="KMI-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="KO-USDT"} 7
+crypto_exchange_market_depth_bid_levels{market="KTTA-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="KVUE-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="LAC-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="LCID-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="LITE-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="LQD-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="LU-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="LUNG-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="LUV-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="LYB-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="LYFT-USDT"} 14
+crypto_exchange_market_depth_bid_levels{market="MBB-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="MBC-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="MBLY-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="MCHP-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="MCW-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="MGM-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="MIR-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="MRNA-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="MRVL-USDT"} 14
+crypto_exchange_market_depth_bid_levels{market="MSTZ-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="MTCH-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="MTG-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="MVST-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="NCLH-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="NEXN-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="NEXT-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="NFLX-USDT"} 15
+crypto_exchange_market_depth_bid_levels{market="NKE-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="NOMD-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="NTLA-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="NVDA-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="NVO-USDT"} 17
+crypto_exchange_market_depth_bid_levels{market="NVTS-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="NWSA-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="OLN-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="OPEN-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="OSCR-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="OVID-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="OXY-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="PAAS-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="PAGP-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="PAGS-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="PD-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="PFE-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="PLTR-USDT"} 13
+crypto_exchange_market_depth_bid_levels{market="PMT-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="PPL-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="PR-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="PRGO-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="PRMB-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="PSKY-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="PTON-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="PWR-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="PYPL-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="QQQ-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="QSI-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="QXO-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="RCEL-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="RCKT-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="REXR-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="RIOT-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="RIVN-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="RKLB-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="S-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="SANA-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="SAVA-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="SBET-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="SBRA-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="SBSW-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="SCS-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="SHO-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="SILJ-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="SKYE-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="SLB-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="SLNH-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="SLV-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="SMCI-USDT"} 15
+crypto_exchange_market_depth_bid_levels{market="SMR-USDT"} 16
+crypto_exchange_market_depth_bid_levels{market="SNAP-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="SNDK-USDT"} 9
+crypto_exchange_market_depth_bid_levels{market="SNPS-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="SO-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="SOFI-USDT"} 13
+crypto_exchange_market_depth_bid_levels{market="SOXL-USDT"} 16
+crypto_exchange_market_depth_bid_levels{market="STM-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="STNE-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="SUIG-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="SVRA-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="T-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="TDOC-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="TDUP-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="TEVA-USDT"} 10
+crypto_exchange_market_depth_bid_levels{market="TFC-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="TLK-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="TLRY-USDT"} 9
+crypto_exchange_market_depth_bid_levels{market="TLS-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="TLT-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="TMC-USDT"} 7
+crypto_exchange_market_depth_bid_levels{market="TMCI-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="TME-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="TMF-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="TQQQ-USDT"} 11
+crypto_exchange_market_depth_bid_levels{market="TSLL-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="TTD-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="TV-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="TXNM-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="UBER-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="UEC-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="UGI-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="UMC-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="USAR-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="USB-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="UUUU-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="UWMC-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="VCLT-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="VFF-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="VIXY-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="VRT-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="VTRS-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="VUZI-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="VZ-USDT"} 8
+crypto_exchange_market_depth_bid_levels{market="WAY-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="WBD-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="WEN-USDT"} 1
+crypto_exchange_market_depth_bid_levels{market="WFC-USDT"} 6
+crypto_exchange_market_depth_bid_levels{market="WMT-USDT"} 24
+crypto_exchange_market_depth_bid_levels{market="WRD-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="WT-USDT"} 3
+crypto_exchange_market_depth_bid_levels{market="WULF-USDT"} 14
+crypto_exchange_market_depth_bid_levels{market="WY-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="XEL-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="XP-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="XPEV-USDT"} 11
+crypto_exchange_market_depth_bid_levels{market="XRAY-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="XRX-USDT"} 5
+crypto_exchange_market_depth_bid_levels{market="XYZ-USDT"} 0
+crypto_exchange_market_depth_bid_levels{market="YMM-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="YUMC-USDT"} 2
+crypto_exchange_market_depth_bid_levels{market="ZIM-USDT"} 4
+crypto_exchange_market_depth_bid_levels{market="ZYME-USDT"} 3
+# HELP crypto_exchange_market_depth_bid_levels_total Resting bid levels across all markets.
+# TYPE crypto_exchange_market_depth_bid_levels_total gauge
+crypto_exchange_market_depth_bid_levels_total 3673
+# HELP crypto_exchange_market_orders_active_total Resting orders across all markets.
+# TYPE crypto_exchange_market_orders_active_total gauge
+crypto_exchange_market_orders_active_total 10866
+# HELP crypto_exchange_market_traded_quantity_total Base quantity executed by the matching core.
+# TYPE crypto_exchange_market_traded_quantity_total counter
+crypto_exchange_market_traded_quantity_total 4.66894241e+16
+# HELP crypto_exchange_market_trades_total Trades emitted by the matching core.
+# TYPE crypto_exchange_market_trades_total counter
+crypto_exchange_market_trades_total 6.806908e+06
+# HELP crypto_exchange_outbox_backlog_records Records not yet acknowledged through the default outbox cursors.
+# TYPE crypto_exchange_outbox_backlog_records gauge
+crypto_exchange_outbox_backlog_records 0
+# HELP crypto_exchange_persistence_shards Active full-persistence shards.
+# TYPE crypto_exchange_persistence_shards gauge
+crypto_exchange_persistence_shards 32
+# HELP crypto_exchange_progress_unix Unix timestamp of the most recent observed progress.
+# TYPE crypto_exchange_progress_unix gauge
+crypto_exchange_progress_unix 1.79757109e+09
+# HELP crypto_exchange_ready Whether the process considers itself ready for traffic.
+# TYPE crypto_exchange_ready gauge
+crypto_exchange_ready 1
+# HELP crypto_exchange_sequencer_accepted_total Commands accepted into sequencer admission.
+# TYPE crypto_exchange_sequencer_accepted_total counter
+crypto_exchange_sequencer_accepted_total 3.26975826e+08
+# HELP crypto_exchange_sequencer_in_flight Commands admitted but not yet completed.
+# TYPE crypto_exchange_sequencer_in_flight gauge
+crypto_exchange_sequencer_in_flight 0
+# HELP crypto_exchange_sequencer_ingress_queue_depth Commands waiting in the sequencer ingress ring.
+# TYPE crypto_exchange_sequencer_ingress_queue_depth gauge
+crypto_exchange_sequencer_ingress_queue_depth 0
+# HELP crypto_exchange_sequencer_ordering_queue_depth Ordered batches waiting for WAL durability.
+# TYPE crypto_exchange_sequencer_ordering_queue_depth gauge
+crypto_exchange_sequencer_ordering_queue_depth 0
+# HELP crypto_exchange_sequencer_rejected_in_flight_total Commands rejected by the in-flight admission limit.
+# TYPE crypto_exchange_sequencer_rejected_in_flight_total counter
+crypto_exchange_sequencer_rejected_in_flight_total 0
+# HELP crypto_exchange_sequencer_rejected_ingress_full_total Commands rejected by the bounded ingress ring.
+# TYPE crypto_exchange_sequencer_rejected_ingress_full_total counter
+crypto_exchange_sequencer_rejected_ingress_full_total 510
+# HELP crypto_exchange_sequencer_rejected_overload_total Commands rejected because sequencer capacity was exhausted.
+# TYPE crypto_exchange_sequencer_rejected_overload_total counter
+crypto_exchange_sequencer_rejected_overload_total 510
+# HELP crypto_exchange_sequencer_sequenced_total Commands assigned an authoritative sequence.
+# TYPE crypto_exchange_sequencer_sequenced_total counter
+crypto_exchange_sequencer_sequenced_total 3.26975826e+08
+# HELP crypto_exchange_snapshot_last_duration_seconds Duration of the latest sharded snapshot attempt.
+# TYPE crypto_exchange_snapshot_last_duration_seconds gauge
+crypto_exchange_snapshot_last_duration_seconds 0
+# HELP crypto_exchange_snapshot_wal_index Minimum WAL index captured by the latest sharded snapshot.
+# TYPE crypto_exchange_snapshot_wal_index gauge
+crypto_exchange_snapshot_wal_index 0
+# HELP crypto_exchange_wal_base_index Oldest WAL index retained after snapshot truncation.
+# TYPE crypto_exchange_wal_base_index gauge
+crypto_exchange_wal_base_index 0
+# HELP crypto_exchange_wal_batch_max_bytes Maximum observed encoded bytes in one WAL batch.
+# TYPE crypto_exchange_wal_batch_max_bytes gauge
+crypto_exchange_wal_batch_max_bytes 1.312294e+06
+# HELP crypto_exchange_wal_batch_max_records Maximum observed records in one WAL batch.
+# TYPE crypto_exchange_wal_batch_max_records gauge
+crypto_exchange_wal_batch_max_records 12413
+# HELP crypto_exchange_wal_batches_total Durable WAL batches.
+# TYPE crypto_exchange_wal_batches_total counter
+crypto_exchange_wal_batches_total 158678
+# HELP crypto_exchange_wal_durable_index Latest fdatasync-durable WAL index.
+# TYPE crypto_exchange_wal_durable_index gauge
+crypto_exchange_wal_durable_index 3.26975826e+08
+# HELP crypto_exchange_wal_last_index Latest WAL index observed on disk.
+# TYPE crypto_exchange_wal_last_index gauge
+crypto_exchange_wal_last_index 3.26975826e+08
+# HELP crypto_exchange_wal_records_total Durable WAL command records.
+# TYPE crypto_exchange_wal_records_total counter
+crypto_exchange_wal_records_total 3.26975826e+08
+# HELP go_config_gogc_percent Heap size target percentage configured by the user, otherwise 100.
+# TYPE go_config_gogc_percent gauge
+go_config_gogc_percent 200
+# HELP go_goroutine_count Count of live goroutines.
+# TYPE go_goroutine_count gauge
+go_goroutine_count 352
+# HELP go_memory_allocated_bytes_total Memory allocated to the heap by the application.
+# TYPE go_memory_allocated_bytes_total counter
+go_memory_allocated_bytes_total 7.957099023008e+12
+# HELP go_memory_allocations_total Count of allocations to the heap by the application.
+# TYPE go_memory_allocations_total counter
+go_memory_allocations_total 1.66002466376e+11
+# HELP go_memory_gc_goal_bytes Heap size target for the end of the GC cycle.
+# TYPE go_memory_gc_goal_bytes gauge
+go_memory_gc_goal_bytes 3.20715022e+09
+# HELP go_memory_limit_bytes Go runtime memory limit configured by the user, if a limit exists.
+# TYPE go_memory_limit_bytes gauge
+go_memory_limit_bytes 1.7179869184e+10
+# HELP go_memory_used_bytes Memory used by the Go runtime.
+# TYPE go_memory_used_bytes gauge
+go_memory_used_bytes{go_memory_type="other"} 3.76201004e+09
+go_memory_used_bytes{go_memory_type="stack"} 8.617984e+06
+# HELP go_processor_limit The number of OS threads that can execute user-level Go code simultaneously.
+# TYPE go_processor_limit gauge
+go_processor_limit 32
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 19912.057761
+# HELP process_open_fds Number of open file descriptors.
+# TYPE process_open_fds gauge
+process_open_fds 247
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 3.750903808e+09
+# HELP process_threads Number of OS threads in the process.
+# TYPE process_threads gauge
+process_threads 64
+# HELP process_virtual_memory_bytes Virtual memory size in bytes.
+# TYPE process_virtual_memory_bytes gauge
+process_virtual_memory_bytes 1.09877248e+10
+# HELP target_info Target metadata
+# TYPE target_info gauge
+target_info{deployment_environment_name="soak",process_command_args="[\"/tmp/crypto-exchange-hertz-perf/bin/crypto-exchange\"]",process_executable_name="crypto-exchange",process_executable_path="/tmp/crypto-exchange-hertz-perf/bin/crypto-exchange",process_owner="halllo",process_pid="2795847",process_runtime_description="go version go1.26.12 linux/amd64",process_runtime_name="go",process_runtime_version="go1.26.12",service_name="crypto-exchange",service_version="",telemetry_sdk_language="go",telemetry_sdk_name="opentelemetry",telemetry_sdk_version="1.48.0"} 1

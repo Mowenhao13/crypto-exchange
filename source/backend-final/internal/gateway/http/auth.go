@@ -7,7 +7,6 @@ import (
 
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/auth"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
-	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
 )
 
@@ -44,7 +43,7 @@ type createAPIKeyResponse struct {
 	Secret string         `json:"secret"`
 }
 
-func (ex *Exchange) handleLogin(c echo.Context) error {
+func (ex *Exchange) handleLogin(c Context) error {
 	var request loginRequest
 	if err := c.Bind(&request); err != nil {
 		return c.JSON(http.StatusBadRequest, APIError{Error: "invalid request body"})
@@ -67,7 +66,7 @@ func (ex *Exchange) handleLogin(c echo.Context) error {
 	})
 }
 
-func (ex *Exchange) handleCreateAPIKey(c echo.Context) error {
+func (ex *Exchange) handleCreateAPIKey(c Context) error {
 	principal, err := requestPrincipal(c)
 	if err != nil {
 		return err
@@ -96,7 +95,7 @@ func (ex *Exchange) handleCreateAPIKey(c echo.Context) error {
 	})
 }
 
-func (ex *Exchange) handleListAPIKeys(c echo.Context) error {
+func (ex *Exchange) handleListAPIKeys(c Context) error {
 	principal, err := requestPrincipal(c)
 	if err != nil {
 		return err
@@ -112,7 +111,7 @@ func (ex *Exchange) handleListAPIKeys(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
-func (ex *Exchange) handleRevokeAPIKey(c echo.Context) error {
+func (ex *Exchange) handleRevokeAPIKey(c Context) error {
 	principal, err := requestPrincipal(c)
 	if err != nil {
 		return err
@@ -127,20 +126,20 @@ func (ex *Exchange) handleRevokeAPIKey(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-func (ex *Exchange) authorized(permission auth.Permission, next echo.HandlerFunc) echo.HandlerFunc {
+func (ex *Exchange) authorized(permission auth.Permission, next HandlerFunc) HandlerFunc {
 	return ex.authorizedWithMethod("", permission, next)
 }
 
-func (ex *Exchange) sessionAuthorized(permission auth.Permission, next echo.HandlerFunc) echo.HandlerFunc {
+func (ex *Exchange) sessionAuthorized(permission auth.Permission, next HandlerFunc) HandlerFunc {
 	return ex.authorizedWithMethod(auth.AuthMethodSession, permission, next)
 }
 
 func (ex *Exchange) authorizedWithMethod(
 	requiredMethod string,
 	permission auth.Permission,
-	next echo.HandlerFunc,
-) echo.HandlerFunc {
-	return func(c echo.Context) error {
+	next HandlerFunc,
+) HandlerFunc {
+	return func(c Context) error {
 		principal, err := ex.authenticate(c)
 		if err != nil {
 			return writeAuthenticationError(c, err)
@@ -156,7 +155,7 @@ func (ex *Exchange) authorizedWithMethod(
 	}
 }
 
-func (ex *Exchange) authenticate(c echo.Context) (auth.Principal, error) {
+func (ex *Exchange) authenticate(c Context) (auth.Principal, error) {
 	if ex.authService == nil {
 		return auth.Principal{}, errors.New("auth service unavailable")
 	}
@@ -164,14 +163,14 @@ func (ex *Exchange) authenticate(c echo.Context) (auth.Principal, error) {
 		return ex.authService.AuthenticateAPIKey(c.Request().Context(), rawKey)
 	}
 
-	fields := strings.Fields(c.Request().Header.Get(echo.HeaderAuthorization))
+	fields := strings.Fields(c.Request().Header.Get("Authorization"))
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
 		return auth.Principal{}, auth.ErrInvalidCredential
 	}
 	return ex.authService.AuthenticateSession(c.Request().Context(), fields[1])
 }
 
-func requestPrincipal(c echo.Context) (auth.Principal, error) {
+func requestPrincipal(c Context) (auth.Principal, error) {
 	principal, ok := c.Get(principalContextKey).(auth.Principal)
 	if !ok || principal.UserID <= 0 {
 		return auth.Principal{}, auth.ErrInvalidCredential
@@ -179,13 +178,14 @@ func requestPrincipal(c echo.Context) (auth.Principal, error) {
 	return principal, nil
 }
 
-func requireAuthenticatedUser(c echo.Context, userID int64) error {
+func requireAuthenticatedUser(c Context, userID int64) error {
 	principal, err := requestPrincipal(c)
 	if err != nil {
 		return err
 	}
 	if principal.UserID != userID {
-		return c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
+		_ = c.JSON(http.StatusForbidden, APIError{Error: "user does not match authenticated identity"})
+		return errResponseWritten
 	}
 	return nil
 }
@@ -204,7 +204,7 @@ func newAPIKeyResponse(key auth.APIKey) apiKeyResponse {
 	}
 }
 
-func writeAuthenticationError(c echo.Context, err error) error {
+func writeAuthenticationError(c Context, err error) error {
 	switch {
 	case errors.Is(err, userservice.ErrUserFrozen):
 		return c.JSON(http.StatusForbidden, APIError{Error: "user account is frozen"})
@@ -216,7 +216,7 @@ func writeAuthenticationError(c echo.Context, err error) error {
 	}
 }
 
-func writeAPIKeyError(c echo.Context, err error) error {
+func writeAPIKeyError(c Context, err error) error {
 	switch {
 	case errors.Is(err, userservice.ErrUserFrozen):
 		return c.JSON(http.StatusForbidden, APIError{Error: "user account is frozen"})

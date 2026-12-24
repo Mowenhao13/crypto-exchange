@@ -1,0 +1,23 @@
+File: crypto-exchange
+Build ID: 13e574d86d315e1b752f9fc4d52b0e8541fe6c1c
+Type: alloc_objects
+Time: 2026-12-18 13:18:49 CST
+Showing nodes accounting for 163804757265, 98.66% of 166037499297 total
+Dropped 969 nodes (cum <= 830187496)
+Showing top 15 nodes out of 24
+      flat  flat%   sum%        cum   cum%
+46464422344 27.98% 27.98% 114509923815 68.97%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint.FormatInt64
+45356093278 27.32% 55.30% 45356093278 27.32%  internal/strconv.FormatInt
+45339709027 27.31% 82.61% 45339880142 27.31%  math/big.nat.itoa
+22705621329 13.67% 96.28% 22705621329 13.67%  math/big.NewInt (inline)
+1018865293  0.61% 96.90% 164752211856 99.23%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketAggregator).publishLocked
+ 985784122  0.59% 97.49% 76908634078 46.32%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.wireLevels
+ 983409110  0.59% 98.08%  983409110  0.59%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*priceBook).levels
+ 475804985  0.29% 98.37% 1459214095  0.88%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*marketState).snapshotLocked
+ 475047777  0.29% 98.66% 69961117971 42.14%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.wireCandles
+         0     0% 98.66% 164826219610 99.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.runMarketDataConsumer
+         0     0% 98.66% 164826219610 99.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/http.startPersistenceShard.func3
+         0     0% 98.66% 164826219610 99.27%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.(*Aggregator).Apply
+         0     0% 98.66% 161253676936 97.12%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.Snapshot.Wire
+         0     0% 98.66% 45331647979 27.30%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.formatInteger (inline)
+         0     0% 98.66% 70603816374 42.52%  github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata.formatPrice (inline)

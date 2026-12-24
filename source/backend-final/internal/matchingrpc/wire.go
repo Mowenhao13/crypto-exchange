@@ -54,6 +54,7 @@ type Request struct {
 	PriceTicks    int64       `json:"price_ticks,omitempty"`
 	QtyLots       int64       `json:"qty_lots,omitempty"`
 	SubmittedAt   time.Time   `json:"submitted_at"`
+	TraceParent   string      `json:"traceparent,omitempty"`
 }
 
 // FillEvent represents a matched execution returned from matching-core.
@@ -75,6 +76,7 @@ type Response struct {
 	OrderID       uint64      `json:"order_id,omitempty"`
 	Fills         []FillEvent `json:"fills,omitempty"`
 	Error         string      `json:"error,omitempty"`
+	LeaderHint    string      `json:"leader_hint,omitempty"`
 }
 
 func writeFrame(w io.Writer, v any) error {

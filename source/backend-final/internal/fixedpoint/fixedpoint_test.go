@@ -1,6 +1,32 @@
 package fixedpoint
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
+
+func TestFormatInt64EdgeCases(t *testing.T) {
+	tests := []struct {
+		value int64
+		scale uint8
+		want  string
+	}{
+		{value: 0, scale: 0, want: "0"},
+		{value: 0, scale: 8, want: "0.00000000"},
+		{value: 1, scale: 8, want: "0.00000001"},
+		{value: -1, scale: 8, want: "-0.00000001"},
+		{value: 100_000_000, scale: 8, want: "1.00000000"},
+		{value: -12_300, scale: 4, want: "-1.2300"},
+		{value: math.MaxInt64, scale: 8, want: "92233720368.54775807"},
+		{value: math.MinInt64, scale: 8, want: "-92233720368.54775808"},
+		{value: math.MinInt64, scale: 18, want: "-9.223372036854775808"},
+	}
+	for _, tc := range tests {
+		if got := FormatInt64(tc.value, tc.scale); got != tc.want {
+			t.Fatalf("FormatInt64(%d, %d) = %q, want %q", tc.value, tc.scale, got, tc.want)
+		}
+	}
+}
 
 func TestParseAndFormatInt64AreExact(t *testing.T) {
 	tests := []struct {

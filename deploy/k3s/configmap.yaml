@@ -13,6 +13,7 @@ data:
           "namespace": "crypto-exchange",
           "rpc_port": 41001,
           "repl_port": 42001,
+          "market_port": 43001,
           "replicas": 2,
           "pod_prefix": "matching-s0"
         },
@@ -22,6 +23,7 @@ data:
           "namespace": "crypto-exchange",
           "rpc_port": 41001,
           "repl_port": 42001,
+          "market_port": 43001,
           "replicas": 2,
           "pod_prefix": "matching-s1"
         }

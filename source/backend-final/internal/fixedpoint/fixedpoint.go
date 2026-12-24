@@ -93,21 +93,35 @@ func FormatInt64(value int64, scale uint8) string {
 	if scale > MaxScale {
 		scale = MaxScale
 	}
-	integer := big.NewInt(value)
-	negative := integer.Sign() < 0
+	negative := value < 0
+	var mag uint64
 	if negative {
-		integer.Abs(integer)
+		mag = uint64(-(value + 1)) + 1
+	} else {
+		mag = uint64(value)
 	}
-	digits := integer.String()
-	for len(digits) <= int(scale) {
-		digits = "0" + digits
-	}
-	split := len(digits) - int(scale)
-	formatted := digits[:split] + "." + digits[split:]
+	var numBuf [20]byte
+	digits := strconv.AppendUint(numBuf[:0], mag, 10)
+
+	s := int(scale)
+	var outBuf [48]byte
+	out := outBuf[:0]
 	if negative {
-		return "-" + formatted
+		out = append(out, '-')
 	}
-	return formatted
+	if len(digits) <= s {
+		out = append(out, '0', '.')
+		for i := 0; i < s-len(digits); i++ {
+			out = append(out, '0')
+		}
+		out = append(out, digits...)
+		return string(out)
+	}
+	split := len(digits) - s
+	out = append(out, digits[:split]...)
+	out = append(out, '.')
+	out = append(out, digits[split:]...)
+	return string(out)
 }
 
 // MulDivRound computes round(priceTicks*qtyLots*10^quoteScale /

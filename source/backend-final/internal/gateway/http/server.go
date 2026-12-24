@@ -23,6 +23,8 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/engine"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/fixedpoint"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/funding"
+	gatewaymw "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/middleware"
+	gatewayserver "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/gateway/server"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/marketdata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/messaging/kafka"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/observability"
@@ -30,12 +32,10 @@ import (
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/privatedata"
 	"github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/sequencer"
 	userservice "github.com/Mowenhao13/crypto-exchange/source/backend-final/internal/user"
+	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
-	"github.com/labstack/echo/v4"
-	"github.com/labstack/echo/v4/middleware"
 	"github.com/sirupsen/logrus"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const (
@@ -145,24 +145,8 @@ func StartServer(
 		}
 	}()
 
-	e := echo.New()
-	e.HTTPErrorHandler = httpErrorHandler
-	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-		AllowOrigins: []string{"http://localhost:3001", "http://127.0.0.1:3001"},
-		AllowMethods: []string{
-			http.MethodGet,
-			http.MethodPost,
-			http.MethodDelete,
-			http.MethodOptions,
-		},
-		AllowHeaders: []string{
-			echo.HeaderContentType,
-			echo.HeaderAuthorization,
-			"X-API-Key",
-			idempotencyHeader,
-		},
-	}))
-
+	e := gatewayserver.New(gatewayserver.Config{Addr: serverAddress(), WebSocket: true})
+	e.Use(gatewaymw.Tracing("crypto-exchange"))
 	client, err := ethclient.Dial("http://localhost:8545")
 	if err != nil {
 		log.Fatal(err)
@@ -192,25 +176,11 @@ func StartServer(
 	}
 
 	ex.registerRoutes(e)
-	e.GET("/livez", func(c echo.Context) error {
-		return c.String(http.StatusOK, "ok\n")
-	})
-	e.GET("/readyz", func(c echo.Context) error {
-		if err := ex.Ready(); err != nil {
-			return c.String(http.StatusServiceUnavailable, err.Error())
-		}
-		return c.String(http.StatusOK, "ready\n")
-	})
-
-	server := &http.Server{
-		Addr:              serverAddress(),
-		Handler:           otelhttp.NewHandler(e, "crypto-exchange.http"),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	gatewayserver.RegisterProbes(e, ex.Ready)
+	if err := gatewayserver.Serve(context.Background(), e); err != nil {
 		log.Fatalf("exchange HTTP server stopped: %v", err)
 	}
+
 }
 
 func (r *PlaceOrderRequest) UnmarshalJSON(data []byte) error {
@@ -305,41 +275,41 @@ func decimalJSONValue(raw json.RawMessage) (string, error) {
 	return number.String(), nil
 }
 
-func (ex *Exchange) registerRoutes(e *echo.Echo) {
-	e.POST("/auth/login", ex.handleLogin)
-	e.POST("/users", ex.handleCreateUser)
-	e.POST("/api-keys", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleCreateAPIKey))
-	e.GET("/api-keys", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleListAPIKeys))
-	e.DELETE("/api-keys/:keyID", ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleRevokeAPIKey))
+func (ex *Exchange) registerRoutes(e *server.Hertz) {
+	e.POST("/auth/login", HertzHandler(ex.handleLogin))
+	e.POST("/users", HertzHandler(ex.handleCreateUser))
+	e.POST("/api-keys", HertzHandler(ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleCreateAPIKey)))
+	e.GET("/api-keys", HertzHandler(ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleListAPIKeys)))
+	e.DELETE("/api-keys/:keyID", HertzHandler(ex.sessionAuthorized(auth.PermissionAPIKeyManage, ex.handleRevokeAPIKey)))
 
-	e.POST("/order", ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder))
-	e.GET("/users/:userID", ex.authorized(auth.PermissionAccountRead, ex.handleGetUser))
-	e.GET("/users/:userID/accounts", ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts))
+	e.POST("/order", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.handlePlaceOrder)))
+	e.GET("/users/:userID", HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleGetUser)))
+	e.GET("/users/:userID/accounts", HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleGetUserAccounts)))
 	e.POST(
 		"/users/:userID/accounts/:currency/deposit",
-		ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit),
+		HertzHandler(ex.authorized(auth.PermissionAccountDeposit, ex.handleDeposit)),
 	)
-	e.POST("/users/:userID/deposits", ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit))
+	e.POST("/users/:userID/deposits", HertzHandler(ex.authorized(auth.PermissionAccountDeposit, ex.handleInitiateDeposit)))
 	e.POST(
 		"/users/:userID/withdrawals",
-		ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal),
+		HertzHandler(ex.authorized(auth.PermissionAccountWithdraw, ex.handleInitiateWithdrawal)),
 	)
-	e.GET("/users/:userID/funding", ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests))
+	e.GET("/users/:userID/funding", HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleListFundingRequests)))
 	e.GET(
 		"/users/:userID/funding/:requestID",
-		ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest),
+		HertzHandler(ex.authorized(auth.PermissionAccountRead, ex.handleGetFundingRequest)),
 	)
 
-	e.GET("/trades/:market", ex.handleGetTrades)
-	e.GET("/order/:userID", ex.authorized(auth.PermissionOrderRead, ex.handleGetOrders))
-	e.GET("/book/:market", ex.handleGetBook)
-	e.GET("/book/:market/bid", ex.handleGetBestBid)
-	e.GET("/book/:market/ask", ex.handleGetBestAsk)
-	e.GET("/market/:market/snapshot", ex.handleMarketSnapshot)
-	e.GET("/ws/market/:market", ex.handleMarketWebSocket)
-	e.GET("/ws/private", ex.handlePrivateWebSocket)
+	e.GET("/trades/:market", HertzHandler(ex.handleGetTrades))
+	e.GET("/order/:userID", HertzHandler(ex.authorized(auth.PermissionOrderRead, ex.handleGetOrders)))
+	e.GET("/book/:market", HertzHandler(ex.handleGetBook))
+	e.GET("/book/:market/bid", HertzHandler(ex.handleGetBestBid))
+	e.GET("/book/:market/ask", HertzHandler(ex.handleGetBestAsk))
+	e.GET("/market/:market/snapshot", HertzHandler(ex.handleMarketSnapshot))
+	e.GET("/ws/market/:market", HertzWebSocketHandler(ex.handleMarketWebSocket, "market"))
+	e.GET("/ws/private", HertzWebSocketHandler(ex.handlePrivateWebSocket))
 
-	e.DELETE("/order/:id", ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder))
+	e.DELETE("/order/:id", HertzHandler(ex.authorized(auth.PermissionOrderWrite, ex.cancelOrder)))
 }
 
 func serverAddress() string {
@@ -382,21 +352,6 @@ func NewUser(privKey string, id int64) *User {
 	return &User{
 		ID:         id,
 		PrivateKey: pk,
-	}
-}
-
-func httpErrorHandler(err error, c echo.Context) {
-	logrus.WithError(err).Error("request failed")
-	if c.Response().Committed {
-		return
-	}
-
-	status := http.StatusInternalServerError
-	if httpError, ok := err.(*echo.HTTPError); ok {
-		status = httpError.Code
-	}
-	if jsonErr := c.JSON(status, APIError{Error: err.Error()}); jsonErr != nil {
-		logrus.WithError(jsonErr).Error("failed to write error response")
 	}
 }
 
@@ -587,7 +542,7 @@ func (ex *Exchange) registerUser(pk string, userId int64) {
 	}).Info("new exchange user")
 }
 
-func (ex *Exchange) handleGetTrades(c echo.Context) error {
+func (ex *Exchange) handleGetTrades(c Context) error {
 	market := Market(c.Param("market"))
 	ob, ok := ex.orderbooks[market]
 	if !ok {
@@ -603,7 +558,7 @@ func (ex *Exchange) handleGetTrades(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
-func (ex *Exchange) handleGetOrders(c echo.Context) error {
+func (ex *Exchange) handleGetOrders(c Context) error {
 	userIDStr := c.Param("userID")
 	userID, err := strconv.Atoi(userIDStr)
 	if err != nil {
@@ -649,7 +604,7 @@ func (ex *Exchange) handleGetOrders(c echo.Context) error {
 	return c.JSON(http.StatusOK, ordersResp)
 }
 
-func (ex *Exchange) handleGetBook(c echo.Context) error {
+func (ex *Exchange) handleGetBook(c Context) error {
 	market := Market(c.Param("market"))
 	ob, ok := ex.orderbooks[market]
 	if !ok {
@@ -687,7 +642,7 @@ func (ex *Exchange) handleGetBook(c echo.Context) error {
 	return c.JSON(http.StatusOK, orderbookData)
 }
 
-func (ex *Exchange) handleGetBestBid(c echo.Context) error {
+func (ex *Exchange) handleGetBestBid(c Context) error {
 	var (
 		market = Market(c.Param("market"))
 		ob     = ex.orderbooks[market]
@@ -707,7 +662,7 @@ func (ex *Exchange) handleGetBestBid(c echo.Context) error {
 	return c.JSON(http.StatusOK, order)
 }
 
-func (ex *Exchange) handleGetBestAsk(c echo.Context) error {
+func (ex *Exchange) handleGetBestAsk(c Context) error {
 	var (
 		market = Market(c.Param("market"))
 		ob     = ex.orderbooks[market]
@@ -727,7 +682,7 @@ func (ex *Exchange) handleGetBestAsk(c echo.Context) error {
 	return c.JSON(http.StatusOK, order)
 }
 
-func (ex *Exchange) cancelOrder(c echo.Context) error {
+func (ex *Exchange) cancelOrder(c Context) error {
 	idStr := c.Param("id")
 	id, err := engine.ParseOrderID(idStr)
 	if err != nil {
@@ -810,7 +765,7 @@ type PlaceOrderResponse struct {
 	OrderID engine.OrderID
 }
 
-func (ex *Exchange) handlePlaceOrder(c echo.Context) error {
+func (ex *Exchange) handlePlaceOrder(c Context) error {
 	var placeOrderData PlaceOrderRequest
 	if err := json.NewDecoder(c.Request().Body).Decode(&placeOrderData); err != nil {
 		return err

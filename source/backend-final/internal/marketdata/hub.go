@@ -16,6 +16,7 @@ type Subscription struct {
 	market   string
 	messages chan Message
 	dropped  uint64
+	closed   atomic.Bool
 }
 
 func newHub() *hub {
@@ -44,16 +45,25 @@ func (h *hub) subscribe(market string, buffer int) *Subscription {
 	return subscription
 }
 
+// publish fans out without blocking. A full delta queue closes the
+// subscription so the connection layer can evict it and force snapshot
+// re-alignment instead of silently losing sequence numbers.
 func (h *hub) publish(market string, message Message) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	for subscription := range h.subscribers[market] {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	marketSubscribers := h.subscribers[market]
+	for subscription := range marketSubscribers {
 		select {
 		case subscription.messages <- message:
 		default:
 			atomic.AddUint64(&subscription.dropped, 1)
+			delete(marketSubscribers, subscription)
+			subscription.closeLocked()
+			h.subscriberCount(market).Add(-1)
 		}
+	}
+	if len(marketSubscribers) == 0 {
+		delete(h.subscribers, market)
 	}
 }
 
@@ -82,8 +92,14 @@ func (h *hub) unsubscribe(subscription *Subscription) {
 	if len(marketSubscribers) == 0 {
 		delete(h.subscribers, subscription.market)
 	}
-	close(subscription.messages)
+	subscription.closeLocked()
 	h.subscriberCount(subscription.market).Add(-1)
+}
+
+func (s *Subscription) closeLocked() {
+	if s.closed.CompareAndSwap(false, true) {
+		close(s.messages)
+	}
 }
 
 func (s *Subscription) Messages() <-chan Message {
