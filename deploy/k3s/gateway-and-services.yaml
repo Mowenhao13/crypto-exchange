@@ -21,7 +21,10 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: ETCD_ENDPOINTS
-              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
+              valueFrom:
+                configMapKeyRef:
+                  name: exchange-etcd-config
+                  key: ETCD_ENDPOINTS
             - name: EXCHANGE_INFRA_CONFIG_PATH
               value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:
@@ -92,7 +95,10 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: ETCD_ENDPOINTS
-              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
+              valueFrom:
+                configMapKeyRef:
+                  name: exchange-etcd-config
+                  key: ETCD_ENDPOINTS
             - name: EXCHANGE_INFRA_CONFIG_PATH
               value: "/etc/exchange/infrastructure/infrastructure.json"
             - name: MATCHING_SYMBOLS
@@ -152,7 +158,10 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: ETCD_ENDPOINTS
-              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
+              valueFrom:
+                configMapKeyRef:
+                  name: exchange-etcd-config
+                  key: ETCD_ENDPOINTS
             - name: EXCHANGE_INFRA_CONFIG_PATH
               value: "/etc/exchange/infrastructure/infrastructure.json"
           ports:

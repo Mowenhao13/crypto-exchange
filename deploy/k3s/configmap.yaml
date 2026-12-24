@@ -29,3 +29,20 @@ data:
         }
       }
     }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: exchange-etcd-config
+  namespace: crypto-exchange
+data:
+  ETCD_ENDPOINTS: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
+  etcd.json: |
+    {
+      "endpoints": [
+        "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379",
+        "control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379",
+        "control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
+      ],
+      "dial_timeout": "3s"
+    }

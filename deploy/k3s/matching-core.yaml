@@ -66,7 +66,10 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - name: ETCD_ENDPOINTS
-              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
+              valueFrom:
+                configMapKeyRef:
+                  name: exchange-etcd-config
+                  key: ETCD_ENDPOINTS
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
             - name: MATCHING_MARKET_ADDR
@@ -156,7 +159,10 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - name: ETCD_ENDPOINTS
-              value: "control-etcd-0.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-1.control-etcd-headless.crypto-exchange.svc.cluster.local:2379,control-etcd-2.control-etcd-headless.crypto-exchange.svc.cluster.local:2379"
+              valueFrom:
+                configMapKeyRef:
+                  name: exchange-etcd-config
+                  key: ETCD_ENDPOINTS
             - name: MATCHING_WAL_DIR
               value: "/var/lib/exchange/wal"
             - name: MATCHING_MARKET_ADDR
